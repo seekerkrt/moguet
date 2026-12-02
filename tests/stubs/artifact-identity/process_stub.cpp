@@ -98,6 +98,6 @@ int run_command(const std::string&) {
 int run_command_with_parent_independent_lifetime_guard(
     const std::string& command,
     int,
-    const std::string&) {
+    const GuardedCommandOptions&) {
     return run_command(command);
 }

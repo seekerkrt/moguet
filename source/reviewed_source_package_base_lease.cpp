@@ -54,22 +54,22 @@ void ReviewedSourcePackageBaseLease::require_unchanged_identity() const {
 
 int ReviewedSourcePackageBaseLease::run_guarded_command(
     const std::string& command,
-    const std::string& display_command) const {
+    const GuardedCommandOptions& command_options) const {
     require_unchanged_identity();
     const int status =
         run_command_with_parent_independent_lifetime_guard(
-            command, descriptor_, display_command);
+            command, descriptor_, command_options);
     require_unchanged_identity();
     return status;
 }
 
 int ReviewedSourcePackageBaseLease::run_guarded_production_command(
     const std::string& command,
-    const std::string& display_command) const {
+    const GuardedCommandOptions& command_options) const {
     require_unchanged_identity();
     const int status =
         run_command_with_parent_independent_lifetime_guard(
-            command, descriptor_, display_command);
+            command, descriptor_, command_options);
     try {
         require_unchanged_identity();
     } catch(...) {

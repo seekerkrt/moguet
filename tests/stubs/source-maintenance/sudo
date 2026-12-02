@@ -136,6 +136,16 @@ if [ "${1:-}" = "pacman" ] && [ "${2:-}" = "-Syu" ]; then
 fi
 
 if is_typed_pacman_install "$@"; then
+    expected_locked_base=${MOGUET_TEST_EXPECT_LOCKED_PACKAGE_BASE:-}
+    if [ -n "$expected_locked_base" ]; then
+        case $expected_locked_base in
+            .|..|*/*) exit 125 ;;
+        esac
+        lock_status=0
+        /usr/bin/flock -xn -E 75 3 3<"$XDG_CACHE_HOME/moguet/$expected_locked_base" || lock_status=$?
+        [ "$lock_status" -eq 75 ] || exit 125
+        printf '%s\n' 'checkout locked during pacman -U' >> "$MOGUET_TEST_COMMAND_LOG"
+    fi
     state_after_success_file=${MOGUET_TEST_MAKEPKG_PACKAGE_METADATA_STATE_AFTER_SUCCESS_FILE:-}
     metadata_state_file=${MOGUET_TEST_PACKAGE_METADATA_STATE_FILE:-}
     if [ -n "$state_after_success_file" ]; then

@@ -241,6 +241,85 @@ if os.environ.get('PATCH_EDIT_SRCINFO') == '1':
             return archive.extractfile('usr/share/patch-cli/probe').read().decode()
 
 
+def check_detached_build_daemon(case):
+    # Check the actual checkout flock at both sides of the build boundary.
+    # Keep a copy of its locked OFD, as a daemon that does not close FDs might.
+    write(case.root/'bin/checkout-lease-probe', '''#!/usr/bin/python3
+import fcntl, os, subprocess, sys, time
+from pathlib import Path
+root = Path(__file__).resolve().parents[1]
+checkout = root/'cache/moguet/patch-upgrade'
+if sys.argv[1] == 'hold':
+    deadline = time.monotonic() + 30
+    while not (root/'release-daemon').exists():
+        if time.monotonic() >= deadline:
+            raise SystemExit(1)
+        time.sleep(.02)
+    raise SystemExit(0)
+probe = os.open(checkout, os.O_RDONLY | os.O_DIRECTORY)
+try:
+    try:
+        fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        pass
+    else:
+        raise SystemExit('PackageBase lease was available during ' + sys.argv[1])
+finally:
+    os.close(probe)
+record = root/'daemon-fd'
+if sys.argv[1] == 'build' and not record.exists():
+    guards = [int(entry.name) for entry in Path('/proc/self/fd').iterdir()
+              if entry.exists() and entry.samefile(checkout) and
+              ' FLOCK ' in (Path('/proc/self/fdinfo')/entry.name).read_text()]
+    if len(guards) != 1:
+        raise SystemExit('expected one inherited checkout flock FD: ' + str(guards))
+    guard, = guards
+    child = subprocess.Popen([__file__, 'hold'], cwd='/', start_new_session=True, pass_fds=(guard,),
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    record.write_text(f'{child.pid} {guard}')
+''', 0o755)
+    write(case.root/'bin/makepkg', '''#!/bin/sh
+if [ "$1" = -sc ]; then checkout-lease-probe build || exit $?; fi
+exec /usr/bin/makepkg "$@"
+''', 0o755)
+    case.env['MOGUET_TEST_EXPECT_LOCKED_PACKAGE_BASE'] = 'patch-upgrade'
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    pr_set_child_subreaper, pr_get_child_subreaper = 36, 37
+    original = ctypes.c_int()
+    require(libc.prctl(pr_get_child_subreaper, ctypes.byref(original), 0, 0, 0) == 0 and
+            libc.prctl(pr_set_child_subreaper, 1, 0, 0, 0) == 0, 'could not adopt fixture daemon')
+    record = case.root/'daemon-fd'
+    try:
+        # The install stub leaves the installed DB at v1. The second actual
+        # upgrade must acquire the same PackageBase while the first daemon lives.
+        for _ in range(2):
+            case.run_upgrade('-Syu', choices=())
+            require(case.probe_aur() == '2:before:stock' and
+                    'checkout locked during pacman -U' in case.command_log.read_text().splitlines(),
+                    'detached build did not retain its lease through the install stub')
+            require(not list((case.root/'cache/moguet').glob('.artifact-workspace~*')),
+                    'successful install retained the artifact workspace')
+            pid, guard = record.read_text().split()
+            inherited = Path('/proc', pid, 'fd', guard)
+            require(inherited.exists() and inherited.samefile(case.root/'cache/moguet/patch-upgrade'),
+                    'transaction waited for the daemon or closed its inherited checkout FD')
+    finally:
+        try:
+            (case.root/'release-daemon').touch()
+            if record.exists():
+                try:
+                    _, status = os.waitpid(int(record.read_text().split()[0]), 0)
+                except ChildProcessError:
+                    # Before the fix the supervisor itself reaps the daemon
+                    # after its timeout, and the liveness assertion fails.
+                    pass
+                else:
+                    require(os.waitstatus_to_exitcode(status) == 0, 'fixture daemon did not exit normally')
+        finally:
+            require(libc.prctl(pr_set_child_subreaper, original.value, 0, 0, 0) == 0, 'could not restore fixture subreaper')
+
+
 with tempfile.TemporaryDirectory(prefix='moguet-upgrade-patch-cli-') as temporary:
     root=Path(temporary)
     names=('patch-upgrade','patch-second','patch-split-child','patch-split-base','patch-devel','patch-forced-git',
@@ -458,6 +537,7 @@ with tempfile.TemporaryDirectory(prefix='moguet-upgrade-patch-cli-') as temporar
         c=UpgradeCase(root/'absence',rpc)
         text=c.run_upgrade(choices=())
         require('Saved patch customization found' not in text and c.probe_aur()=='2:before:stock','absence changed stock behavior')
+        check_detached_build_daemon(UpgradeCase(root/'detached-build-daemon', rpc))
         for mode in ('no','missing','changed','noconfirm','non-tty'):
             c=UpgradeCase(root/mode,rpc); record,material=c.save('patch-upgrade'); saved=record.read_bytes()
             if mode=='missing': (material/'one.patch').unlink()

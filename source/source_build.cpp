@@ -171,10 +171,10 @@ make_unreviewed_production_artifact_source_tree(
         std::move(checkout), authority,
         [authority](
             const std::string& command,
-            const std::string& display_command) {
+            const GuardedCommandOptions& command_options) {
             try {
                 return authority->run_guarded_command(
-                    command, display_command);
+                    command, command_options);
             } catch(const ReviewedSourceBuildCheckoutReproofError&
                         error) {
                 throw ReviewedSourceProductionError(
@@ -222,9 +222,9 @@ make_reviewed_production_artifact_source_tree(
         std::move(checkout), authority,
         [authority](
             const std::string& command,
-            const std::string& display_command) {
+            const GuardedCommandOptions& command_options) {
             return authority->run_guarded_command(
-                command, display_command);
+                command, command_options);
         },
         std::move(provenance));
 }

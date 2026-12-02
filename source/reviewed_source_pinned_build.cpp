@@ -328,9 +328,9 @@ void AcceptedReviewedSourceCheckout::require_unchanged_checkout_identity()
 
 int AcceptedReviewedSourceCheckout::run_guarded_command(
     const std::string& command,
-    const std::string& display_command) const {
+    const GuardedCommandOptions& command_options) const {
     return require_state().lease.run_guarded_command(
-        command, display_command);
+        command, command_options);
 }
 
 AcceptedReviewedSourceCheckoutResult
@@ -448,9 +448,9 @@ void AlreadyReviewedSourceCheckout::require_unchanged_checkout_identity()
 
 int AlreadyReviewedSourceCheckout::run_guarded_command(
     const std::string& command,
-    const std::string& display_command) const {
+    const GuardedCommandOptions& command_options) const {
     return require_state().lease.run_guarded_command(
-        command, display_command);
+        command, command_options);
 }
 
 AlreadyReviewedSourceCheckoutResult
@@ -890,11 +890,11 @@ PinnedReviewedSourceBuild::revalidate_reviewed_recipe_source() const {
 
 int PinnedReviewedSourceBuild::run_guarded_command(
     const std::string& command,
-    const std::string& display_command) const {
+    const GuardedCommandOptions& command_options) const {
     const ReviewedSourceEditorOverlayProof::State& overlay =
         require_state().editor_overlay.require_state();
     return std::visit(
-        [&command, &display_command, &overlay](const auto& checkout) {
+        [&command, &command_options, &overlay](const auto& checkout) {
             const auto& checkout_state = checkout.require_state();
             TrustedGitPinnedCheckoutRevalidationResult revalidated =
                 revalidate_trusted_git_pinned_checkout_overlay(
@@ -908,7 +908,7 @@ int PinnedReviewedSourceBuild::run_guarded_command(
                     std::move(*failure));
             }
             return checkout_state.lease.run_guarded_production_command(
-                command, display_command);
+                command, command_options);
         },
         require_state().checkout);
 }

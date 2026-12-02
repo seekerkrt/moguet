@@ -508,7 +508,8 @@ bool close_descriptors_except(
     std::vector<char*>& environment_vector,
     bool suppress_standard_output,
     bool suppress_standard_error,
-    const CommandSignalState& signal_state) {
+    const CommandSignalState& signal_state,
+    bool finish_on_successful_build) {
     const int guard_descriptor =
         *invocation.parent_independent_lifetime_guard_fd;
     int supervisor_guard;
@@ -539,8 +540,8 @@ bool close_descriptors_except(
     // The supervisor and actual mutator tree retain the same open-file-
     // description. If either side dies independently, the other keeps the
     // guard. A descendant that outlives its expected Git parent intentionally
-    // keeps the guard fail-closed until it exits; the subreaper prevents normal
-    // completion from returning while such a descendant remains.
+    // keeps the guard fail-closed until it exits. Strict mutators drain the
+    // entire adopted tree even when the direct command succeeds.
     int root_status = 0;
     bool root_reaped = false;
     while(true) {
@@ -548,6 +549,11 @@ bool close_descriptors_except(
         const pid_t waited = waitpid(-1, &descendant_status, 0);
         if(waited > 0) {
             if(waited == mutator_pid) {
+                // A successful makepkg joins its required work. Exiting
+                // reparents remaining daemons to the next kernel reaper.
+                // An interrupted or failed build keeps the strict drain.
+                if(finish_on_successful_build && WIFEXITED(descendant_status) &&
+                   WEXITSTATUS(descendant_status) == 0) _exit(0);
                 root_status = descendant_status;
                 root_reaped = true;
             }
@@ -1466,7 +1472,8 @@ CapturedCommandResult execute_explicit_process(
     bool capture_standard_output,
     bool suppress_standard_output,
     bool suppress_standard_error,
-    ExplicitProcessExecutionObservation* execution_observation = nullptr) {
+    ExplicitProcessExecutionObservation* execution_observation = nullptr,
+    bool finish_on_successful_build = false) {
     if(execution_observation != nullptr) {
         *execution_observation = ExplicitProcessExecutionObservation{};
     }
@@ -1543,7 +1550,7 @@ CapturedCommandResult execute_explicit_process(
             supervise_explicit_process_lifetime(
                 invocation, argument_vector, environment_vector,
                 suppress_standard_output, suppress_standard_error,
-                signal_state);
+                signal_state, finish_on_successful_build);
         }
         exec_explicit_process_child(
             invocation, argument_vector, environment_vector,
@@ -1715,8 +1722,8 @@ int run_command(const std::string& cmd) {
 int run_command_with_parent_independent_lifetime_guard(
     const std::string& command,
     int lifetime_guard_fd,
-    const std::string& display_command) {
-    Logger::raw_cmd(display_command.empty() ? command : display_command);
+    const GuardedCommandOptions& command_options) {
+    Logger::raw_cmd(command_options.display_command.empty() ? command : command_options.display_command);
     std::vector<std::string> environment;
     for(char** current = ::environ;
         current != nullptr && *current != nullptr; ++current) {
@@ -1728,7 +1735,11 @@ int run_command_with_parent_independent_lifetime_guard(
     invocation.environment = std::move(environment);
     invocation.parent_independent_lifetime_guard_fd =
         lifetime_guard_fd;
-    return run_explicit_process(invocation);
+    const bool build = command_options.completed_build_lease_fd_ != nullptr;
+    const int status = execute_explicit_process(invocation, false, false, false, nullptr, build).exit_code;
+    // This also requires a successful parent-side wait and signal restoration.
+    if(build && status == 0) *command_options.completed_build_lease_fd_ = lifetime_guard_fd;
+    return status;
 }
 
 int run_command_with_stdin_fd(const std::string& command, int source_fd) {

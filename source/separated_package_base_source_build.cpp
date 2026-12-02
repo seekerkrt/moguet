@@ -684,6 +684,13 @@ SeparatedPackageBaseSourceBuildExecutionOwner::execute(
             localization::translate_message(
                 "Package installation succeeded, but artifact workspace cleanup failed with an unknown error."));
     }
+    if(const auto error = ArtifactMakepkgContext::release_completed_build_lease(std::move(makepkg_context))) {
+        throw SeparatedPackageBaseSourceBuildCleanupError(
+            std::move(result),
+            localization::format_translated_message(
+                "Failed to release the source checkout lease after artifact workspace cleanup: {}",
+                error.message()));
+    }
     return result;
 }
 
