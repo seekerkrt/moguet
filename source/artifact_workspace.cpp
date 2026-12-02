@@ -23,6 +23,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -1594,7 +1595,7 @@ void require_unclaimed_artifact_pkgdest(
 ProductionArtifactSourceTree::ProductionArtifactSourceTree(
     ValidatedCachePath checkout,
     std::shared_ptr<void> authority_lifetime,
-    std::function<int(const std::string&, const std::string&)>
+    std::function<int(const std::string&, const GuardedCommandOptions&)>
         guarded_command,
     ProductionSourceBuildProvenance provenance)
     : checkout_(std::move(checkout)),
@@ -1626,9 +1627,9 @@ void ProductionArtifactSourceTree::require_unchanged_identity() const {
 
 int ProductionArtifactSourceTree::run_guarded_command(
     const std::string& command,
-    const std::string& display_command) const {
+    const GuardedCommandOptions& command_options) const {
     require_unchanged_identity();
-    const int status = guarded_command_(command, display_command);
+    const int status = guarded_command_(command, command_options);
     try {
         require_unchanged_identity();
     } catch(...) {
@@ -1679,10 +1680,31 @@ ArtifactMakepkgContext::ArtifactMakepkgContext(
       provenance_(std::move(other.provenance_)),
       workspace_path_(std::move(other.workspace_path_)),
       workspace_device_(other.workspace_device_),
-      workspace_inode_(other.workspace_inode_) {
+      workspace_inode_(other.workspace_inode_),
+      completed_build_lease_fd_(std::exchange(other.completed_build_lease_fd_, -1)) {
 }
 
 ArtifactMakepkgContext::~ArtifactMakepkgContext() noexcept = default;
+
+GuardedCommandOptions ArtifactMakepkgContext::build_command_options() const {
+    completed_build_lease_fd_ = -1;
+    GuardedCommandOptions options;
+    options.completed_build_lease_fd_ = &completed_build_lease_fd_;
+    return options;
+}
+
+std::error_code ArtifactMakepkgContext::release_completed_build_lease(
+    ArtifactMakepkgContext context) noexcept {
+    if(context.completed_build_lease_fd_ < 0) return {};
+    // The source authority in context still owns the original locked OFD.
+    // Its other copies may live in a daemon. Only the completed transaction
+    // may unlock them, and consuming the context ends its command authority.
+    int result;
+    do {
+        result = flock(context.completed_build_lease_fd_, LOCK_UN);
+    } while(result < 0 && errno == EINTR);
+    return result == 0 ? std::error_code{} : std::error_code(errno, std::generic_category());
+}
 
 void ArtifactMakepkgContext::require_unchanged_checkout() const {
     checkout_.require_unchanged_identity();
@@ -1741,9 +1763,12 @@ CapturedCommandResult ArtifactMakepkgContext::capture_makepkg_output(
         ProductionPackagelistCapture capture(
             workspace.directory_descriptor_,
             workspace.canonical_path());
+        completed_build_lease_fd_ = -1;
+        GuardedCommandOptions options;
+        options.display_command = command;
         result.exit_code = production_source_tree_->run_guarded_command(
             command + " > " + shell_words::quote(capture.path().string()),
-            command);
+            options);
         result.output = capture.read_and_remove();
     } else {
         Logger::raw_cmd(command);
@@ -1770,7 +1795,7 @@ int ArtifactMakepkgContext::run_makepkg_build_only(
     const std::string command = makepkg_command(arguments);
     if(production_source_tree_ != nullptr) {
         const int exit_code =
-            production_source_tree_->run_guarded_command(command);
+            production_source_tree_->run_guarded_command(command, build_command_options());
         try {
             require_unchanged_checkout();
             require_matching_workspace(workspace);
@@ -1803,7 +1828,7 @@ int ArtifactMakepkgContext::run_makepkg_build_only(
     const std::string command = makepkg_command(arguments);
     if(production_source_tree_ != nullptr) {
         const int exit_code =
-            production_source_tree_->run_guarded_command(command);
+            production_source_tree_->run_guarded_command(command, build_command_options());
         try {
             require_unchanged_checkout();
             require_matching_workspace(workspace);

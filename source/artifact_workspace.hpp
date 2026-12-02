@@ -12,8 +12,12 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <vector>
 
+struct SeparatedSourceBuildExecutionResult;
+struct SeparatedSourceBuildUnitRequest;
+struct SeparatedSourceBuildUnitOptions;
 class ExpectedPackageArtifactPath;
 class ExpectedPackageArtifactSet;
 class ValidatedPackageArtifactPath;
@@ -93,7 +97,7 @@ struct ProductionSourceBuildStagedOutcome {
 class ProductionArtifactSourceTree final {
     ValidatedCachePath checkout_;
     std::shared_ptr<void> authority_lifetime_;
-    std::function<int(const std::string&, const std::string&)>
+    std::function<int(const std::string&, const GuardedCommandOptions&)>
         guarded_command_;
     ProductionSourceBuildProvenance provenance_;
 
@@ -101,7 +105,7 @@ class ProductionArtifactSourceTree final {
         ValidatedCachePath checkout,
         std::shared_ptr<void> authority_lifetime,
         std::function<int(
-            const std::string&, const std::string&)>
+            const std::string&, const GuardedCommandOptions&)>
             guarded_command,
         ProductionSourceBuildProvenance provenance);
 
@@ -109,7 +113,7 @@ class ProductionArtifactSourceTree final {
     void require_unchanged_identity() const;
     int run_guarded_command(
         const std::string& command,
-        const std::string& display_command = {}) const;
+        const GuardedCommandOptions& command_options = {}) const;
 
     friend class ArtifactMakepkgContext;
     friend ProductionArtifactSourceTree
@@ -153,9 +157,9 @@ public:
         : ProductionArtifactSourceTree(
               std::move(checkout), std::make_shared<int>(0),
               [](const std::string& command,
-                 const std::string& display_command) {
+                 const GuardedCommandOptions& command_options) {
                   return run_command_with_parent_independent_lifetime_guard(
-                      command, -1, display_command);
+                      command, -1, command_options);
               },
               {}) {
     }
@@ -165,9 +169,9 @@ public:
         return ProductionArtifactSourceTree(
             std::move(checkout), std::make_shared<int>(0),
             [](const std::string& command,
-               const std::string& display_command) {
+               const GuardedCommandOptions& command_options) {
                 return run_command_with_parent_independent_lifetime_guard(
-                    command, -1, display_command);
+                    command, -1, command_options);
             },
             {});
     }
@@ -319,6 +323,14 @@ class ArtifactMakepkgContext final {
     std::filesystem::path workspace_path_;
     std::uintmax_t workspace_device_ = 0;
     std::uintmax_t workspace_inode_ = 0;
+
+    // Borrowed from the retained production source authority on known success.
+    mutable int completed_build_lease_fd_ = -1;
+    GuardedCommandOptions build_command_options() const;
+    static std::error_code release_completed_build_lease(ArtifactMakepkgContext context) noexcept;
+    friend class SeparatedPackageBaseSourceBuildExecutionOwner;
+    friend SeparatedSourceBuildExecutionResult execute_separated_source_build_unit(
+        SeparatedSourceBuildUnitRequest, const SeparatedSourceBuildUnitOptions&);
 
     ArtifactMakepkgContext(
         RetainedTrustedCacheDirectory checkout,

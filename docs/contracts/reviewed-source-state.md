@@ -159,6 +159,24 @@ stringだけではbuild continuationを作らない。
 「review済み」またはpinned reviewed buildへ昇格させない。compatibility routeからstate publicationや
 reviewed upstream revision provenanceを作らない。
 
+### build-only makepkgの完了とPackageBase lease
+
+remoteのreviewed / compatibility両経路では、makepkg / PKGBUILDがbuild成功に必要なworkerを
+同期してから終了する。guard付きbuild commandのdirect childをreapし、正常終了（exit 0）を
+確定した時点から、Moguetは既存のcheckout・workspace再検証、artifact検証、install承認へ進む。
+この後も常駐するdaemonを待たない。終了後に未登録workerがarchiveを生成・検査し続けるrecipeは
+完了保証の対象外とし、PID、session、cwd、FDからworkspaceの安全性を推定しない。
+観測したidentityやcontainmentの不一致は従来どおり停止する。
+
+build中はcaller・supervisor・実行側が同じcheckout flockを保持する。正常なbuild後もtransactionの
+ownerが元のleaseを保持し、install処理と明示的なworkspace cleanupが成功してから、同じ
+open-file-description上の排他ロックを解放する。
+daemonに同じopen-file-descriptionのFDが残っても、以後の同一PackageBaseの取得を妨げない。
+direct childの失敗・signalではsupervisorが残存する子をreapし、元の結果を返す。
+supervisor死亡・待機失敗・後続phaseの失敗では明示unlockを行わず、各ownerのcloseに委ねる。
+この場合、残存processが継承したFDの寿命中は次回取得が拒否され得る。
+Git mutator、editor、packagelistは従来の全child待機を維持する。
+
 ### Editor overlayの分離
 
 `--edit` / `--noedit`と`review.pkgbuild`はPKGBUILD / detected top-level `*.install`を開く
