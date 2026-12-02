@@ -8002,6 +8002,10 @@ msgstr "{} アーティファクトの集約検証に失敗しました。"
 msgid "{} install-result preparation failed before package transaction."
 msgstr "パッケージトランザクションの前に{}のインストール結果準備に失敗しました。"
 
+#, c++-format
+msgid "Failed to release the source checkout lease after artifact workspace cleanup: {}"
+msgstr "アーティファクト作業領域のクリーンアップ後に、ソースのチェックアウトのリースを解放できませんでした: {}"
+
 msgid "Source-build context preparation failed with an unknown error."
 msgstr "ソースビルドの実行環境準備が不明なエラーで失敗しました。"
 

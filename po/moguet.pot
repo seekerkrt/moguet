@@ -8007,6 +8007,10 @@ msgstr ""
 msgid "{} install-result preparation failed before package transaction."
 msgstr ""
 
+#, c++-format
+msgid "Failed to release the source checkout lease after artifact workspace cleanup: {}"
+msgstr ""
+
 msgid "Source-build context preparation failed with an unknown error."
 msgstr ""
 

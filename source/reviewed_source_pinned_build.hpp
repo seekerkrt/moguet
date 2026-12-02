@@ -1,5 +1,6 @@
 #pragma once
 
+#include "process.hpp"
 #include "reviewed_source_acceptance.hpp"
 #include "reviewed_source_state_store.hpp"
 #include "trusted_git.hpp"
@@ -144,7 +145,7 @@ public:
     void require_unchanged_identity() const;
     int run_guarded_command(
         const std::string& command,
-        const std::string& display_command = {}) const;
+        const GuardedCommandOptions& command_options = {}) const;
 
 private:
     friend ReviewedSourcePackageBaseLease
@@ -188,7 +189,7 @@ private:
         int descriptor) noexcept;
     int run_guarded_production_command(
         const std::string& command,
-        const std::string& display_command) const;
+        const GuardedCommandOptions& command_options) const;
 
     RetainedTrustedCacheDirectory directory_;
     int descriptor_ = -1;
@@ -226,7 +227,7 @@ public:
     void require_unchanged_checkout_identity() const;
     int run_guarded_command(
         const std::string& command,
-        const std::string& display_command = {}) const;
+        const GuardedCommandOptions& command_options = {}) const;
 
 private:
     friend class PinnedReviewedSourceBuild;
@@ -295,7 +296,7 @@ public:
     void require_unchanged_checkout_identity() const;
     int run_guarded_command(
         const std::string& command,
-        const std::string& display_command = {}) const;
+        const GuardedCommandOptions& command_options = {}) const;
 
 private:
     friend class PinnedReviewedSourceBuild;
@@ -532,7 +533,7 @@ public:
     void require_unchanged_checkout_identity() const;
     int run_guarded_command(
         const std::string& command,
-        const std::string& display_command = {}) const;
+        const GuardedCommandOptions& command_options = {}) const;
 
 private:
     friend class InvocationOwnedSourceBuildContextAuthority;

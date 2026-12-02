@@ -276,6 +276,13 @@ SeparatedSourceBuildExecutionResult execute_separated_source_build_unit(
             localization::translate_message(
                 "Package installation succeeded, but artifact workspace cleanup failed with an unknown error."));
     }
+    if(const auto error = ArtifactMakepkgContext::release_completed_build_lease(std::move(makepkg_context))) {
+        throw SeparatedSourceBuildCleanupError(
+            install_outcome, production_outcome,
+            localization::format_translated_message(
+                "Failed to release the source checkout lease after artifact workspace cleanup: {}",
+                error.message()));
+    }
     return SeparatedSourceBuildExecutionResult{
         install_outcome, production_outcome};
 }

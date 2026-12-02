@@ -257,7 +257,8 @@ int run_command(const std::string& command) {
 int run_command_with_parent_independent_lifetime_guard(
     const std::string& command,
     int,
-    const std::string& display_command) {
+    const GuardedCommandOptions& command_options) {
+    const std::string& display_command = command_options.display_command;
     if(display_command.empty()) return run_command(command);
 
     CapturedCommandResult result =
