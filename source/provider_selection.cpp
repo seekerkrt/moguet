@@ -279,10 +279,12 @@ std::optional<ProviderSelectionSet> ProviderSelectionSession::select_provider_se
     const std::string choice_range =
         "1-" + std::to_string(candidates.size());
     for(;;) {
-        // TRANSLATORS: The placeholder is the numeric provider-choice range.
         *output_ << ":: "
                  << localization::format_translated_message(
-                        "Select providers from [{}] (1 2, 1,2, 1-2; exclude ^2):",
+                        // TRANSLATORS: The placeholder is the displayed numeric
+                        // provider-choice range. Keep the ASCII input examples,
+                        // including a, all and ^2, unchanged.
+                        "Select providers from [{}] (1 2, 1,2, 1-2; a or all for every candidate; exclude ^2):",
                         choice_range)
                  << '\n'
                  << ":: " << localization::translate_message("Enter, q, quit, or cancel to cancel. Selection:")
@@ -302,7 +304,8 @@ std::optional<ProviderSelectionSet> ProviderSelectionSession::select_provider_se
         }
 
         const SelectionExpressionParseResult parsed =
-            parse_selection_expression(input, candidates.size());
+            parse_selection_expression(
+                input, candidates.size(), SelectionExpressionGrammar::NumericWithAll);
         if(!parsed.issues.empty()) {
             *output_ << ":: " << selection_issue_message(parsed.issues.front()) << '\n';
             continue;

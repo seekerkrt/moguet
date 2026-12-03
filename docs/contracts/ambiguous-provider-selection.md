@@ -44,7 +44,11 @@ completeなexact / provider lookupの後に行うinstalled exact fallbackは、p
 
 ### Interactive selection
 
-複数providerの選択はinteractive TTYで、共通numeric selection expressionを1行単位で受け付ける。番号1件（`1`）、ASCII空白・comma区切りの複数番号（`1 3`、`1,3`）、inclusive range（`1-3`）、除外（`^4`、`^2-4`）、それらの混在（`1-5,^3`）を許す。includeがあればincludeからexcludeを引き、excludeだけなら全候補から引く。token順に依存せず、重複を除き、候補のcanonical順で保持する。除外後の空集合、空comma field、malformed / out-of-range入力は取消ではなくinvalidとして行全体を破棄し、同じ候補へ再入力を求める。empty input、case-insensitiveな`q`、`quit`、`cancel`、EOFは取消とし、invocation内で再promptしない。defaultは設けない。
+複数providerの選択はinteractive TTYで、selection expressionを1行単位で受け付ける。番号1件（`1`）、ASCII空白・comma区切りの複数番号（`1 3`、`1,3`）、inclusive range（`1-3`）、除外（`^4`、`^2-4`）、それらの混在（`1-5,^3`）を許す。includeがあればincludeからexcludeを引き、excludeだけなら全候補から引く。token順に依存せず、重複を除き、候補のcanonical順で保持する。
+
+provider promptでは独立した `a` または `all` をASCIIの大文字小文字を区別せず受理する。その時点で表示中の全候補を未インストールの候補も含めて明示的に選び、`1-N` と同じ集合になる。番号・rangeや複数のall tokenを混在させても、同じ候補を重複させない。除外は常に優先し、`all,^2` は2番以外を選ぶ。
+
+除外後の空集合、空comma field、malformed / out-of-range入力、降順rangeはinvalidとして行全体を破棄し、同じ候補へ再入力を求める。`^all` や `a-3`、`a q` もinvalidになる。empty input、行全体のcase-insensitiveな`q`、`quit`、`cancel`、EOFは取消とし、invocation内で再promptしない。defaultは設けない。
 
 選択対象はresolverが確定した同一source candidate setだけである。repository providerが1件以上あればrepository候補だけを表示し、0件と確認できた場合だけAUR候補を探索する。repository / AURを混合したpublic selection listは作らない。completeなprovider setが1件の場合の既存auto-resolutionは維持する。候補表示と選択が終わり、必要なstatic preflightが完了するまでmutationを開始しない。
 
@@ -231,7 +235,7 @@ installed stateはidentity modelやBuildPlanへ流入しない境界を維持す
 
 ### Ownership、plan、route
 
-provider choiceはcanonical dependency identityごとにinvocation内だけで共有する。同じdependencyが複数edgeから要求された場合は同じchoiceを使い、incompatible choiceまたはconstraint conflictはmutation前に停止する。choiceをconfigやcacheへ永続化しない。
+provider choiceはcanonical dependency identityごとにinvocation内だけで共有する。同じdependencyが複数edgeから要求された場合は選択済みidentityを現在の候補と照合して使い、新規候補は自動で追加しない。incompatible choiceまたはconstraint conflictはmutation前に停止する。choiceをconfigやcacheへ永続化しない。
 
 selected providerはdependency edgeへsource-aware identityとselection provenanceを保持する。selected AUR providerのPackageBaseはBuildPlanのdependency edge、build order、`fetch`対象へ渡す。selected repository providerはAUR repositoryとして取得・buildせず、exactな`repository/package`をofficial dependencyとしてpacman / makepkg側の経路へ渡す。
 

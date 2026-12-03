@@ -144,8 +144,10 @@ AUR publicationは別の判断として残します。packageは`jpacker` comman
   plan / build preflightへ明示的に延期します。
 - 複数provider candidateが残る場合、interactive TTYではsource-aware candidateを番号付きで
   表示します。確定済みのrepositoryまたはAUR候補集合内で、番号1件、複数番号（`1 3`、
-  `1,3`）、inclusive range（`1-3`）、除外（`^4`、`^2-4`）を選択できます。defaultは
-  ありません。empty input、`q`、`quit`、`cancel`、EOFは選択を取り消し、invalid inputは再入力します。
+  `1,3`）、inclusive range（`1-3`）、除外（`^4`、`^2-4`）を使えます。`a` または `all`
+  （大文字小文字を区別しません）で未インストールの候補も含めて表示中の全候補を選べます。
+  `all,^2` のように除外も指定できます。defaultはありません。
+  empty input、`q`、`quit`、`cancel`、EOFは選択を取り消し、invalid inputは再入力します。
 - interactive provider一覧では、candidateのpackage名と同名のpackageがread-only local
   package databaseにあればlocalizedな`[installed]`を末尾へ付けます。未install candidateには
   suffixを付けず、lookup不能時はwarningと`[installed state unknown]`を表示します。この
@@ -157,7 +159,7 @@ AUR publicationは別の判断として残します。packageは`jpacker` comman
   package candidateを検索します。interactive TTYではpackage番号、空白・comma区切りの
   複数番号（`1 3`、`1,3`）、inclusive range（`1-2,4`）、除外（`^4`、`^2-4`）、
   表示済みofficial groupの`@group` selectorを受理します。group展開後にも除外を適用します。
-  provider選択もroot固有の`@group`を除く同じnumeric grammarを使います。root candidateが1件でもdefaultは
+  provider選択も同じ数値構文を使います。root candidateが1件でもdefaultは
   ありません。empty input、`q`、`quit`、`cancel`、EOFは取消とし、invalid inputは同じ
   candidate一覧に対して再入力します。
 - root package discoveryはnon-TTY stdinまたは`--noconfirm`ではcandidate queryもpromptも

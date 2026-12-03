@@ -415,6 +415,26 @@ void test_invalid_tokens_are_typed_and_atomic() {
         "typed invalid selector details or ordering differ");
 }
 
+void test_provider_all_selector_is_invalid_for_root_selection() {
+    RootPackageSearchSnapshot snapshot = selection_snapshot();
+    snapshot.candidates[1].selectable_group_names.push_back("all");
+    const std::vector<std::pair<std::string, std::string>> cases{
+        {"a", "a"}, {"ALL", "ALL"}, {"all", "all"}, {"1 a", "a"}, {"@base-devel a", "a"}};
+    for(const auto& [input, token] : cases) {
+        const auto result = parse_root_package_selection(input, snapshot);
+        const auto& invalid = require_invalid_expression(result, input);
+        expect(invalid.issues == std::vector<RootPackageSelectionIssue>{
+                                     MalformedRootPackageSelectionToken{token}},
+               input + ": root selector was not rejected atomically");
+    }
+
+    const auto group = parse_root_package_selection("@all", snapshot);
+    expect_selected_identities(
+        require_expression_selection(group, "@all"),
+        {RepositoryRootPackageIdentity{"extra", "beta"}},
+        "@all remains a displayed repository group selector");
+}
+
 void test_empty_and_cancel_tokens_are_distinct_cancellations() {
     const RootPackageSearchSnapshot snapshot = selection_snapshot();
     for(const std::string& input :
@@ -781,6 +801,7 @@ int main() {
         test_alternative_source_conflict_is_atomic_and_ordered();
         test_exclusion_precedes_alternative_conflict();
         test_invalid_tokens_are_typed_and_atomic();
+        test_provider_all_selector_is_invalid_for_root_selection();
         test_empty_and_cancel_tokens_are_distinct_cancellations();
         test_input_gates_and_empty_snapshot_do_not_read_or_emit();
         test_invalid_input_gate_is_rejected_before_read_or_emit();
