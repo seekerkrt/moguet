@@ -185,7 +185,7 @@ policy version rangeの一括引き上げは、未検証のpolicyまでNEWにす
 | Policy | Behavior | Moguetで維持する契約 |
 | --- | --- | --- |
 | [CMP0200](https://cmake.org/cmake/help/latest/policy/CMP0200.html) | NEW（利用可能なCMake） | `IMPORTED_CONFIGURATIONS`をavailable configurationsのauthorityとする。current ArchのCURLはgeneric / RELEASEとも同じshared library、ALPM / JSONはconfiguration-independentなINTERFACE targetであり、選択名が変わってもcompile / link inputsは変わらない。 |
-| [CMP0156](https://cmake.org/cmake/help/latest/policy/CMP0156.html) | OLD（利用可能なCMake） | static libraryの必要な反復と、shared libraryの最後の出現を残す既存orderingを維持する。current GNU ldではNEWでもlink commandは同じだが、外部linker指定時のde-duplication strategyやCMP0179の選択まで暗黙に変更しない。 |
+| [CMP0156](https://cmake.org/cmake/help/latest/policy/CMP0156.html) | NEW（CMake 3.29以降） | libraryの重複排除はlinkerの能力に従う。CMP0156が存在しないCMakeではguardにより設定をスキップする。 |
 | [CMP0181](https://cmake.org/cmake/help/latest/policy/CMP0181.html) | OLD（利用可能なCMake） | `CMAKE_*_LINKER_FLAGS`を既存command fragmentとして消費する。`LDFLAGS`には`-Wl,...`等のcompiler-driver形式を使用し、`LINKER:` prefixへの移行や再引用をこの整理へ含めない。 |
 
 JSONのexportは内部の`cmake_policy(VERSION ...)`でCMP0200を未設定へ戻すため、その
@@ -198,13 +198,24 @@ Issue #530のCMake 4.4.3 / GCC 16.2.1 / GNU ld 2.47でのfresh reproductionで�
 CMP0156はMoguetのlibrary de-duplication、CMP0181は`CMAKE_CXX_CREATE_CONSOLE_EXE`の
 command fragmentを起点にwarningが出た。CMP0156 / CMP0181は単なる未設定では通常warnせず、
 [trace / debugによるpolicy診断の有効化](https://cmake.org/cmake/help/latest/variable/CMAKE_POLICY_WARNING_CMPNNNN.html)
-が発生条件だった。completion frontend fixtureも同じpolicy moduleを読み、standalone projectの
-policy未設定を持ち込まない。warning suppression optionは使用しない。
+が発生条件だった。当時は外部linker指定時にもstatic libraryの反復とshared libraryの最後の出現を
+維持するため、CMP0156を明示的にOLDとした。completion frontend fixtureも同じpolicy moduleを読み、
+standalone projectのpolicy未設定を持ち込まない。warning suppression optionは使用しない。
+
+Issue #696では、この明示OLDが通常configureで出すdeprecation warningを解消するためNEWへ移行した。
+CMake 3.18–3.28ではguardの適用条件を確認し、実行検証は未実施。
+ArchのCMake 4.5.1でGNU ld 2.47とmold 3.0.0をそれぞれ検証し、OLDとNEWでproduction 7本・testing
+133本の生成link commandが一致した。本体・worker・helperのELFでも、各条件内で動的未定義symbolと
+`DT_NEEDED`の順序が一致した。CMP0179は未設定を維持し、`--debug-output`で出るその診断は
+今回の解消対象に含めない。
 
 外部flagのauthorityは上記External toolchain inputsのままとする。Moguet自身が同期するのは
 `CMAKE_EXE_LINKER_FLAGS`だけで、shared / module flagsとconfiguration別flagsはCMakeの
-environment初期化、cache、toolchainに委ねる。CMP0156 / CMP0181のNEWへの移行は、必要になった
-時点でexternal flagsとlinker別のgenerated command / symbol closureを検証して決める。
+environment初期化、cache、toolchainに委ねる。今回のfresh configureはGNU ldとmoldをそれぞれ検出した。
+既存のMake build treeで`LDFLAGS`をmoldへ切り替えると生成commandには新しいflagが入り、
+CMakeのlinker IDには初回のGNUが残った。linkerを変えて能力を検証するときはfresh treeを使う。
+CMP0181のNEWへの移行は、必要になった時点でexternal flagsとlinker別のgenerated command /
+symbol closureを検証して決める。
 
 #### Test composition / link firewall
 

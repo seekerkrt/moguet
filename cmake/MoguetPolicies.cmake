@@ -7,9 +7,9 @@ if(POLICY CMP0200)
 endif()
 
 if(POLICY CMP0156)
-    # Preserve static-library repetition and last-occurrence shared-library
-    # ordering, including when an external linker override is supplied.
-    cmake_policy(SET CMP0156 OLD)
+    # Let CMake use the linker's de-duplication rules. The current production
+    # and test links have no static archives that require repetition.
+    cmake_policy(SET CMP0156 NEW)
 endif()
 
 if(POLICY CMP0181)
