@@ -1,3 +1,81 @@
+# Moguet v2.12.2
+
+## English
+
+Moguet v2.12.2 is a backward-compatible PATCH maintenance release relative to
+v2.12.1. It fixes a hang between source build and installation.
+
+### Source build completion
+
+* Fix [Issue #691](https://github.com/seekerkrt/moguet/issues/691). After a
+  successful build, Moguet's process supervisor could continue waiting for
+  adopted descendants, including a long-lived daemon such as an `sccache`
+  server. This kept Moguet from reaching installation even after `makepkg` exited.
+* For a guarded build-only command, Moguet now continues once it has reaped the
+  direct build process and confirmed that `makepkg` exited successfully. Existing
+  checkout and workspace revalidation, artifact validation, install authorization,
+  and workspace cleanup safeguards still apply. This change adds no
+  `sccache`-specific workaround or forced shutdown of daemons.
+* Moguet holds the PackageBase lease through installation and explicit workspace
+  cleanup. After both succeed, it releases the lock even if a running daemon
+  still holds an inherited file descriptor.
+
+### Boundaries and verification
+
+* `makepkg` and the PKGBUILD are responsible for synchronizing all required build
+  workers before reporting success. Unregistered workers that continue after
+  `makepkg` exits are outside the completion guarantee. A failed or
+  signal-terminated build still waits to reap all adopted children, which can
+  prolong the wait. If waiting or a later phase fails, inherited file descriptors
+  can keep the lease held until they close.
+* Targeted verification used real `makepkg` and an isolated, real `sccache`
+  server. Two consecutive runs in the same checkout built the package, completed
+  the install phase using a fixture, cleaned up the workspace, and allowed
+  lease reacquisition while that server remained alive. The original libsoup
+  upgrade and installation with the system pacman were outside that verification.
+
+### Compatibility
+
+* CLI commands, options, configuration, and storage layout retain their
+  existing contracts. VCS/devel Git revision tracking remains OFF by default.
+
+## 日本語
+
+Moguet v2.12.2は、v2.12.1に対して後方互換なPATCHメンテナンスリリースです。
+ソースビルドからインストールへ進めなくなる不具合を修正します。
+
+### ソースビルドの完了判定
+
+* [Issue #691](https://github.com/seekerkrt/moguet/issues/691)を修正します。
+  ビルドが正常に終了しても、Moguetのプロセス監視が、引き取った子プロセスに含まれる
+  `sccache`サーバーなどの常駐daemonを待ち続けることがありました。
+  このため、`makepkg`が終了した後もインストールに進めませんでした。
+* ガード付きのビルド専用コマンドでは、直接起動したビルドプロセスを回収し、
+  `makepkg`の正常終了を確認した時点で後続処理に進みます。
+  checkoutとworkspaceの再検証、artifact検証、インストール承認、workspace cleanupの
+  既存の安全条件は引き続き適用します。この修正による`sccache`固有の回避処理や
+  daemonの強制停止の追加はありません。
+* インストールと明示的なworkspace cleanupが完了するまでPackageBase leaseを保持します。
+  両方が成功した後は、動作中のdaemonに継承されたファイルディスクリプタが残っていても、
+  ロックを解放します。
+
+### 完了保証の範囲と検証
+
+* ビルドに必須のworkerを同期してから成功を返す責務は、`makepkg`とPKGBUILDにあります。
+  `makepkg`の終了後も動き続ける未登録のworkerは、完了保証の対象外です。
+  ビルドが失敗した場合やシグナルで終了した場合は、引き取ったすべての子プロセスを
+  従来どおり回収するため、待機が長引くことがあります。待機や後続処理が失敗した場合は、
+  継承されたファイルディスクリプタが閉じるまでleaseが保持されることがあります。
+* 対象を絞った検証では、実際の`makepkg`と、隔離した実際の`sccache`サーバーを使用しました。
+  同じcheckoutで2回連続してビルドし、fixtureを使ったインストール段階とworkspace cleanupを
+  完了しました。サーバーが動作したままleaseを再取得できました。
+  元のlibsoup更新の再試行と、システムのpacmanによる実インストールは、この検証の対象外です。
+
+### 互換性
+
+* CLIのコマンド・オプション、設定、保存先の構成は既存の契約を維持します。
+  VCS/develのGit revision trackingは引き続き既定でOFFです。
+
 # Moguet v2.12.1
 
 This tracked file is the source of truth for release bodies. The English and
