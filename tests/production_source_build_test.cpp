@@ -25,7 +25,9 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <memory>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -2120,6 +2122,117 @@ void test_local_dependency_invocation_executes_provider_without_aur_units(
             metadata_stub::release_call_count() == 1,
         "Provider-only local dependency invocation did not close its installed metadata authority");
     process_stub::require_process_expectations_consumed();
+}
+
+void test_repository_provider_prompt_projects_all_to_one_exact_transaction() {
+    const std::string dependency = "virtual-local-api";
+    const std::string alias = "virtual-local-api-alias";
+    const auto providers_for = [](const std::string& name) {
+        return std::vector<ProvidedDependency>{
+            make_repository_provider("extra", "local-root-provider", name, name + "=1", "2.4-1"),
+            make_repository_provider("community", "local-extra-provider", name, name + "=1", "2.4-1")};
+    };
+    const auto offered = providers_for(dependency);
+    const auto alias_candidates = providers_for(alias);
+    const std::vector<ProvidedDependency> expected_decisions{
+        offered[0], offered[1], alias_candidates[0], alias_candidates[1]};
+    const auto metadata = local_repository_provider_metadata_fixture();
+    const std::string expected_command = shell_join(
+        {"sudo", "pacman", "-S", "--asdeps", "--needed", "--",
+         "extra/local-root-provider", "community/local-extra-provider"});
+
+    for(const std::string expression : {"1-2", "a"}) {
+        query_stub::reset_repository_stub();
+        query_stub::reset_aur_stub();
+        process_stub::reset_process_stub();
+        metadata_stub::reset_alpm_stub();
+        metadata_stub::set_package_absent();
+        for(const auto& name : {dependency, alias}) {
+            query_stub::set_repository_package_response(name, std::nullopt);
+            query_stub::set_aur_package_response(name, std::nullopt);
+        }
+        query_stub::set_repository_provider_response(dependency, offered);
+        query_stub::set_repository_provider_response(alias, alias_candidates);
+
+        std::istringstream input(expression + "\n" + expression + "\n");
+        std::ostringstream output;
+        AppConfig config = noninteractive_config();
+        config.provider_selection = std::make_shared<ProviderSelectionSession>(input, output, true);
+        const LocalBuildPlan plan = resolve_local_build_plan(
+            metadata, "x86_64", provider_selection_callback(config));
+        expect(plan.failures().empty(), expression + ": local dependency plan failed");
+        require_executable_build_plan(metadata.package_base, plan.build_plan());
+        const auto& decisions = plan.build_plan().provided;
+        expect(std::equal(
+                   decisions.begin(), decisions.end(), expected_decisions.begin(),
+                   expected_decisions.end(), [](const auto& decision, const auto& provider) {
+                       return decision.provider == provider &&
+                              decision.resolution == ProviderResolutionKind::UserSelected;
+                   }),
+               expression + ": both selected provider sets did not reach the BuildPlan");
+        expect(output.str().find("Choose a provider for " + dependency + ":") != std::string::npos &&
+                   output.str().find("Choose a provider for " + alias + ":") != std::string::npos,
+               expression + ": the production callback did not prompt for each dependency");
+
+        auto preparation = prepare_local_source_build_dependencies(plan, false, true);
+        expect(preparation.remote_work_items().empty() &&
+                   preparation.selected_repository_providers() == offered,
+               expression + ": local dependency preparation lost order or identity deduplication");
+        preflight_local_source_build_dependencies(preparation, config);
+        expect(process_stub::run_command_call_count() == 0,
+               expression + ": a mutation ran before transaction execution");
+
+        const ValidatedCacheRoot cache_root = prepare_process_cache_root();
+        expect_database_paths();
+        auto invocation = prepare_local_source_build_dependency_invocation(
+            std::move(preparation), cache_root, config);
+        expect(invocation.selected_repository_providers == offered,
+               expression + ": the invocation changed the selected repository providers");
+        process_stub::expect_run_command(expected_command, 0);
+        const auto result = execute_prepared_source_build_invocation(
+            std::move(invocation), config);
+        expect(result.is_success() && process_stub::run_command_call_count() == 1 &&
+                   process_stub::last_run_command() == expected_command,
+               expression + ": expected one transaction with the two exact targets in candidate order");
+        process_stub::require_process_expectations_consumed();
+    }
+    query_stub::reset_repository_stub();
+    query_stub::reset_aur_stub();
+}
+
+void test_repository_provider_all_rejects_incompatible_identities_before_mutation() {
+    query_stub::reset_repository_stub();
+    query_stub::reset_aur_stub();
+    process_stub::reset_process_stub();
+    const std::string dependency = "virtual-local-api";
+    query_stub::set_repository_package_response(dependency, std::nullopt);
+    query_stub::set_aur_package_response(dependency, std::nullopt);
+    query_stub::set_repository_package_response("virtual-local-api-alias", "extra");
+    query_stub::set_repository_provider_response(
+        dependency,
+        {make_repository_provider("extra", "local-root-provider", dependency, dependency + "=1", "2.4-1"),
+         make_repository_provider("community", "local-root-provider", dependency, dependency + "=1", "2.4-1")});
+
+    std::istringstream input("all\n");
+    std::ostringstream output;
+    AppConfig config = noninteractive_config();
+    config.provider_selection = std::make_shared<ProviderSelectionSession>(input, output, true);
+    expect_runtime_error(
+        [&]() {
+            static_cast<void>(resolve_local_build_plan(
+                local_repository_provider_metadata_fixture(), "x86_64",
+                provider_selection_callback(config)));
+        },
+        "all with incompatible repository identities",
+        "Selected providers use incompatible identities for package local-root-provider");
+    expect(output.str().find("Select providers from [1-2]") != std::string::npos &&
+               !config.provider_selection->reuse_provider_selection(dependency, {}).has_value() &&
+               process_stub::run_command_call_count() == 0 &&
+               process_stub::capture_command_call_count() == 0,
+           "unsafe all did not reach the prompt, recorded a partial choice, or started a process");
+    process_stub::require_process_expectations_consumed();
+    query_stub::reset_repository_stub();
+    query_stub::reset_aur_stub();
 }
 
 void test_selected_repository_provider_projection_and_invocation_deduplication() {
@@ -6235,6 +6348,8 @@ int main() {
                 environment);
             test_local_dependency_invocation_executes_provider_without_aur_units(
                 environment);
+            test_repository_provider_prompt_projects_all_to_one_exact_transaction();
+            test_repository_provider_all_rejects_incompatible_identities_before_mutation();
             test_set_static_preparation_accepts_split_and_multiple(environment);
             test_set_static_preparation_rejects_invalid_sets_before_mutation(
                 environment);

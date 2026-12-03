@@ -20,6 +20,16 @@ bool is_ascii_whitespace(char character) noexcept {
     }
 }
 
+bool is_all_selector(std::string_view token) noexcept {
+    if(token.empty() || (token.front() != 'a' && token.front() != 'A')) {
+        return false;
+    }
+    return token.size() == 1 ||
+           (token.size() == 3 &&
+            (token[1] == 'l' || token[1] == 'L') &&
+            (token[2] == 'l' || token[2] == 'L'));
+}
+
 enum class IndexStatus { Valid,
                          Malformed,
                          OutOfRange };
@@ -52,8 +62,22 @@ void parse_atom(
     std::string_view token,
     std::size_t offset,
     std::size_t candidate_count,
+    SelectionExpressionGrammar grammar,
     SelectionExpressionParseResult& result) {
     const std::string_view original = token;
+    auto issue = [&](SelectionExpressionIssueKind kind) {
+        result.issues.push_back({kind, std::string(original), offset});
+    };
+    if(grammar == SelectionExpressionGrammar::NumericWithAll &&
+       is_all_selector(token)) {
+        if(candidate_count == 0) {
+            issue(SelectionExpressionIssueKind::IndexOutOfRange);
+        } else {
+            result.expression.includes_all = true;
+        }
+        return;
+    }
+
     const bool is_exclusion = token.front() == '^';
     if(is_exclusion) token.remove_prefix(1);
 
@@ -65,9 +89,6 @@ void parse_atom(
                                  ? parse_index(token.substr(separator + 1), candidate_count)
                                  : first;
 
-    auto issue = [&](SelectionExpressionIssueKind kind) {
-        result.issues.push_back({kind, std::string(original), offset});
-    };
     if(first.status == IndexStatus::Malformed ||
        last.status == IndexStatus::Malformed) {
         issue(SelectionExpressionIssueKind::MalformedToken);
@@ -95,7 +116,8 @@ void parse_atom(
 } // namespace
 
 SelectionExpressionParseResult parse_selection_expression(
-    std::string_view input, std::size_t candidate_count) {
+    std::string_view input, std::size_t candidate_count,
+    SelectionExpressionGrammar grammar) {
     SelectionExpressionParseResult result;
     std::size_t atom_begin = std::string_view::npos;
     std::size_t last_comma = std::string_view::npos;
@@ -106,7 +128,7 @@ SelectionExpressionParseResult parse_selection_expression(
         if(atom_begin == std::string_view::npos) return;
         parse_atom(
             input.substr(atom_begin, end - atom_begin), atom_begin,
-            candidate_count, result);
+            candidate_count, grammar, result);
         atom_begin = std::string_view::npos;
         has_atom_since_comma = true;
     };
@@ -145,13 +167,17 @@ SelectionExpressionParseResult parse_selection_expression(
 
 NormalizedSelectionExpressionResult normalize_selection_expression(
     const SelectionExpression& expression, std::size_t candidate_count) {
-    if(expression.include_indices.empty() &&
+    if(!expression.includes_all && expression.include_indices.empty() &&
        expression.exclude_indices.empty()) {
         return SelectionExpressionIssue{
             SelectionExpressionIssueKind::MalformedToken, "", 0};
     }
-    const bool has_includes = !expression.include_indices.empty();
-    std::vector<bool> included(candidate_count, !has_includes);
+    if(expression.includes_all && candidate_count == 0) {
+        return SelectionExpressionIssue{
+            SelectionExpressionIssueKind::IndexOutOfRange, "", 0};
+    }
+    std::vector<bool> included(
+        candidate_count, expression.includes_all || expression.include_indices.empty());
     std::vector<bool> excluded(candidate_count, false);
     for(std::size_t index : expression.include_indices) {
         if(index == 0 || index > candidate_count) {

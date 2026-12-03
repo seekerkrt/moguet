@@ -174,7 +174,10 @@ actual build/install; neither guarantees the safety of upstream code or packages
 - When multiple provider candidates remain, an interactive TTY lists
   source-aware candidates by number. It accepts one number, multiple numbers
   (`1 3`, `1,3`), inclusive ranges (`1-3`), and exclusions (`^4`, `^2-4`)
-  within the resolved repository or AUR candidate set. There is no default.
+  within the resolved repository or AUR candidate set. Enter `a` or `all`
+  (case-insensitive) to include every displayed candidate, including those
+  that are not installed. Exclusions still apply, as in `all,^2`.
+  There is no default.
   Empty input, `q`, `quit`, `cancel`, or EOF cancels; invalid input retries.
 - An interactive provider list appends localized `[installed]` when the
   candidate's package name exists in the read-only local package database.
@@ -189,8 +192,8 @@ actual build/install; neither guarantees the safety of upstream code or packages
   numbers, space/comma-separated lists (`1 3`, `1,3`), inclusive ranges
   (`1-2,4`), exclusions (`^4`, `^2-4`), and an `@group` selector for a
   displayed official group. Exclusions also apply to expanded groups; there
-  is no default, even for one candidate. Provider selection uses the same
-  numeric grammar without the root-only `@group` selector.
+  is no default, even for one candidate. Provider selection shares these
+  numeric forms.
   Empty input, `q`, `quit`, `cancel`, or EOF cancels, and invalid input retries
   against the same candidate list.
 - Root package discovery does not query candidates or prompt on non-TTY stdin

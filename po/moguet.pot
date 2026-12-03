@@ -7429,8 +7429,11 @@ msgstr ""
 msgid "Choose a provider for {}:"
 msgstr ""
 
+#. TRANSLATORS: The placeholder is the displayed numeric
+#. provider-choice range. Keep the ASCII input examples,
+#. including a, all and ^2, unchanged.
 #, c++-format
-msgid "Select providers from [{}] (1 2, 1,2, 1-2; exclude ^2):"
+msgid "Select providers from [{}] (1 2, 1,2, 1-2; a or all for every candidate; exclude ^2):"
 msgstr ""
 
 msgid "Enter, q, quit, or cancel to cancel. Selection:"
