@@ -173,6 +173,7 @@ for policy in CMP0200 CMP0156 CMP0181
 do
     assert_not_contains "$direct_configure_log" "Policy $policy is not set"
 done
+assert_not_contains "$direct_configure_log" 'The OLD behavior for policy CMP0156'
 assert_contains \
     "$direct_tree/CMakeFiles/moguet-alpm-receipt-helper.dir/link.txt" \
     '-Wl,--build-id=md5 -Wl,-rpath,"$ORIGIN"'
