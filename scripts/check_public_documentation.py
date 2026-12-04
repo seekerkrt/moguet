@@ -125,8 +125,17 @@ def assert_semantic_text_contract(
     label: str,
     text: str,
     contract: SemanticTextContract,
+    *,
+    markdown_blocks: bool = False,
 ) -> None:
-    normalized = " ".join(text.split()).casefold()
+    # Keep paragraph and item starts for unqualified claims; ordinary soft
+    # wrapping still belongs to the same sentence and retains its qualifier.
+    if markdown_blocks:
+        text = re.sub(r"(?m)^([ \t]*#{1,6}[ \t]+[^\n]*)$", r"\1\n", text)
+        blocks = re.split(r"\n[ \t]*\n|(?m:^[ \t]*(?:[-+*]|[0-9]+[.)])[ \t]+)", text)
+    else:
+        blocks = [text]
+    normalized = "\n".join(" ".join(block.split()).casefold() for block in blocks)
     missing = [
         pattern
         for pattern in contract.required_patterns
@@ -198,6 +207,12 @@ def reviewed_source_runtime_help_contracts(
                 ),
                 (r"repository update diff policy",),
             ),
+            "--auto-accept-upstream": SemanticTextContract(
+                (r"canonical aur recipe forward updates", r"complete review display", r"policy notification", r"interactive standard input", r"--nodiff and --noconfirm"),
+            ),
+            "review.auto_accept_upstream = true|false": SemanticTextContract(
+                (r"strict boolean", r"default false", r"cli takes precedence"),
+            ),
             "--diff": SemanticTextContract(
                 (
                     r"repository (?:updates|diff)",
@@ -205,7 +220,7 @@ def reviewed_source_runtime_help_contracts(
                     r"exact (?:fetched )?target",
                     r"(?:previous|last) reviewed revision",
                     r"all tracked source.*(?:first review|initial)|(?:first review|initial).*all tracked source|initial full tracked-file review",
-                    r"advance.*reviewed state.*explicit acceptance|explicit acceptance.*advance.*reviewed state",
+                    r"advance.*reviewed state.*explicit acceptance.*eligible forward update.*by policy",
                 ),
             ),
             "--nodiff": SemanticTextContract(
@@ -237,6 +252,12 @@ def reviewed_source_runtime_help_contracts(
                 ),
                 (r"リポジトリ更新差分の確認方針",),
             ),
+            "--auto-accept-upstream": SemanticTextContract(
+                (r"正規の aur レシピ", r"前進更新", r"レビュー全体の表示", r"ポリシーの通知", r"対話可能な標準入力", r"--nodiff.*--noconfirm"),
+            ),
+            "review.auto_accept_upstream = true|false": SemanticTextContract(
+                (r"厳密な真偽値", r"既定は false", r"cli が優先"),
+            ),
             "--diff": SemanticTextContract(
                 (
                     r"(?:repository|リポジトリ)(?: update|更新)",
@@ -244,7 +265,7 @@ def reviewed_source_runtime_help_contracts(
                     r"exact (?:fetched )?target",
                     r"(?:previous|前回の) reviewed revision",
                     r"初回review.*tracked (?:source|file)全体|initial full tracked-file review",
-                    r"explicit acceptance.*reviewed state.*進め",
+                    r"explicit acceptance.*適格な前進更新.*ポリシー受諾.*reviewed state.*進め",
                 ),
             ),
             "--nodiff": SemanticTextContract(
@@ -1052,11 +1073,22 @@ def reviewed_source_documentation_contracts(
     return {
         repository_root / "README.md": (
             (
-                "last explicitly accepted exact upstream commit for each PackageBase",
+                "last accepted exact upstream commit for each PackageBase",
                 "existing cache created before this workflow",
                 "full tracked-file review",
                 "previous reviewed revision",
-                "only an explicit interactive `y` or `yes`",
+                "By default, only an explicit interactive `y` or `yes`",
+                "flushes it, then prints and flushes a notice",
+                "all authoritative devel builds require manual acceptance",
+                "recorded as `policy_cli` or `policy_config`",
+                "remote `build`, supported targeted `-S` installs (Auto, `--aur`, or `--select`)",
+                "exact target-less Auto `-Su` / `-Syu`",
+                "`--auto-accept-upstream` / `--no-auto-accept-upstream`",
+                "the `auto_accept_upstream` key in `[review]`",
+                "remove the entire `auto_accept_upstream` key",
+                "An official root alone does not start AUR dependency resolution",
+                "Old readers reject v2 reviewed-source state",
+                "manual recovery of a damaged tip of unknown version can also write v2",
                 "do not advance reviewed state",
                 "compare-and-swap guard",
                 "separate overlay on the reviewed commit",
@@ -1068,11 +1100,14 @@ def reviewed_source_documentation_contracts(
         ),
         repository_root / "README.ja.md": (
             (
-                "最後に明示acceptしたexact upstream commitをPackageBaseごと",
+                "最後に受諾したexact upstream commitをPackageBaseごと",
                 "このworkflowより前から存在するcache",
                 "tracked file全体をfull review",
                 "previous reviewed revision",
                 "interactive `y` / `yes`を明示入力した場合だけ",
+                "official root単独ではAUR依存の解決を開始しません",
+                "旧readerはv2のreviewed-source stateを拒否",
+                "configから`auto_accept_upstream`を行ごと外",
                 "reviewed stateは進めません",
                 "compare-and-swap guard",
                 "reviewed commit上の別overlay",
@@ -1119,6 +1154,10 @@ def reviewed_source_documentation_contracts(
                 "root `PKGBUILD`またはtop-level `*.install`",
                 "reviewのmaterialize / 表示成功とacceptanceは別event",
                 "CAS semantics",
+                "通常forward updateだけが対象",
+                "すべてのauthoritative develは手動受諾を要する",
+                "Policy受諾は人間による明示reviewを証明しない",
+                "旧readerはv2を拒否する",
                 "exact targetへdetached checkout",
                 "invocation-local overlay",
                 "no reviewed state -> Missing -> InitialFullReview",
@@ -1127,6 +1166,22 @@ def reviewed_source_documentation_contracts(
                 "generic source identity projection != reviewed-source persistent/build authority",
                 "generic projectionを`Known`へ昇格させない",
             ),
+            (),
+        ),
+        repository_root / "docs/contracts/interactive-confirmation.md": (
+            (
+                "明示した `y` / `yes` を要求する",
+                "表示と通知のflush後に専用receiptを発行する",
+                "generic confirmationのtoken、default、`--noconfirm`からこのreceiptは得られない",
+            ),
+            (),
+        ),
+        repository_root / "docs/contracts/devel-tracking.md": (
+            ("authoritative develとbootstrapは手動限定", "Pはschema v1（27 keys）を維持"),
+            (),
+        ),
+        repository_root / "docs/versioning.md": (
+            ("v2.13.0の限定的なMINOR判断", "警告後の明示手動復旧でv2/manual", "falseでも新config keyを行ごと外す"),
             (),
         ),
         repository_root / "docs/contracts/source-package-identity.md": (
@@ -1142,7 +1197,7 @@ def reviewed_source_documentation_contracts(
         repository_root / "man/moguet.1.in": (
             (
                 "previous reviewed revision to the exact fetched target",
-                "Only explicit acceptance after a complete review advances reviewed state",
+                "With the policy off, only explicit acceptance after a complete review advances reviewed state",
                 "does not advance reviewed state",
                 "invocation-local editor policy, not upstream reviewed-source acceptance",
                 "Persistent PackageBase-scoped reviewed AUR revision state",
@@ -1191,6 +1246,23 @@ def check_reviewed_source_documentation(
         repository_root
     ).items():
         assert_document_contract(path, required, forbidden)
+    # Catch contradictory additions even if the valid manual/opt-in text survives.
+    dangerous_claims = SemanticTextContract((), (
+        r"policy acceptance (?:is allowed|succeeds) (?:without|after skipping) review display",
+        r"--noconfirm`? (?:authorizes|grants) (?:recipe|reviewed-source) acceptance",
+        r"authoritative devel (?:builds|updates) (?:are automatically accepted|can be auto-accepted)",
+        r"policy acceptance (?:is recorded as|proves) (?:explicit )?human review",
+        r"(?m)(?:^|[.!?。] )only explicit acceptance after a complete review advances reviewed state[.!]",
+        r"(?m)(?:^|[.!?。] ?)(?:完全な|全)review後の明示(?:的な)?受諾だけがreviewed stateを進める。",
+        r"old readers (?:accept|can read) v2 reviewed-source state",
+        r"旧(?:版|reader)(?:は|でも)v2のreviewed-source stateを(?:受理|受諾|読める)",
+        r"authoritative devel (?:and bootstrap|builds and bootstrap) (?:can be|are) (?:auto-accepted|automatically accepted)",
+        r"authoritative develとbootstrapは自動受諾(?:できる|される)",
+        r"manual recovery of (?:a |an )?(?:damaged )?tip of unknown version always (?:writes|stores) v1",
+        r"版不明tipの手動復旧では常にv1を保存する",
+    ))
+    for path in reviewed_source_documentation_contracts(repository_root):
+        assert_semantic_text_contract(shown_path(path), read_text(path), dangerous_claims, markdown_blocks=True)
     check_reviewed_source_completion_semantics(repository_root)
 
 

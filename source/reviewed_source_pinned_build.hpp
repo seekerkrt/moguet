@@ -102,6 +102,20 @@ publish_accepted_reviewed_source_checkout(
 confirm_already_reviewed_source_checkout(
     AlreadyReviewedSourceCheckout target);
 
+// The codec can construct historical values, including policy records. Only
+// an accepted exact checkout may ask the production store to publish one.
+class ReviewedSourceStateStoreWriter final {
+    ReviewedSourceStateStoreWriter() = delete;
+    friend ReviewedSourcePublicationResult publish_accepted_reviewed_source_checkout_with_editor_overlay(
+        AcceptedReviewedSourceCheckout, ReviewedSourceEditorOverlayProof);
+#if defined(MOGUET_ENABLE_REVIEWED_SOURCE_STATE_STORE_TEST_HOOKS) || defined(MOGUET_ENABLE_DEVEL_PACKAGE_ASSESSMENT_TEST_HOOKS)
+    friend ReviewedSourceStateStorePublishResult publish_reviewed_source_state(
+        const ReviewedSourceState&, const std::optional<ReviewedSourceStateObservedRecord>&);
+#endif
+    static ReviewedSourceStateStorePublishResult publish(
+        const ReviewedSourceState& state, const std::optional<ReviewedSourceStateObservedRecord>& expected);
+};
+
 enum class ReviewedSourcePinnedCheckoutFailureReason {
     InvalidAcceptedCapability,
     InvalidAlreadyReviewedCapability,
@@ -519,6 +533,8 @@ public:
     [[nodiscard]] const AurReviewedSourceReviewIdentity& identity() const;
     [[nodiscard]] const SourceRevisionIdentity& reviewed_upstream_base_revision()
         const;
+    [[nodiscard]] std::optional<ReviewedSourceAcceptanceOrigin> invocation_acceptance_origin() const;
+    [[nodiscard]] bool has_manual_acceptance() const;
     [[nodiscard]] const ReviewedSourceState& reviewed_state() const;
     [[nodiscard]] const ReviewedSourceStateObservedRecord& published_record()
         const;

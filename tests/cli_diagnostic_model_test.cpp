@@ -434,6 +434,7 @@ void test_rich_cli_option_and_ownership_contract() {
         expect(
             static_cast<std::size_t>(legacy.id) == index &&
                 (legacy.id == GlobalOptionId::Details || legacy.id == GlobalOptionId::Devel || legacy.id == GlobalOptionId::NoDevel ||
+                 legacy.id == GlobalOptionId::AutoAcceptUpstream || legacy.id == GlobalOptionId::NoAutoAcceptUpstream ||
                  static_cast<std::size_t>(rich.id) == index) &&
                 rich.canonical_token == legacy.token,
             "Existing global option ID/token order drifted");
@@ -443,6 +444,12 @@ void test_rich_cli_option_and_ownership_contract() {
                static_cast<std::size_t>(OptionId::Devel) == 24 && static_cast<std::size_t>(OptionId::NoDevel) == 25 &&
                option_id(GlobalOptionId::Devel) == OptionId::Devel && option_id(GlobalOptionId::NoDevel) == OptionId::NoDevel,
            "Devel options renumbered the existing exported IDs");
+    for(const auto id : {GlobalOptionId::AutoAcceptUpstream, GlobalOptionId::NoAutoAcceptUpstream}) {
+        const auto& option = option_contract(option_id(id));
+        expect(!global_option_spec(id).accepts_attached_value && option.owner == GrammarOwnership::MoguetOwned &&
+                   option.lexical_placement == OptionLexicalPlacement::ParserGlobalNormalPosition,
+               "Recipe policy option lost its Moguet-owned flag contract");
+    }
     const GlobalOptionSpec* global = find_moguet_global_option("--details");
     const OptionContract& details = option_contract(OptionId::Details);
     expect(

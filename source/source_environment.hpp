@@ -7,6 +7,7 @@
 struct SourceEnvironmentAssignment {
     std::string key;
     std::string value;
+    bool operator==(const SourceEnvironmentAssignment&) const = default;
 };
 
 struct SourceBuildEnvironment {
@@ -17,6 +18,7 @@ struct SourceBuildEnvironment {
     // POLICY(#242): requested/PackageBase fallbackは、従来どおりnonempty assignmentの
     // 有無で決める。empty definitionの存在判定にはdefines()を使う。
     bool has_forwarded_nonempty_assignment() const;
+    bool operator==(const SourceBuildEnvironment&) const = default;
 };
 
 // CLI buildはemptyをforwardし、source preferenceはemptyを省く既存契約を表す。

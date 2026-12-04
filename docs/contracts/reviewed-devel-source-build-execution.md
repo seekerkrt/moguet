@@ -43,6 +43,12 @@ terminal表示とexact command recordの分離・件数authorityは
 
 ## Initial subset / intent policy
 
+authoritative develのrecipe authorityには手動由来のproofが必要である。CLI/configのpolicy受諾や
+policy由来の保存recordだけでこのbridgeへ入れない。手動必須経路で同一targetのpolicy由来recordを使う場合も、
+full reviewを再提示して今回の手動receiptをpinに束縛する。stored originと今回のreceiptは独立し、Rの
+generation/digestを保持する。S3 bindingでも手動authorityを照合し、S4/S5/S6、上流snapshotと
+submodule closureの各確認は従来のauthorityに従う。[Reviewed-source契約](reviewed-source-state.md)
+
 authoritative preparationはvalid typed pinと同じcheckout identity、AUR source/base、required childを照合する。
 editor overlay、empty/duplicate required children、needed、rm-deps、未解決OnlyIfUpdated intentは開始前に拒否する。
 Legacyを明示選択した場合は既存factory/compatibility semanticsを維持し、S6 publicationを開始しない。

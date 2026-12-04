@@ -272,3 +272,17 @@ SrcinfoSourceMetadataParseResult parse_srcinfo_source_metadata(
     }
     return SrcinfoSourceMetadataParseResult(std::move(metadata));
 }
+
+bool has_reviewed_devel_git_source_shape(const ParsedSrcinfoSourceMetadata& metadata) {
+    unsigned git_count = 0;
+    for(const auto& entry : metadata.source_entries) {
+        if(entry.architecture_qualifier) return false;
+        const auto& source = entry.parsed_source;
+        if(source.kind == ParsedSourceEntryKind::Local) continue;
+        if(source.kind != ParsedSourceEntryKind::Vcs || !source.vcs ||
+           source.vcs->recognized_kind != ParsedSourceVcsKind::Git || source.transport_scheme != std::optional<std::string>("https") ||
+           source.vcs->query || (source.vcs->selector && source.vcs->selector->recognized_role != ParsedSourceSelectorRole::Branch)) return false;
+        ++git_count;
+    }
+    return git_count == 1;
+}

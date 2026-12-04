@@ -1209,6 +1209,59 @@ for execution_case in syu-explicit syu-dependency su-explicit; do
     fi
 done
 
+# Run the policy-enabled transition with actual Git objects. Strict Git sees
+# the canonical remote identity; this transport can only read the private repo.
+setup_coordinated_execution success explicit policy-on
+recipe_repo=$case_dir/recipe
+/usr/bin/git init -q -b main "$recipe_repo"
+cat > "$recipe_repo/PKGBUILD" <<'RECIPE'
+pkgname=virtualbox-ext-oracle
+pkgver=7.2.18
+pkgrel=1
+arch=(x86_64)
+depends=('virtualbox=7.2.18')
+package() { :; }
+RECIPE
+cat > "$recipe_repo/.SRCINFO" <<'SRCINFO'
+pkgbase = virtualbox-ext-oracle
+    pkgver = 7.2.18
+    pkgrel = 1
+    arch = x86_64
+    depends = virtualbox=7.2.18
+pkgname = virtualbox-ext-oracle
+SRCINFO
+/usr/bin/git -C "$recipe_repo" add -- PKGBUILD .SRCINFO
+/usr/bin/git -C "$recipe_repo" -c user.name=fixture -c user.email=fixture@localhost commit -qm recipe
+cat > "$case_dir/git-private" <<'PRIVATE_GIT'
+#!/usr/bin/python3
+import os
+from pathlib import Path
+import sys
+
+args = sys.argv[1:]
+for i, arg in enumerate(args):
+    if arg in ("clone", "fetch", "ls-remote"):
+        recipe = Path(__file__).resolve().parent / "recipe"
+        args[i:i] = ["-c", "protocol.allow=never", "-c", "protocol.https.allow=never",
+                     "-c", "protocol.file.allow=always", "-c",
+                     f"url.{recipe.as_uri()}.insteadOf=https://aur.archlinux.org/virtualbox-ext-oracle.git"]
+        break
+os.execv("/usr/bin/git", ["git", *args])
+PRIVATE_GIT
+chmod 700 "$case_dir/git-private"
+export MOGUET_TEST_GIT_EXECUTABLE=$case_dir/git-private
+run_status_pty 0 'yes\nyes\nyes\nyes\nyes\n' --auto-accept-upstream --noedit -Syu
+assert_coordinated_only_target -Syu
+assert_event_count_before 2 "aur info-strict virtualbox-ext-oracle" "sudo pacman -R -- virtualbox-ext-oracle"
+assert_event_before "sudo pacman -R -- virtualbox-ext-oracle" "sudo pacman -Syu"
+assert_event_before "sudo pacman -Syu" "makepkg -sc"
+assert_event_before "makepkg -sc" "fixture phase installed"
+assert_contains 'virtualbox-ext-oracle 7.2.18-1 explicit' "$foreign_inventory"
+assert_not_contains 'Accepting the displayed recipe' "$output_file"
+test -s "$XDG_STATE_HOME/moguet/reviewed-sources/aur/virtualbox-ext-oracle/1.toml"
+echo 'policy ON transition: explicit approval, two observations, removal=1 repository=1 build=1 install=1 manual R'
+unset MOGUET_TEST_GIT_EXECUTABLE
+
 for phase in repository reason; do
     setup_coordinated_execution success explicit
     if [ "$phase" = repository ]; then
@@ -1985,6 +2038,20 @@ assert_not_contains "PackageBase" "$output_file"
 assert_contains "Cancelled: Package selection was cancelled." "$output_file"
 assert_event_prefix_absent '^(sudo|pacman|pacman-conf|git|makepkg|aur) '
 assert_state_log_absent
+
+setup_case select-aur-policy-cancel
+run_status_pty 1 'q\n' -S --auto-accept-upstream --select --aur select-scope
+assert_contains "Cancelled: Package selection was cancelled." "$output_file"
+assert_event_prefix_absent '^(sudo|pacman|pacman-conf|git|makepkg|aur) '
+assert_state_log_absent
+
+for flag in --auto-accept-upstream --no-auto-accept-upstream; do
+    setup_case "select-repo-policy-${flag#--}"
+    run_status_pty 1 '1\n' -S --select "$flag" select-mixed
+    assert_contains "at least one canonical AUR recipe" "$output_file"
+    assert_event_prefix_absent '^(sudo|git|makepkg) '
+    assert_state_log_absent
+done
 
 setup_case select-repository-range-needed-one-transaction
 run_status_pty 0 '1-2\n' -S --select --repo --needed select-repository

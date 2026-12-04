@@ -1069,6 +1069,18 @@ bool invocation_result_is_consistent(
     }
     if(has_unknown_status || terminal_count > 1) return false;
 
+    if(execution.status == AurUpdateInvocationExecutionStatus::BlockedByReviewPolicy) {
+        return (execution.phase == AurUpdateInvocationExecutionPhase::BeforeCacheActivation ||
+                execution.phase == AurUpdateInvocationExecutionPhase::BeforeProviderTransaction) &&
+               execution.review_policy_diagnostic && !execution.review_policy_diagnostic->empty() &&
+               (provider_transaction.status == SelectedRepositoryProviderTransactionStatus::NotRequired ||
+                (provider_transaction.status == SelectedRepositoryProviderTransactionStatus::BlockedBeforeExecution &&
+                 provider_transaction.diagnostic == execution.review_policy_diagnostic)) &&
+               std::all_of(execution.work_item_results.begin(), execution.work_item_results.end(), [](const auto& item) {
+                   return item.status == AurUpdateWorkItemExecutionStatus::NotAttempted || item.status == AurUpdateWorkItemExecutionStatus::BootstrapSkipped;
+               });
+    }
+    if(execution.review_policy_diagnostic) return false;
     if(execution.phase == AurUpdateInvocationExecutionPhase::BootstrapDecisions) {
         return execution.status == AurUpdateInvocationExecutionStatus::StoppedOnWorkItemCancellation &&
                provider_transaction.status == SelectedRepositoryProviderTransactionStatus::NotRequired &&
@@ -1099,6 +1111,7 @@ bool invocation_result_is_consistent(
     }
 
     switch(execution.status) {
+        case AurUpdateInvocationExecutionStatus::BlockedByReviewPolicy: return false; // Checked with its phase above.
         case AurUpdateInvocationExecutionStatus::Completed:
             return execution.selected_repository_provider_transaction.is_success() &&
                    terminal_count == 0 && std::all_of(execution.work_item_results.begin(), execution.work_item_results.end(), [](const AurUpdateWorkItemExecutionResult& work_item) {
@@ -1147,6 +1160,7 @@ bool invocation_result_is_consistent(
 bool is_known_invocation_status(
     AurUpdateInvocationExecutionStatus status) noexcept {
     switch(status) {
+        case AurUpdateInvocationExecutionStatus::BlockedByReviewPolicy:
         case AurUpdateInvocationExecutionStatus::Completed:
         case AurUpdateInvocationExecutionStatus::
             StoppedOnProviderTransactionFailure:
@@ -1162,6 +1176,7 @@ bool is_known_invocation_status(
 AurUpdateOperationStatus map_invocation_status(
     AurUpdateInvocationExecutionStatus status) noexcept {
     switch(status) {
+        case AurUpdateInvocationExecutionStatus::BlockedByReviewPolicy: return AurUpdateOperationStatus::BlockedBeforeExecution;
         case AurUpdateInvocationExecutionStatus::Completed:
             return AurUpdateOperationStatus::Completed;
         case AurUpdateInvocationExecutionStatus::
@@ -1448,6 +1463,7 @@ AurUpdateOperationResult reduce_aur_update_operation_result(
     result.preparation_warnings = preparation.warnings;
     if(execution.has_value()) {
         result.execution_status = execution->status;
+        result.review_policy_diagnostic = execution->review_policy_diagnostic;
         result.execution_work_items = execution->work_item_results;
         result.selected_repository_provider_transaction =
             execution->selected_repository_provider_transaction;

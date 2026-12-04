@@ -97,6 +97,32 @@ void report_direct_error(const std::string& diagnostic) {
 // --- 関数宣言 ---
 
 // CLI入口 / help
+SourcePolicyRootClassification::SourcePolicyRootClassification(const std::vector<std::string>& names, bool sync, const AppConfig& config) {
+    if(names.empty() || !std::all_of(names.begin(), names.end(), is_valid_package_name)) return;
+    std::optional<std::vector<std::string>> order;
+    bool repository_only = true;
+    for(const auto& name : names) {
+        if(sync) {
+            // Preference read failures take precedence in the ordinary Auto
+            // preparation. Retain their exact typed payload for logged dispatch.
+            const auto& preference = this->preferences_.emplace_back(read_source_preference_strict(name));
+            if(std::holds_alternative<SourcePreferenceFailure>(preference)) return;
+        }
+        const auto& result = this->observations_.emplace_back(name, query_repository_package_strict(name)).second;
+        const auto* present = std::get_if<RepositoryPackagePresent>(&result);
+        const auto* absent = std::get_if<RepositoryPackageNotFound>(&result);
+        if((present && present->package_name != name) || (!present && !absent)) return;
+        const auto& observed_order = present ? present->configured_repository_order : absent->configured_repository_order;
+        if(this->observations_.size() > 1 && order != observed_order) return;
+        order = observed_order;
+        if(absent) {
+            repository_only = false;
+            if(!config.review_policy_invocation() || config.review_policy_invocation()->conflict().empty()) break;
+        }
+    }
+    this->repository_only_ = repository_only;
+}
+
 int run_moguet(int argc, char* argv[]);
 void print_help();
 std::optional<int> handle_info_only_option(int argc, char* argv[]);
@@ -238,11 +264,40 @@ int run_moguet(int argc, char* argv[]) {
     }
     UserConfig final_user_config = compose_user_config(
         std::move(user_config), parsed.cli_overrides);
-    g_config = make_app_config(
+    const bool policy_enabled = invocation_validation.supports_reviewed_source_policy && final_user_config.review.auto_accept_upstream;
+    std::string policy_conflict;
+    if(policy_enabled) {
+        if(final_user_config.review.diff == ReviewPolicy::Skip) {
+            policy_conflict = parsed.cli_overrides.review_diff == ReviewPolicy::Skip
+                                  ? localization::format_translated_message("Automatic recipe acceptance requires review display. Remove {}.", "--nodiff")
+                                  : localization::format_translated_message("Automatic recipe acceptance requires review display. Use {} to override the configured skip.", "--diff");
+        } else if(parsed.cli_overrides.no_confirm) {
+            policy_conflict = localization::format_translated_message(
+                "Automatic recipe acceptance requires interactive confirmation for other decisions. Remove {}.", "--noconfirm");
+        } else if(!isatty(STDIN_FILENO)) {
+            policy_conflict = localization::translate_message("Automatic recipe acceptance requires interactive standard input. Run in a terminal.");
+        }
+    }
+    // An Auto install or remote build may resolve entirely to official packages.
+    // Only the normal preparation owner knows this; reuse its result at dispatch.
+    const bool classify_before_log = (parsed.cli_overrides.auto_accept_upstream.has_value() || !policy_conflict.empty()) &&
+                                     (parsed.operation == "build" || (parsed.operation == "-S" && parsed.source_selection == PackageSourceSelection::Auto));
+    if(!policy_conflict.empty() && !classify_before_log) {
+        Logger::error(policy_conflict);
+        return 1;
+    }
+    AppConfig invocation_config = make_app_config(
         std::move(final_user_config),
         parsed.cli_overrides.no_confirm,
         parsed.cli_overrides.rm_deps,
         parsed.cli_overrides.presentation_detail);
+    // Only this argv entry point has both strict input provenance and the validated route.
+    using PolicyOrigin = ReviewedSourcePolicyInvocation::Origin;
+    const auto origin = parsed.cli_overrides.auto_accept_upstream ? PolicyOrigin::CommandLine : invocation_config.user_config.review.has_auto_accept_upstream_setting ? PolicyOrigin::Configuration
+                                                                                                                                                                      : PolicyOrigin::BuiltIn;
+    const bool may_issue_policy = policy_enabled && policy_conflict.empty();
+    invocation_config.reviewed_source_policy_.reset(new ReviewedSourcePolicyInvocation(origin, may_issue_policy, std::move(policy_conflict)));
+    g_config = std::move(invocation_config);
     g_config.provider_candidate_presenter_factory =
         make_provider_installed_state_candidate_presenter_factory();
 
@@ -286,7 +341,7 @@ int run_moguet(int argc, char* argv[]) {
             }
             prepared_system_aur_update.emplace(
                 prepare_system_aur_update_operation(
-                    std::move(request.value())));
+                    std::move(request.value()), g_config));
         } catch(const std::exception& error) {
             Logger::error(error.what());
             return 1;
@@ -403,6 +458,7 @@ int run_moguet(int argc, char* argv[]) {
         return 1;
     }
 
+    std::optional<SourcePolicyRootClassification> classified_sync_roots;
     std::optional<RemoteSourceBuildInvocation> prepared_remote_source_build;
     if(parsed.operation ==
            cli_authority::operation_spec(
@@ -414,12 +470,34 @@ int run_moguet(int argc, char* argv[]) {
             // log mutation; the owned environment is used without a second read.
             prepared_remote_source_build.emplace(
                 require_remote_source_build_invocation(parsed));
+            if(classify_before_log) {
+                auto& request = *prepared_remote_source_build;
+                request.classified_source_ = SourcePolicyRootClassification({request.package_name}, false, g_config);
+                if(auto rejected = request.classified_source_->rejection(g_config)) {
+                    Logger::error(*rejected);
+                    return 1;
+                }
+            }
         } catch(const std::exception& error) {
             Logger::error(error.what());
             return 1;
         }
     }
 
+    if(classify_before_log && parsed.operation == "-S" && !parsed.root_package_selection_requested) {
+        try {
+            classified_sync_roots = SourcePolicyRootClassification(parsed.targets, true, g_config);
+            if(auto rejected = classified_sync_roots->rejection(g_config)) {
+                SyncInstallPreparationFailure failure;
+                failure.details.emplace_back(SyncInstallPreparationIssue{SyncInstallPreparationIssueKind::SourceBuildOptionsUnsupported, std::nullopt, std::nullopt, std::move(*rejected)});
+                report_sync_install_preparation_failure(failure);
+                return 1;
+            }
+        } catch(const std::exception& error) {
+            Logger::error(error.what());
+            return 1;
+        }
+    }
     if(!validate_pre_log_operation_route(parsed)) return 1;
 
     if(parsed.operation ==
@@ -704,7 +782,7 @@ int run_moguet(int argc, char* argv[]) {
 
             if(is_sync) {
                 return cmd_sync_install(
-                    parsed, is_sys_upgrade, parsed.source_selection, g_config);
+                    parsed, is_sys_upgrade, parsed.source_selection, g_config, classified_sync_roots ? &*classified_sync_roots : nullptr);
             }
             std::string cmd_prefix = needs_sudo ? "sudo pacman " : "pacman ";
             return run_command(cmd_prefix + join_pacman_args(args));
@@ -738,6 +816,39 @@ int run_moguet(int argc, char* argv[]) {
 
 #ifdef MOGUET_ENABLE_APP_CONFIG_TEST_HOOKS
 namespace {
+
+// This fixture can only observe an owner published by the real argv/config
+// path. Each invocation operates on an empty isolated package database.
+int verify_prepared_review_policy_invocations() {
+    char program[] = "moguet";
+    char operation[] = "upgrade-aur";
+    char positive[] = "--auto-accept-upstream";
+    char* args[] = {program, operation, positive, nullptr};
+    using Origin = ReviewedSourcePolicyInvocation::Origin;
+    for(const bool use_cli_again : {true, false}) {
+        if(run_moguet(3, args) != 0) return 1;
+        const AppConfig first = g_config;
+        if(!first.reviewed_source_policy() || first.reviewed_source_policy()->origin() != Origin::CommandLine)
+            return 1;
+        auto prepared = prepare_upgrade_aur_operation(first);
+        // A copy of the first config still consumes a separately prepared
+        // no-op. Neither matching option values nor matching origin suffice.
+        if(cmd_upgrade_aur(prepare_upgrade_aur_operation(first), AppConfig(first)) != 0) return 1;
+        char* configured_args[] = {program, operation, nullptr};
+        if((use_cli_again ? run_moguet(3, args) : run_moguet(2, configured_args)) != 0) return 1;
+        if(!g_config.reviewed_source_policy() || g_config.reviewed_source_policy() == first.reviewed_source_policy() ||
+           g_config.reviewed_source_policy()->origin() != (use_cli_again ? Origin::CommandLine : Origin::Configuration))
+            return 1;
+        try {
+            (void)execute_prepared_filtered_aur_update_operation(std::move(prepared), g_config);
+            return 1;
+        } catch(const std::logic_error& error) {
+            // NO_TRANSLATE: This fixture uses the C locale to identify the actual rejection.
+            if(std::string_view(error.what()).find("Prepared filtered AUR update operation is invalid") == std::string_view::npos) return 1;
+        }
+    }
+    return 0;
+}
 
 int verify_parse_failure_does_not_publish_cli_overrides() {
     char program[] = "moguet";
@@ -789,6 +900,9 @@ int main(int argc, char* argv[]) {
 #endif
 #ifdef MOGUET_ENABLE_APP_CONFIG_TEST_HOOKS
     const char* app_config_test_case = std::getenv("MOGUET_TEST_APP_CONFIG_CASE");
+    if(app_config_test_case && std::string_view(app_config_test_case) == "prepared-review-policy") {
+        return verify_prepared_review_policy_invocations();
+    }
     if(app_config_test_case && std::string(app_config_test_case) == "parse-failure-cli-overrides") {
         return verify_parse_failure_does_not_publish_cli_overrides();
     }
@@ -1036,6 +1150,23 @@ void print_help() {
         // TRANSLATORS: The placeholders are the literal -Syu / -Su tokens and AUR project identity.
         "For {}, assess the current installed {} state; actual execution re-evaluates it after the repository upgrade succeeds",
         "-Syu / -Su", "AUR"));
+    print_help_entry(cli_option_syntax(OptionId::AutoAcceptUpstream),
+                     localization::format_translated_message("Accept eligible canonical {} recipe forward updates after complete review display and policy notification", "AUR"));
+    print_help_continuation(localization::format_translated_message(
+        "Remote {}, targeted {} (Auto, {}, {}), {}, {}, {}, and exact target-less Auto {} or {} support this policy",
+        "build", "-S", "--aur", "--select", "upgrade", "upgrade-aur", "upgrade-all", "-Su", "-Syu"));
+    print_help_continuation(localization::format_translated_message(
+        "Only {} recipes in the existing source plan participate. An official root alone does not start {} dependency resolution.", "AUR", "AUR"));
+    print_help_continuation(localization::translate_message(
+        "Initial or full review, history recovery, authoritative devel builds and other confirmations require manual decisions"));
+    print_help_continuation(localization::format_translated_message(
+        "Requires interactive standard input and review display. Incompatible with {} and {}. Use {} to override a configured skip.",
+        "--nodiff", "--noconfirm", "--diff"));
+    print_help_entry(cli_option_syntax(OptionId::NoAutoAcceptUpstream),
+                     localization::translate_message("Disable automatic recipe acceptance for this invocation"));
+    print_help_continuation(localization::format_translated_message(
+        "The same option may repeat; combining {} and {} is a usage error (exit 1)",
+        "--auto-accept-upstream", "--no-auto-accept-upstream"));
     print_help_entry(
         cli_option_syntax(OptionId::Devel),
         localization::format_translated_message(
@@ -1083,7 +1214,7 @@ void print_help() {
     print_help_continuation(localization::translate_message(
         "Use the previous reviewed revision, or all tracked source on first review"));
     print_help_continuation(localization::translate_message(
-        "Advance reviewed state only after explicit acceptance"));
+        "Advance reviewed state after explicit acceptance or an eligible forward update accepted by policy"));
     print_help_entry(
         cli_option_syntax(OptionId::NoDiff),
         localization::translate_message(
@@ -1189,6 +1320,8 @@ void print_help() {
     print_help_entry(
         "build.mode = \"normal\"|\"rebuild\"|\"clean\"",
         localization::translate_message("Source-build mode"));
+    print_help_entry("review.auto_accept_upstream = true|false",
+                     localization::translate_message("Accept eligible recipe forward updates by policy; strict boolean, default false, explicit CLI takes precedence"));
     print_help_entry(
         "updates.devel = true|false",
         localization::format_translated_message(
@@ -1212,6 +1345,7 @@ std::optional<int> handle_info_only_option(int argc, char* argv[]) {
     std::string_view operation;
     bool has_details = false;
     std::optional<std::string> devel_option;
+    std::optional<std::string> review_policy_option;
     bool pending_option_value = false;
     for(int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -1224,7 +1358,8 @@ std::optional<int> handle_info_only_option(int argc, char* argv[]) {
             }
             if(arg == "--") break;
         }
-        if(is_moguet_global_option(arg) || cli_authority::is_devel_update_option_spelling(arg)) {
+        if(is_moguet_global_option(arg) || cli_authority::is_devel_update_option_spelling(arg) || cli_authority::is_review_policy_option_spelling(arg)) {
+            if(cli_authority::is_review_policy_option_spelling(arg)) review_policy_option = arg;
             if(cli_authority::is_devel_update_option_spelling(arg)) devel_option = arg;
             if(arg == cli_authority::option_contract(
                           cli_authority::OptionId::Details)
@@ -1251,6 +1386,11 @@ std::optional<int> handle_info_only_option(int argc, char* argv[]) {
     if(operation.empty()) return std::nullopt;
     // Keep both success and rejection before config/XDG/Logger initialization.
     // Other global options retain the existing information-route behavior.
+    if(review_policy_option) {
+        report_direct_error(cli_invocation_issue_message(CliInvocationIssue{
+            CliInvocationIssueKind::UnsupportedReviewedSourcePolicyOption, std::string(operation), review_policy_option}));
+        return 1;
+    }
     if(devel_option) {
         report_direct_error(cli_invocation_issue_message(CliInvocationIssue{
             CliInvocationIssueKind::UnsupportedDevelUpdateOption,

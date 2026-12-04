@@ -67,6 +67,8 @@ std::string reviewed_source_production_failure_diagnostic(
         case ReviewedSourceProductionFailureReason::ReviewMaterializationFailure:
             return localization::translate_message(
                 "Reviewed source review materialization failed; the build was not started.");
+        case ReviewedSourceProductionFailureReason::ManualAcceptanceRequired:
+            return localization::translate_message("This devel build requires manual acceptance of the exact packaging recipe.");
         case ReviewedSourceProductionFailureReason::ReviewOperationStopped:
             return reviewed_source_operation_stop_diagnostic(failure);
         case ReviewedSourceProductionFailureReason::OverlayObservationFailure:

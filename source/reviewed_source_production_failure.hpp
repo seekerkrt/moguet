@@ -40,6 +40,7 @@ enum class ReviewedSourceProductionFailureReason {
     ReviewProjectionFailure,
     ReviewMaterializationFailure,
     ReviewOperationStopped,
+    ManualAcceptanceRequired,
     OverlayObservationFailure,
     CheckoutRevalidationFailure,
     PublicationConflict,

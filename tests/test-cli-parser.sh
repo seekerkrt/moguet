@@ -1250,4 +1250,69 @@ for option in --devel --no-devel; do
     assert_not_contains "Started Moguet v" "$output_file"
 done
 
+for flag in --auto-accept-upstream --no-auto-accept-upstream; do
+    for operation in --help --version -Qua -Q -Sy plan deps fetch; do
+        setup_case "recipe-scope-${flag#--}-$operation"
+        run_fail "$operation" "$flag"
+        assert_contains "$flag" "$output_file"
+        assert_pre_log_exit
+    done
+    for suffix in '=true' '=false' '='; do
+        setup_case "recipe-value-${flag#--}-$suffix"
+        run_fail upgrade-aur "$flag$suffix"
+        assert_pre_log_exit
+    done
+    for operation in -Su -Syu upgrade upgrade-aur upgrade-all; do
+        setup_case "recipe-dry-${flag#--}-$operation"
+        run_fail "$operation" --dry-run "$flag"
+        assert_pre_log_exit
+    done
+    setup_case "recipe-repo-${flag#--}"
+    run_fail -S --repo filesystem "$flag"
+    assert_pre_log_exit
+    setup_case "recipe-local-${flag#--}"
+    run_fail build --local . "$flag"
+    assert_pre_log_exit
+    run_exact "recipe-value-${flag#--}" "pacman -Q --root $flag filesystem" -Q --root "$flag" filesystem
+    run_exact "recipe-opaque-${flag#--}" "sudo pacman -U -- $flag" -U -- "$flag"
+    setup_case "recipe-invalid-config-${flag#--}"
+    mkdir -p "$XDG_CONFIG_HOME/moguet"
+    printf 'schema_version=1\n[review]\nauto_accept_upstream="false"\n' > "$XDG_CONFIG_HOME/moguet/config.toml"
+    run_fail upgrade-aur "$flag"
+    assert_contains "expected boolean" "$output_file"
+    assert_command_log_empty
+    opposite=--auto-accept-upstream
+    [ "$flag" != "$opposite" ] || opposite=--no-auto-accept-upstream
+    setup_case "recipe-conflict-${flag#--}"
+    run_fail upgrade-aur "$flag" "$opposite"
+    assert_pre_log_exit
+done
+
+for conflict in --nodiff --noconfirm non-tty; do
+    setup_case "recipe-preflight-$conflict"
+    set -- -Syu --auto-accept-upstream
+    [ "$conflict" = non-tty ] || set -- "$@" "$conflict"
+    run_fail "$@"
+    case "$conflict" in
+        --nodiff) assert_contains 'Remove --nodiff' "$output_file" ;;
+        --noconfirm) assert_contains 'Remove --noconfirm' "$output_file" ;;
+        non-tty) assert_contains 'interactive standard input' "$output_file" ;;
+    esac
+    assert_not_contains '--no-auto-accept-upstream' "$output_file"
+    assert_pre_log_exit
+done
+setup_case recipe-configured-skip
+mkdir -p "$XDG_CONFIG_HOME/moguet"
+printf 'schema_version=1\n[review]\nauto_accept_upstream=true\ndiff="skip"\n' > "$XDG_CONFIG_HOME/moguet/config.toml"
+run_fail -Su
+assert_contains 'Use --diff' "$output_file"
+assert_command_log_empty
+[ ! -e "$XDG_STATE_HOME/moguet" ] || { echo "policy conflict created state log" >&2; exit 1; }
+
+setup_case recipe-config-unsupported
+mkdir -p "$XDG_CONFIG_HOME/moguet"
+printf 'schema_version=1\n[review]\nauto_accept_upstream=true\n' > "$XDG_CONFIG_HOME/moguet/config.toml"
+run_ok -Q filesystem
+assert_only_command 'pacman -Q filesystem'
+
 echo "CLI parser integration tests: all checks passed"

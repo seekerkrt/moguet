@@ -52,6 +52,8 @@ _moguet_option_id() {
         --save-preference) printf '%s' 23 ;;
         --devel) printf '%s' 24 ;;
         --no-devel) printf '%s' 25 ;;
+        --auto-accept-upstream) printf '%s' 26 ;;
+        --no-auto-accept-upstream) printf '%s' 27 ;;
         --use-patches) printf '%s' 22 ;;
         --output-dir|--output-dir=*) printf '%s' 16 ;;
         --recursive) printf '%s' 17 ;;
@@ -243,6 +245,8 @@ _moguet_conflicts_with_present_option() {
         23) _moguet_has_option_id 21 || _moguet_has_option_id 5 || _moguet_has_option_id 15 ;;
         24) _moguet_has_option_id 25 ;;
         25) _moguet_has_option_id 24 ;;
+        26) _moguet_has_option_id 27 ;;
+        27) _moguet_has_option_id 26 ;;
         22) _moguet_has_option_id 0 || _moguet_has_option_id 5 || _moguet_has_option_id 21 ;;
         *) return 1 ;;
     esac
@@ -389,12 +393,12 @@ _moguet_tracking_context() {
     local -a allowed
     case "$operation" in
         -Qua) allowed=(0 1 2 3 4 6 7 8 9 20 24 25) ;;
-        upgrade) allowed=(0 1 2 3 4 5 6 7 8 24 25) ;;
-        upgrade-aur) allowed=(0 1 2 3 4 5 6 7 8 20 24 25) ;;
-        upgrade-all) allowed=(0 1 2 3 4 5 6 7 8 20 24 25) ;;
-        -Syu) allowed=(0 1 2 3 4 5 20 6 7 8 24 25 18) ;;
-        -Su) allowed=(0 1 2 3 4 5 20 6 7 8 24 25 18) ;;
-        '') allowed=(0 1 2 3 4 6 7 8 9 20 24 25 5 18) ;;
+        upgrade) allowed=(26 27 0 1 2 3 4 5 6 7 8 24 25) ;;
+        upgrade-aur) allowed=(26 27 0 1 2 3 4 5 6 7 8 20 24 25) ;;
+        upgrade-all) allowed=(26 27 0 1 2 3 4 5 6 7 8 20 24 25) ;;
+        -Syu) allowed=(26 27 0 1 2 3 4 5 20 6 7 8 24 25 18) ;;
+        -Su) allowed=(26 27 0 1 2 3 4 5 20 6 7 8 24 25 18) ;;
+        '') allowed=(0 1 2 3 4 6 7 8 9 20 24 25 26 27 5 18) ;;
         *) return 1 ;;
     esac
     for word in "${COMP_WORDS[@]:1:COMP_CWORD-1}"; do
@@ -406,6 +410,39 @@ _moguet_tracking_context() {
         [[ " ${allowed[*]} " == *" $actual "* ]] || return 1
     done
     return 0
+}
+_moguet_reviewed_policy_context() {
+    local operation="$1" candidate="$2" actual word seen_operation=false selected=false operand=false
+    local -a allowed
+    case "$operation" in
+        build) allowed=(26 27 21 23 0 1 2 3 4 6 7 8 20 9) ;;
+        upgrade) allowed=(26 27 0 1 2 3 4 6 7 8 24 25) ;;
+        upgrade-aur) allowed=(26 27 0 1 2 3 4 6 7 8 20 24 25) ;;
+        upgrade-all) allowed=(26 27 0 1 2 3 4 6 7 8 20 24 25) ;;
+        -S) allowed=(26 27 10 18 0 1 2 3 4 6 7 8 11 20) ;;
+        -Syu) allowed=(26 27 0 1 2 3 4 20 6 7 8 24 25 18) ;;
+        -Su) allowed=(26 27 0 1 2 3 4 20 6 7 8 24 25 18) ;;
+        '') allowed=(26 27 21 23 0 1 2 3 4 6 7 8 20 9 24 25 10 18 11) ;;
+        *) return 1 ;;
+    esac
+    local -a COMP_WORDS=("${COMP_WORDS[@]}")
+    local COMP_CWORD=$COMP_CWORD
+    _moguet_logical_words || return 1
+    for word in "${COMP_WORDS[@]:1:COMP_CWORD-1}"; do
+        if [[ -n $operation && $word == "$operation" && $seen_operation == false ]]; then
+            seen_operation=true
+            continue
+        fi
+        if actual="$(_moguet_option_id "$word")"; then
+            [[ " ${allowed[*]} " == *" $actual "* ]] || return 1
+            if [[ $candidate == 26 && ( $word == --nodiff || $word == --noconfirm ) ]]; then return 1; fi
+            [[ $word == --select ]] && selected=true
+        else
+            [[ $seen_operation == true && $word != -* ]] || return 1
+            operand=true
+        fi
+    done
+    [[ $operation != -S || $selected == true || $operand == true ]]
 }
 
 _moguet() {
@@ -435,7 +472,7 @@ _moguet() {
     operation="$(_moguet_find_operation || true)"
 
     if [[ -z $operation ]]; then
-        candidates=(build upgrade upgrade-aur upgrade-all clean deps plan fetch add-src edit-src list-src del-src revert add-patch update-patch del-patch list-patch -G -Gp -S -Syu -Su -Ss -Si -Qua -h --help -V --version --edit --noedit --diff --nodiff --noconfirm --dry-run --build-mode= --rebuild --cleanbuild --rmdeps --select --aur --repo --details --devel --no-devel)
+        candidates=(build upgrade upgrade-aur upgrade-all clean deps plan fetch add-src edit-src list-src del-src revert add-patch update-patch del-patch list-patch -G -Gp -S -Syu -Su -Ss -Si -Qua -h --help -V --version --edit --noedit --diff --nodiff --noconfirm --dry-run --build-mode= --rebuild --cleanbuild --rmdeps --select --aur --repo --details --devel --no-devel --auto-accept-upstream --no-auto-accept-upstream)
     else
         case "$operation" in
         build)
@@ -447,31 +484,31 @@ _moguet() {
                 fi
             elif _moguet_has_operand build; then
                 if _moguet_form_prefix_valid build 0; then
-                    candidates=(--use-preference --save-preference --edit --noedit --diff --nodiff --noconfirm --dry-run --build-mode= --rebuild --cleanbuild --details)
+                    candidates=(--auto-accept-upstream --no-auto-accept-upstream --use-preference --save-preference --edit --noedit --diff --nodiff --noconfirm --dry-run --build-mode= --rebuild --cleanbuild --details)
                 else
                     candidates=()
                 fi
             else
-                candidates=(--use-preference --save-preference --edit --noedit --diff --nodiff --noconfirm --dry-run --build-mode= --rebuild --cleanbuild --details --local)
+                candidates=(--auto-accept-upstream --no-auto-accept-upstream --use-preference --save-preference --edit --noedit --diff --nodiff --noconfirm --dry-run --build-mode= --rebuild --cleanbuild --details --local)
             fi
             ;;
         upgrade)
             if _moguet_form_prefix_valid upgrade 0; then
-                candidates=(--edit --noedit --diff --nodiff --noconfirm --dry-run --build-mode= --rebuild --cleanbuild --devel --no-devel)
+                candidates=(--auto-accept-upstream --no-auto-accept-upstream --edit --noedit --diff --nodiff --noconfirm --dry-run --build-mode= --rebuild --cleanbuild --devel --no-devel)
             else
                 candidates=()
             fi
             ;;
         upgrade-aur)
             if _moguet_form_prefix_valid upgrade-aur 0; then
-                candidates=(--edit --noedit --diff --nodiff --noconfirm --dry-run --build-mode= --rebuild --cleanbuild --details --devel --no-devel)
+                candidates=(--auto-accept-upstream --no-auto-accept-upstream --edit --noedit --diff --nodiff --noconfirm --dry-run --build-mode= --rebuild --cleanbuild --details --devel --no-devel)
             else
                 candidates=()
             fi
             ;;
         upgrade-all)
             if _moguet_form_prefix_valid upgrade-all 0; then
-                candidates=(--edit --noedit --diff --nodiff --noconfirm --dry-run --build-mode= --rebuild --cleanbuild --details --devel --no-devel)
+                candidates=(--auto-accept-upstream --no-auto-accept-upstream --edit --noedit --diff --nodiff --noconfirm --dry-run --build-mode= --rebuild --cleanbuild --details --devel --no-devel)
             else
                 candidates=()
             fi
@@ -584,12 +621,12 @@ _moguet() {
         -S)
             if _moguet_has_option_id 10; then
                 if _moguet_form_prefix_valid -S 0; then
-                    candidates=(--select --needed --edit --noedit --diff --nodiff --noconfirm --dry-run --build-mode= --rebuild --cleanbuild --aur --repo --details)
+                    candidates=(--auto-accept-upstream --no-auto-accept-upstream --select --needed --edit --noedit --diff --nodiff --noconfirm --dry-run --build-mode= --rebuild --cleanbuild --aur --repo --details)
                 else
                     candidates=()
                 fi
             else
-                candidates=(--needed --noconfirm --select)
+                candidates=(--needed --noconfirm --select --auto-accept-upstream --no-auto-accept-upstream)
             fi
             ;;
         -Syu)
@@ -602,7 +639,7 @@ _moguet() {
             elif _moguet_has_operand -Syu; then
                 candidates=(--needed --noconfirm)
             else
-                candidates=(--edit --noedit --diff --nodiff --noconfirm --dry-run --details --build-mode= --rebuild --cleanbuild --devel --no-devel --needed --repo)
+                candidates=(--auto-accept-upstream --no-auto-accept-upstream --edit --noedit --diff --nodiff --noconfirm --dry-run --details --build-mode= --rebuild --cleanbuild --devel --no-devel --needed --repo)
             fi
             ;;
         -Su)
@@ -615,7 +652,7 @@ _moguet() {
             elif _moguet_has_operand -Su; then
                 candidates=(--needed --noconfirm)
             else
-                candidates=(--edit --noedit --diff --nodiff --noconfirm --dry-run --details --build-mode= --rebuild --cleanbuild --devel --no-devel --needed --repo)
+                candidates=(--auto-accept-upstream --no-auto-accept-upstream --edit --noedit --diff --nodiff --noconfirm --dry-run --details --build-mode= --rebuild --cleanbuild --devel --no-devel --needed --repo)
             fi
             ;;
         -Ss) candidates=(--needed --noconfirm) ;;
@@ -657,6 +694,9 @@ _moguet() {
         option_id="$(_moguet_option_id "$candidate" || true)"
         if [[ -n $option_id ]]; then
             case "$option_id" in
+            26|27)
+                _moguet_reviewed_policy_context "$operation" "$option_id" || continue
+                ;;
             24|25)
                 _moguet_tracking_context "$operation" || continue
                 ;;

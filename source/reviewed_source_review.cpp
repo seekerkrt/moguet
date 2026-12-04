@@ -827,6 +827,10 @@ ReviewedSourceBlobBatchSizeResult reviewed_source_blob_batch_capture_size(
     return total;
 }
 
+bool matches_reviewed_source_blob(const ReviewedSourceObjectId& object, std::string_view bytes) {
+    return canonical_blob_object_id(object.format(), bytes) == object.value();
+}
+
 ReviewedSourceBlobBatchParseResult parse_reviewed_source_blob_batch_output(
     const std::vector<ReviewedSourceBlobRequest>& requests,
     std::string_view output) {
@@ -879,8 +883,7 @@ ReviewedSourceBlobBatchParseResult parse_reviewed_source_blob_batch_output(
         // POLICY(#411): cat-file's header is framing, not content-address
         // authority. Hash canonical blob bytes from the actual payload size
         // before copying, NUL classification, or review-state preparation.
-        if(canonical_blob_object_id(request.object_id.format(), payload) !=
-           request.object_id.value()) {
+        if(!matches_reviewed_source_blob(request.object_id, payload)) {
             return review_failure(
                 ReviewedSourceReviewFailureReason::
                     BlobContentHashMismatch,

@@ -104,6 +104,8 @@ bool local_source_build_accepts_global_option(
         case cli_authority::GlobalOptionId::Details:
         case cli_authority::GlobalOptionId::Devel:
         case cli_authority::GlobalOptionId::NoDevel:
+        case cli_authority::GlobalOptionId::AutoAcceptUpstream:
+        case cli_authority::GlobalOptionId::NoAutoAcceptUpstream:
         case cli_authority::GlobalOptionId::Count:
             return false;
     }

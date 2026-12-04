@@ -68,10 +68,16 @@ static_assert(!std::is_invocable_v<
               decltype(make_trusted_aur_reviewed_source_review_fixture_for_test),
               AurReviewedSourceReviewIdentity,
               ReviewedSourceVerifiedMaterializedReview>);
-static_assert(!std::is_invocable_v<
-              decltype(decide_reviewed_source_acceptance),
-              PresentedReviewedSourceTarget,
-              ConfirmationResult>);
+template <typename... Args>
+concept CanDecideReviewedSourceAcceptance = requires(Args&&... args) {
+    decide_reviewed_source_acceptance(std::forward<Args>(args)...);
+};
+static_assert(CanDecideReviewedSourceAcceptance<PresentedReviewedSourceTarget, ExplicitConfirmationResult>);
+static_assert(CanDecideReviewedSourceAcceptance<ReviewedSourcePolicyAcceptance>);
+static_assert(!CanDecideReviewedSourceAcceptance<PresentedReviewedSourceTarget, ConfirmationResult>);
+static_assert(!CanDecideReviewedSourceAcceptance<ConfirmationResult>);
+static_assert(!CanDecideReviewedSourceAcceptance<ReviewedSourceAcceptanceOrigin>);
+
 static_assert(std::is_invocable_v<
               decltype(decide_reviewed_source_unsealed_confirmation),
               PresentedReviewedSourceTarget,
@@ -83,17 +89,17 @@ concept HasExpectedStateObservation = requires(const T& value) {
 };
 
 template <typename T>
-concept HasConfirmationOrigin = requires(const T& value) {
-    value.confirmation_origin();
+concept HasAcceptanceOrigin = requires(const T& value) {
+    value.acceptance_origin();
 };
 
 static_assert(HasExpectedStateObservation<AcceptedReviewedSourceTarget>);
 static_assert(!HasExpectedStateObservation<
               ReviewedSourceCompatibilityBuildWithoutReview>);
 static_assert(!HasExpectedStateObservation<ReviewedSourceOperationStop>);
-static_assert(HasConfirmationOrigin<AcceptedReviewedSourceTarget>);
-static_assert(!HasConfirmationOrigin<PresentedReviewedSourceTarget>);
-static_assert(!HasConfirmationOrigin<
+static_assert(HasAcceptanceOrigin<AcceptedReviewedSourceTarget>);
+static_assert(!HasAcceptanceOrigin<PresentedReviewedSourceTarget>);
+static_assert(!HasAcceptanceOrigin<
               ReviewedSourceCompatibilityBuildWithoutReview>);
 static_assert(!std::is_invocable_v<
               decltype(continue_reviewed_source_without_review),
@@ -625,8 +631,8 @@ void test_only_complete_explicit_yes_creates_accepted_capability() {
         require(accepted.identity() == identity &&
                     accepted.readiness() ==
                         ReviewedSourceReviewReadiness::Complete &&
-                    accepted.confirmation_origin() ==
-                        ConfirmationDecisionOrigin::ExplicitToken &&
+                    accepted.acceptance_origin() ==
+                        ReviewedSourceAcceptanceOrigin::Manual &&
                     accepted.reviewed_upstream_base_revision() ==
                         identity.target_revision(),
                 "Accepted capability lost required provenance.");
@@ -945,6 +951,48 @@ void test_manual_and_sensitive_readiness_stop_even_on_explicit_yes() {
     }
 }
 
+void test_ambiguous_recovery_notice_is_part_of_presentation() {
+    const auto identity = review_identity();
+    const auto bound = [&] {
+        return bind_requirement(abnormal_requirement(identity, ""), complete_initial_review(identity));
+    };
+    std::ostringstream output;
+    auto presented = present_reviewed_source_target(bound(), output);
+    auto target = take_arm<PresentedReviewedSourceTarget>(presented, "Recovery notice did not complete.");
+    require(output.str().find("schema version is unknown") != std::string::npos &&
+                output.str().find("older versions of this program may reject") != std::string::npos,
+            "Recovery migration/downgrade notice was omitted.");
+    expect_invalid_argument([&] { (void)accept_reviewed_source_policy_for_test(std::move(target), ReviewedSourceAcceptanceOrigin::PolicyCli); });
+    for(const char* answer : {"n\n", "q\n", ""}) {
+        std::istringstream input(answer);
+        auto prompt = present_reviewed_source_target(bound(), output);
+        auto disposition = decide_reviewed_source_acceptance(take_arm<PresentedReviewedSourceTarget>(prompt, "Recovery presentation failed."),
+                                                             request_explicit_confirmation("Recovery?", false, true, input, output));
+        if(*answer == 'n')
+            require(std::holds_alternative<ReviewedSourceCompatibilityBuildWithoutReview>(disposition), "Recovery No changed its meaning.");
+        else
+            require(std::holds_alternative<ReviewedSourceOperationStop>(disposition), "Recovery cancellation created authority.");
+    }
+    struct NoticeWriteFailure final : std::stringbuf {
+        std::streamsize xsputn(const char* bytes, std::streamsize size) override {
+            if(std::string_view(bytes, static_cast<std::size_t>(size)).find("schema version is unknown") != std::string_view::npos) return 0;
+            return std::stringbuf::xsputn(bytes, size);
+        }
+    } notice_failure;
+    std::ostream short_write(&notice_failure);
+    auto short_result = present_reviewed_source_target(bound(), short_write);
+    require(require_arm<ReviewedSourceOperationStop>(short_result, "Short recovery notice write minted authority.").reason() ==
+                    ReviewedSourceOperationStopReason::PresentationOutputFailure &&
+                !notice_failure.str().empty(),
+            "Failed notice write discarded the display failure boundary.");
+    FlushFailureBuffer broken;
+    std::ostream failing(&broken);
+    auto failure = present_reviewed_source_target(bound(), failing);
+    require(require_arm<ReviewedSourceOperationStop>(failure, "Failed recovery notice flush minted authority.").reason() ==
+                ReviewedSourceOperationStopReason::PresentationOutputFailure,
+            "Recovery output lost failure classification.");
+}
+
 void test_abnormal_acceptance_retains_exact_cas_observation() {
     const AurReviewedSourceReviewIdentity identity = review_identity();
     const std::string invalid_document = "schema_version = 1\n";
@@ -991,6 +1039,7 @@ int main() {
         test_cancel_eof_and_input_failure_stop();
         test_manual_and_sensitive_readiness_stop_even_on_explicit_yes();
         test_abnormal_acceptance_retains_exact_cas_observation();
+        test_ambiguous_recovery_notice_is_part_of_presentation();
     } catch(const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

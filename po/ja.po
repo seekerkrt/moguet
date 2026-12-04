@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Moguet 2.12.2\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-13 10:33+0900\n"
+"POT-Creation-Date: 2026-12-04 11:10+0900\n"
 "PO-Revision-Date: 2026-10-12 18:00+0900\n"
 "Last-Translator: Moguet contributors\n"
 "Language-Team: Japanese\n"
@@ -772,6 +772,14 @@ msgstr "{} patch candidateは既にcleanup済みです。"
 
 msgid "Saved recipe patch candidate changed after replay."
 msgstr "保存済みrecipe patchの再適用後にcandidateが変化しました。"
+
+#, c++-format
+msgid "Local source entry content changed during the operation: {}"
+msgstr "操作中にローカルソースのエントリ内容が変更されました: {}"
+
+#, c++-format
+msgid "Local source entry changed identity during the operation: {}"
+msgstr "操作中にローカルソースのエントリの識別情報が変更されました: {}"
 
 msgid "Installed package state changed after patch candidate preparation. Update stopped."
 msgstr "patch candidateの準備後にinstalled packageの状態が変わりました。更新を停止しました。"
@@ -2951,6 +2959,10 @@ msgstr "{}更新には未試行の対象があります。"
 msgid "{} update completed, but query failures were reported."
 msgstr "{}更新は完了しましたが、問い合わせの失敗が報告されました。"
 
+#, c++-format
+msgid "No canonical {} recipe updates were selected for execution."
+msgstr "今回の対象となる正規の {} レシピ更新は0件です。"
+
 msgid "Metadata       : unavailable (configuration unavailable)"
 msgstr "メタデータ     : 利用不可（設定を取得できません）"
 
@@ -3547,14 +3559,6 @@ msgstr "ローカルソースのエントリの検査中にアクセスが拒否
 #, c++-format
 msgid "Failed to read local source entry: {}"
 msgstr "ローカルソースのエントリを読み取れませんでした: {}"
-
-#, c++-format
-msgid "Local source entry changed identity during the operation: {}"
-msgstr "操作中にローカルソースのエントリの識別情報が変更されました: {}"
-
-#, c++-format
-msgid "Local source entry content changed during the operation: {}"
-msgstr "操作中にローカルソースのエントリ内容が変更されました: {}"
 
 #, c++-format
 msgid "Local source metadata is unsafe and cannot be evaluated: {}"
@@ -4210,6 +4214,9 @@ msgstr "{} は選択された {} パッケージ {} について {} から {} �
 msgid "The {} build plan lost root attribution for selected package {}."
 msgstr "{} ビルド計画で選択されたパッケージ {} のルートとしての帰属情報が失われました。"
 
+msgid "Prepared source work belongs to a different review policy invocation."
+msgstr "準備済みのソース作業は別のレビューポリシー実行に属しています。"
+
 msgid "Package selection query must not be empty."
 msgstr "パッケージ選択のクエリを空にはできません。"
 
@@ -4230,6 +4237,10 @@ msgstr "パッケージ選択が取り消されました。"
 #, c++-format
 msgid "A selected repository package cannot be represented as an exact {} target."
 msgstr "選択されたリポジトリパッケージを厳密な {} 対象として表現できません。"
+
+#, c++-format
+msgid "The explicit recipe acceptance option requires at least one canonical {} recipe. Remove the option for this repository-only route."
+msgstr "レシピ受諾オプションを明示するには正規の {} レシピが1件以上必要です。公式リポジトリのみの操作ではこのオプションを外してください。"
 
 #. TRANSLATORS: The placeholder is the AUR project identity.
 #, c++-format
@@ -6103,6 +6114,21 @@ msgstr "{}は通常ユーザーとして実行してください。{}は必要�
 msgid "Failed to load the user configuration because of an unknown error."
 msgstr "不明なエラーによりユーザー設定を読み込めませんでした。"
 
+#, c++-format
+msgid "Automatic recipe acceptance requires review display. Remove {}."
+msgstr "レシピの自動受諾にはレビューの表示が必要です。{} を外してください。"
+
+#, c++-format
+msgid "Automatic recipe acceptance requires review display. Use {} to override the configured skip."
+msgstr "レシピの自動受諾にはレビューの表示が必要です。設定による表示の省略を {} で上書きしてください。"
+
+#, c++-format
+msgid "Automatic recipe acceptance requires interactive confirmation for other decisions. Remove {}."
+msgstr "レシピを自動受諾しても、ほかの判断には対話確認が必要です。{} を外してください。"
+
+msgid "Automatic recipe acceptance requires interactive standard input. Run in a terminal."
+msgstr "レシピの自動受諾には対話可能な標準入力が必要です。端末から実行してください。"
+
 #. TRANSLATORS: The placeholder is the AUR project identity.
 #, c++-format
 msgid "The combined system and {} update request is incompatible."
@@ -6341,6 +6367,32 @@ msgid "For {}, assess the current installed {} state; actual execution re-evalua
 msgstr "{}では現在インストールされている{}状態を評価し、実行時はリポジトリ更新成功後に再評価します"
 
 #, c++-format
+msgid "Accept eligible canonical {} recipe forward updates after complete review display and policy notification"
+msgstr "正規の {} レシピの適格な前進更新を、レビュー全体の表示とポリシーの通知後に受諾します"
+
+#, c++-format
+msgid "Remote {}, targeted {} (Auto, {}, {}), {}, {}, {}, and exact target-less Auto {} or {} support this policy"
+msgstr "対象はリモート {}、対象を指定した {}（Auto、{}、{}）、{}、{}、{}、および対象なしの厳密な Auto {} または {} です"
+
+#, c++-format
+msgid "Only {} recipes in the existing source plan participate. An official root alone does not start {} dependency resolution."
+msgstr "対象は既存のソース計画に含まれる {} レシピです。公式パッケージだけを指定した場合は {} 依存の解決を開始しません。"
+
+msgid "Initial or full review, history recovery, authoritative devel builds and other confirmations require manual decisions"
+msgstr "初回・全体レビュー、履歴の復旧、authoritative devel ビルド、その他の確認には手動の判断が必要です"
+
+#, c++-format
+msgid "Requires interactive standard input and review display. Incompatible with {} and {}. Use {} to override a configured skip."
+msgstr "対話可能な標準入力とレビューの表示が必要です。{} や {} とは併用できません。設定で表示を省略している場合は {} で上書きできます。"
+
+msgid "Disable automatic recipe acceptance for this invocation"
+msgstr "今回の実行に限りレシピの自動受諾を解除します"
+
+#, c++-format
+msgid "The same option may repeat; combining {} and {} is a usage error (exit 1)"
+msgstr "同じoptionは反復できます。{}と{}の併用はusage error（exit 1）です"
+
+#, c++-format
 msgid "Request {} revision tracking in addition to normal {} package-version updates"
 msgstr "{} revision trackingを通常の{} package-version更新に追加して要求"
 
@@ -6355,10 +6407,6 @@ msgstr "built-in trackingはOFFです。{}で継続的に有効化でき、明�
 #, c++-format
 msgid "Only exact target-less Auto {}, {}, {}, {}, {} and {}; dry-run is supported only for the five update routes"
 msgstr "exact target-less Autoの{}、{}、{}、{}、{}、{}だけが対象です。dry-runは5つの更新routeだけに対応します"
-
-#, c++-format
-msgid "The same option may repeat; combining {} and {} is a usage error (exit 1)"
-msgstr "同じoptionは反復できます。{}と{}の併用はusage error（exit 1）です"
 
 #, c++-format
 msgid "Reject source selectors ({} / {}), targets, alternate spellings and delegated routes (exit 1); do not forward tracking options to {}"
@@ -6393,8 +6441,8 @@ msgstr "リポジトリ更新を確認し、{}ではexact targetをreview"
 msgid "Use the previous reviewed revision, or all tracked source on first review"
 msgstr "previous reviewed revisionを基準にし、初回reviewではtracked source全体をreview"
 
-msgid "Advance reviewed state only after explicit acceptance"
-msgstr "explicit acceptance後だけreviewed stateを進める"
+msgid "Advance reviewed state after explicit acceptance or an eligible forward update accepted by policy"
+msgstr "手動の explicit acceptance、または適格な前進更新のポリシー受諾後に reviewed state を進めます"
 
 msgid "Skip repository diff / reviewed-source review without advancing reviewed state"
 msgstr "repository diff / reviewed-source reviewを省略し、reviewed stateを進めない"
@@ -6490,6 +6538,9 @@ msgstr "repository diff / {} reviewed-source reviewの方針。skipしてもrevi
 
 msgid "Source-build mode"
 msgstr "ソースビルドモード"
+
+msgid "Accept eligible recipe forward updates by policy; strict boolean, default false, explicit CLI takes precedence"
+msgstr "適格なレシピの前進更新をポリシーで受諾します。厳密な真偽値で、既定は false、明示した CLI が優先です"
 
 #, c++-format
 msgid "{} revision tracking policy; default false, explicit CLI takes precedence"
@@ -7505,6 +7556,9 @@ msgstr "確認済みソースのレビュー内容を投影できなかったた
 msgid "Reviewed source review materialization failed; the build was not started."
 msgstr "確認済みソースのレビュー内容を具体化できなかったため、ビルドを開始しませんでした。"
 
+msgid "This devel build requires manual acceptance of the exact packaging recipe."
+msgstr "この devel ビルドには、対象のパッケージレシピの正確なリビジョンに対する手動受諾が必要です。"
+
 msgid "Reviewed source editor overlay could not be proven; the build was not started."
 msgstr "確認済みソースのエディター差分を証明できなかったため、ビルドを開始しませんでした。"
 
@@ -7554,6 +7608,10 @@ msgid "Reviewed-source outcome for {} {}: review acceptance was declined by the 
 msgstr "確認済みソースの結果（{} {}）: 安全側の既定値によりレビュー受理を拒否しました。この呼び出しには互換経路のソース権限だけがあり、確認済み状態は進めていません。"
 
 #, c++-format
+msgid "Manually accepted a complete recipe review for {} at {} for this build."
+msgstr "今回のビルドについて {} のリビジョン {} のレシピ全体を手動で受諾しました。"
+
+#, c++-format
 msgid "Reviewed-source outcome for {} {}: bootstrap full review accepted for exact upstream commit {}."
 msgstr "確認済みソースの結果（{} {}）: 正確なupstream commit {} の追跡初期化用の全体レビューを受理しました。"
 
@@ -7580,6 +7638,10 @@ msgstr "確認済みソースの結果（{} {}）: 破損した状態を正確�
 #, c++-format
 msgid "Reviewed-source outcome for {} {}: explicit source-identity rebind/rebaseline accepted for exact upstream commit {}."
 msgstr "確認済みソースの結果（{} {}）: ソース識別情報を正確なupstream commit {} へ明示的に再関連付け／再ベースライン確認するレビューを受理しました。"
+
+#, c++-format
+msgid "Reused recipe {} at {}. Stored acceptance: {}. No new acceptance occurred."
+msgstr "レシピ {} の {} を再利用しました。保存済みの受諾方法は {} です。今回は新たに受諾していません。"
 
 #, c++-format
 msgid "Reviewed-source outcome for {} {}: exact upstream commit {} was already reviewed; no review prompt or state rewrite occurred."
@@ -7640,6 +7702,13 @@ msgstr "インストール結果（{} {}）: 成功。"
 #, c++-format
 msgid "Build input for {} {} includes invocation-local editor changes, but no reviewed upstream authority was created."
 msgstr "{} {} のビルド入力には呼び出し内だけのeditor変更が含まれますが、確認済みupstreamの権限は生成していません。"
+
+#, c++-format
+msgid "{} This invocation: {}. Stored acceptance: {}."
+msgstr "{} 今回の受諾方法は {}、保存済みの受諾方法は {} です。"
+
+msgid "The previous reviewed-source record's schema version is unknown. Successful manual recovery will save schema v2, which older versions of this program may reject. Your confirmation accepts this recovery and cannot recover the previous acceptance origin."
+msgstr "以前のレビュー記録のスキーマ版を特定できません。手動復旧に成功するとスキーマ v2 で保存します。このプログラムの旧版はこの記録を拒否する可能性があります。今回の確認はこの復旧に対する手動受諾であり、以前の受諾方法を復元するものではありません。"
 
 msgid "100644 (regular file)"
 msgstr "100644（通常ファイル）"
@@ -8033,6 +8102,16 @@ msgstr "パッケージのインストールトランザクションが不明な
 msgid "Prepared source-build execution capability is invalid or test-only."
 msgstr "準備済みソースビルドの実行capabilityが無効か、テスト専用です。"
 
+msgid "command-line"
+msgstr "コマンドライン"
+
+msgid "configuration"
+msgstr "設定ファイル"
+
+#, c++-format
+msgid "Accepting the displayed recipe for {} at exact revision {} under the {} policy."
+msgstr "{} の表示済みレシピ（正確なリビジョン {}）を{}の方針で受諾します。"
+
 #, c++-format
 msgid "{} is up to date ({}). Skipping."
 msgstr "{} は最新です（{}）。スキップします。"
@@ -8075,6 +8154,9 @@ msgstr "{}/{}のレビューを省略します（{}）。"
 #, c++-format
 msgid "Edit install script {}?"
 msgstr "インストールスクリプト {} を編集しますか？"
+
+msgid "Accept this complete recipe review manually for this build?"
+msgstr "今回のビルドに使用するため、レシピの全内容を確認して手動で受諾しますか？"
 
 msgid "Accept this full source review for devel tracking bootstrap?"
 msgstr "devel追跡の初期化に向けたソース全体のレビューを受理しますか？"
@@ -8563,6 +8645,9 @@ msgstr "{}照会が不明な例外で失敗しました。"
 #, c++-format
 msgid "{} assessment failed with an unknown exception."
 msgstr "{}評価が不明な例外で失敗しました。"
+
+msgid "Prepared recipe policy work requires interactive review."
+msgstr "準備済みのレシピ受諾ポリシーを適用するには、対話形式でのレビューが必要です。"
 
 msgid "Cross-source state changed after confirmation; rerun required. No package mutation was attempted."
 msgstr "承認後にリポジトリとAURの遷移根拠が変わりました。再実行が必要です。パッケージ変更は開始していません。"
@@ -9149,8 +9234,8 @@ msgid "User config error: '{}': section '{}' (line {}, column {}): expected tabl
 msgstr "ユーザー設定エラー: '{}': セクション'{}'（行{}、列{}）: テーブルが必要ですが、{}でした"
 
 #, c++-format
-msgid "User config error: '{}': section '{}', key '{}' (line {}, column {}): unknown key; accepted keys: {}, {}"
-msgstr "ユーザー設定エラー: '{}': セクション'{}'、キー'{}'（行{}、列{}）: 不明なキーです。使用可能なキー: {}、{}"
+msgid "User config error: '{}': section '{}', key '{}' (line {}, column {}): unknown key; accepted keys: {}, {}, {}"
+msgstr "ユーザー設定エラー: '{}': セクション'{}'、キー'{}'（行{}、列{}）: 不明なキーです。使用可能なキー: {}、{}、{}"
 
 #, c++-format
 msgid "User config error: '{}': section '{}', key '{}' (line {}, column {}): unknown key; accepted key: {}"
@@ -10591,6 +10676,9 @@ msgstr "{}のデフォルト状態ログを段階{}で安全に使用できま�
 
 msgid "Unknown state log error code."
 msgstr "不明な状態ログエラーコードです。"
+
+#~ msgid "Prepared source work no longer matches its reviewed recipe route."
+#~ msgstr "準備済みのソース作業とレビュー対象レシピの実行経路が一致しません。"
 
 #, c++-format
 #~ msgid "automatic {} Version artifact guard failure before installation"

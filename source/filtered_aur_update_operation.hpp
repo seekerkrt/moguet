@@ -155,6 +155,7 @@ class PreparedFilteredAurUpdateOperation final {
     friend struct FilteredAurUpdateOperationMutableAccess;
 
     bool valid_ = true;
+    std::shared_ptr<const ReviewedSourcePolicyInvocation> review_policy_invocation_;
     std::optional<DevelRequiresCheckPolicy>
         devel_requires_check_policy;
 

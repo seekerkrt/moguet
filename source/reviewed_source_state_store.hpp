@@ -155,12 +155,10 @@ std::string reviewed_source_state_store_successor_leaf(
 ReviewedSourceStateStoreReadResult read_reviewed_source_state(
     const PackageBaseIdentity& expected_package_base);
 
-// Publish next_state under expected_package_base. expected_observed is the
-// CAS guard from a prior read: nullopt means the caller observed Missing.
+#if defined(MOGUET_ENABLE_REVIEWED_SOURCE_STATE_STORE_TEST_HOOKS) || defined(MOGUET_ENABLE_DEVEL_PACKAGE_ASSESSMENT_TEST_HOOKS)
 ReviewedSourceStateStorePublishResult publish_reviewed_source_state(
-    const ReviewedSourceState& next_state,
-    const std::optional<ReviewedSourceStateObservedRecord>&
-        expected_observed);
+    const ReviewedSourceState& state, const std::optional<ReviewedSourceStateObservedRecord>& expected);
+#endif
 
 #ifdef MOGUET_ENABLE_REVIEWED_SOURCE_STATE_STORE_TEST_HOOKS
 using ReviewedSourceStateStoreTestFailurePoint =

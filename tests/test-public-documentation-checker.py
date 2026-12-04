@@ -87,7 +87,7 @@ def copy_reviewed_source_documentation_fixture(directory: str) -> Path:
 def expect_reviewed_source_documentation_rejected(
     label: str,
     relative_path: str,
-    old: str,
+    old: str | None,
     new: str,
 ) -> None:
     with tempfile.TemporaryDirectory(
@@ -95,10 +95,11 @@ def expect_reviewed_source_documentation_rejected(
     ) as directory:
         fixture_root = copy_reviewed_source_documentation_fixture(directory)
         path = fixture_root / relative_path
-        path.write_text(
-            replace_once(path.read_text(encoding="utf-8"), old, new),
-            encoding="utf-8",
-        )
+        if old is None:
+            with path.open("a", encoding="utf-8") as stream:
+                print("\n" + new, file=stream)
+        else:
+            path.write_text(replace_once(path.read_text(encoding="utf-8"), old, new), encoding="utf-8")
         diagnostic = io.StringIO()
         try:
             with redirect_stderr(diagnostic):
@@ -107,6 +108,7 @@ def expect_reviewed_source_documentation_rejected(
             if (
                 error.code == 1
                 and "public-documentation-check:" in diagnostic.getvalue()
+                and (old is not None or "retains obsolete semantics" in diagnostic.getvalue())
             ):
                 print(f"  ok: rejected {label}")
                 return
@@ -603,6 +605,37 @@ def main() -> int:
     )
 
     reviewed_source_mutations = (
+        *(
+            (label, "README.md", None, claim)
+            for label, claim in (
+                ("acceptance after skipped display", "Policy acceptance succeeds without review display."),
+                ("generic confirmation as authority", "--noconfirm authorizes recipe acceptance."),
+                ("automatic authoritative devel", "Authoritative devel builds are automatically accepted."),
+                ("false human attribution", "Policy acceptance is recorded as explicit human review."),
+            )
+        ),
+        *((claim, path, None, claim) for path, claims in (
+            ("README.md", (
+                "Only explicit acceptance after a complete review advances reviewed state.",
+                "Old readers accept v2 reviewed-source state.",
+                "Authoritative devel and bootstrap can be auto-accepted.",
+                "Manual recovery of a tip of unknown version always writes v1.",
+            )),
+            ("README.ja.md", (
+                "完全なreview後の明示受諾だけがreviewed stateを進める。",
+                "旧readerはv2のreviewed-source stateを受理する。",
+                "authoritative develとbootstrapは自動受諾できる。",
+                "版不明tipの手動復旧では常にv1を保存する。",
+            )),
+        ) for claim in claims),
+        ("generic authority in the confirmation contract", "docs/contracts/interactive-confirmation.md",
+         "`--noconfirm`からこのreceiptは得られない", "`--noconfirm`からこのreceiptを得られる"),
+        ("authoritative devel opt-in in the tracking contract", "docs/contracts/devel-tracking.md",
+         "authoritative develとbootstrapは手動限定", "authoritative develとbootstrapは自動受諾できる"),
+        ("missing downgrade restriction", "README.md", "Old readers reject v2 reviewed-source state", "Old readers accept v2 reviewed-source state"),
+        ("misspelled config key", "README.md", "the `auto_accept_upstream` key in `[review]`", "the `auto_accept_update` key in `[review]`"),
+        ("misspelled switch", "README.md", "`--auto-accept-upstream` / `--no-auto-accept-upstream`", "`--auto-accept-updates` / `--no-auto-accept-updates`"),
+        ("wrong targeted route", "README.md", "supported targeted `-S` installs", "supported targeted `-Q` queries"),
         (
             "missing legacy-cache migration contract",
             "README.md",
@@ -663,6 +696,29 @@ def main() -> int:
             label, relative_path, old, new
         )
 
+    block_mutations = [
+        (path, prefix + claim)
+        for path, claim in (
+            ("README.md", "Only explicit acceptance after a complete review advances reviewed state."),
+            ("README.ja.md", "完全なreview後の明示受諾だけがreviewed stateを進める。"),
+        )
+        for prefix in ("- ", "1. ", "## Review\n\n", "## Review\n")
+    ]
+    for path, addition in block_mutations:
+        expect_reviewed_source_documentation_rejected(f"{path} Markdown block {addition!r}", path, None, addition)
+
+    with tempfile.TemporaryDirectory(prefix="moguet-reviewed-doc-qualifiers-") as directory:
+        fixture = copy_reviewed_source_documentation_fixture(directory)
+        for name, allowed in (
+            ("README.md", "By default, only explicit acceptance after a complete review advances reviewed state. "
+             "Old readers reject v2 reviewed-source state. Authoritative devel and bootstrap require manual acceptance."),
+            ("README.ja.md", "既定OFFでは完全なreview後の明示受諾だけがreviewed stateを進める。"
+             "authoritative develとbootstrapは手動限定。旧readerはv2のreviewed-source stateを拒否する。"),
+        ):
+            with (fixture / name).open("a", encoding="utf-8") as stream:
+                print(allowed, file=stream)
+        check_reviewed_source_documentation(fixture)
+
     runtime_help_mutations = (
         (
             "stale English review.pkgbuild config wording",
@@ -718,13 +774,13 @@ def main() -> int:
 
     scenario_count = (
         len(mutations)
-        + len(reviewed_source_mutations)
+        + len(reviewed_source_mutations) + len(block_mutations)
         + len(runtime_help_mutations)
         + len(system_aur_mutations)
         + check_release_notes_regressions()
         + check_public_release_status_regressions()
         + check_rmdeps_migration_regressions()
-        + 3
+        + 4
     )
     print(
         "public-documentation-checker-test: "

@@ -16,6 +16,7 @@ constexpr std::string_view SOURCE_KIND_KEY = "source_kind";
 constexpr std::string_view PACKAGE_BASE_KEY = "package_base";
 constexpr std::string_view CANONICAL_GIT_REMOTE_KEY = "canonical_git_remote";
 constexpr std::string_view REVIEWED_COMMIT_KEY = "reviewed_commit";
+constexpr std::string_view ACCEPTANCE_ORIGIN_KEY = "acceptance_origin";
 constexpr std::string_view AUR_SOURCE_KIND = "aur";
 
 bool is_ascii_whitespace(char character) noexcept {
@@ -82,10 +83,10 @@ bool is_valid_utf8(std::string_view text) noexcept {
     return true;
 }
 
-bool is_current_schema_key(std::string_view name) noexcept {
+bool is_schema_key(std::string_view name, std::int64_t version) noexcept {
     return name == SCHEMA_VERSION_KEY || name == SOURCE_KIND_KEY ||
            name == PACKAGE_BASE_KEY || name == CANONICAL_GIT_REMOTE_KEY ||
-           name == REVIEWED_COMMIT_KEY;
+           name == REVIEWED_COMMIT_KEY || (version == 2 && name == ACCEPTANCE_ORIGIN_KEY);
 }
 
 ReviewedSourceStateDocument invalid_document(
@@ -152,11 +153,11 @@ std::optional<ReviewedSourceStateDocument> missing_or_untyped_string(
     return std::nullopt;
 }
 
-ReviewedSourceStateDocument decode_current_schema(const toml::table& root) {
+ReviewedSourceStateDocument decode_known_schema(const toml::table& root, std::int64_t version) {
     for(const auto& [key, node] : root) {
         static_cast<void>(node);
         const std::string_view name = key.str();
-        if(!is_current_schema_key(name)) {
+        if(!is_schema_key(name, version)) {
             return invalid_document(
                 ReviewedSourceStateInvalidReason::UnknownKey, name);
         }
@@ -227,6 +228,22 @@ ReviewedSourceStateDocument decode_current_schema(const toml::table& root) {
             REVIEWED_COMMIT_KEY);
     }
 
+    if(version == 2) {
+        if(const auto failure = missing_or_untyped_string(root, ACCEPTANCE_ORIGIN_KEY,
+                                                          ReviewedSourceStateInvalidReason::MissingAcceptanceOrigin))
+            return *failure;
+        const auto value = root.get(ACCEPTANCE_ORIGIN_KEY)->value_exact<std::string>();
+        ReviewedSourceAcceptanceOrigin origin;
+        if(*value == "manual")
+            origin = ReviewedSourceAcceptanceOrigin::Manual;
+        else if(*value == "policy_cli")
+            origin = ReviewedSourceAcceptanceOrigin::PolicyCli;
+        else if(*value == "policy_config")
+            origin = ReviewedSourceAcceptanceOrigin::PolicyConfig;
+        else
+            return invalid_document(ReviewedSourceStateInvalidReason::InvalidAcceptanceOrigin, ACCEPTANCE_ORIGIN_KEY);
+        return ReviewedSourceStateLoaded{ReviewedSourceState::make_v2(std::move(*package_base), std::move(*revision), origin)};
+    }
     return ReviewedSourceStateLoaded{
         ReviewedSourceState::make(
             std::move(*package_base), std::move(*revision))};
@@ -268,9 +285,28 @@ ReviewedSourceState ReviewedSourceState::make(
     }
 
     return ReviewedSourceState(
-        reviewed_source_state_schema_version,
+        1,
         std::move(package_base),
         std::move(reviewed_revision));
+}
+
+ReviewedSourceState ReviewedSourceState::make_v2(PackageBaseIdentity package_base, SourceRevisionIdentity reviewed_revision,
+                                                 ReviewedSourceAcceptanceOrigin origin) {
+    if(origin != ReviewedSourceAcceptanceOrigin::Manual && origin != ReviewedSourceAcceptanceOrigin::PolicyCli &&
+       origin != ReviewedSourceAcceptanceOrigin::PolicyConfig)
+        throw std::invalid_argument("Unknown reviewed source acceptance origin.");
+    auto state = make(std::move(package_base), std::move(reviewed_revision));
+    state.schema_version_ = 2;
+    state.origin_ = origin;
+    return state;
+}
+
+ReviewedSourceAcceptanceOrigin ReviewedSourceState::acceptance_origin() const noexcept {
+    return this->origin_;
+}
+
+bool ReviewedSourceState::matches_target(const PackageBaseIdentity& base, const SourceRevisionIdentity& revision) const noexcept {
+    return this->package_base_ == base && this->reviewed_revision_ == revision;
 }
 
 std::int64_t ReviewedSourceState::schema_version() const noexcept {
@@ -309,6 +345,13 @@ std::string encode_reviewed_source_state(const ReviewedSourceState& state) {
     document += "reviewed_commit = ";
     document += encode_toml_basic_string(*commit);
     document += '\n';
+    if(state.schema_version() == 2) {
+        switch(state.acceptance_origin()) {
+            case ReviewedSourceAcceptanceOrigin::Manual: document += "acceptance_origin = \"manual\"\n"; break;
+            case ReviewedSourceAcceptanceOrigin::PolicyCli: document += "acceptance_origin = \"policy_cli\"\n"; break;
+            case ReviewedSourceAcceptanceOrigin::PolicyConfig: document += "acceptance_origin = \"policy_config\"\n"; break;
+        }
+    }
     return document;
 }
 
@@ -351,13 +394,15 @@ ReviewedSourceStateDocument decode_reviewed_source_state(
     if(*version > reviewed_source_state_schema_version) {
         return ReviewedSourceStateUnsupportedFuture{*version};
     }
-    if(*version != reviewed_source_state_schema_version) {
+    if(*version < 1) {
         return invalid_document(
             ReviewedSourceStateInvalidReason::MalformedSchemaVersion,
             SCHEMA_VERSION_KEY);
     }
 
-    return decode_current_schema(root);
+    auto decoded = decode_known_schema(root, *version);
+    if(auto* invalid = std::get_if<ReviewedSourceStateInvalid>(&decoded)) invalid->schema_version = *version;
+    return decoded;
 }
 
 ReviewedSourceStateMatch match_reviewed_source_state(

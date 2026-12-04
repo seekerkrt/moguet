@@ -344,7 +344,7 @@ void test_abnormal_records_require_explicit_rebind_and_remain_exact() {
 void test_future_unsafe_and_store_failure_fail_closed_without_authority() {
     const AurReviewedSourceReviewIdentity identity = review_identity();
     const std::string future_document =
-        "schema_version = 2\nfuture_field = true\n";
+        "schema_version = 3\nfuture_field = true\n";
     const ReviewedSourceLifecyclePlanResult future_result =
         plan_reviewed_source_lifecycle(
             identity,

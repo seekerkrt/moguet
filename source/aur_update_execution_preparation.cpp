@@ -2061,7 +2061,7 @@ AurUpdateSourceBuildPreparation prepare_aur_update_source_build_invocation(
     DevelRequiresCheckPolicy devel_requires_check_policy,
     SavedSourcePreferencePolicy saved_source_preference_policy,
     bool needed,
-    const AppConfig& config) {
+    const AppConfig& config, const AurUpgradePatchSet* patches) {
     AurUpdateSourceBuildDraftPreparation draft_preparation =
         prepare_aur_update_source_build_drafts(
             preflight, build_unit_selection,
@@ -2073,6 +2073,13 @@ AurUpdateSourceBuildPreparation prepare_aur_update_source_build_invocation(
         std::move(draft_preparation.drafts);
     if(!preparation.issues.empty() || drafts.empty()) {
         return preparation;
+    }
+
+    // Bind the chosen overlay before the generic owner seals the work item.
+    // Replacing the candidate after this point must fail before any transaction.
+    if(patches) {
+        for(auto& draft : drafts)
+            patches->attach(draft.work_item);
     }
 
     try {
@@ -2237,11 +2244,4 @@ AurUpdateSourceBuildObservation observe_aur_update_source_build_preparation(
     return observe_aur_update_source_build_preparation(
         preflight, build_unit_selection, devel_requires_check_policy,
         saved_source_preference_policy, needed, config);
-}
-
-void attach_aur_upgrade_patch_candidates(AurUpdateSourceBuildPreparation& preparation,
-                                         const AurUpgradePatchSet& patches) {
-    if(!preparation.is_prepared() || !preparation.invocation) return;
-    for(auto& item : preparation.invocation->production_invocation_.work_items)
-        patches.attach(item);
 }

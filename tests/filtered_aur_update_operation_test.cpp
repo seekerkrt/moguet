@@ -10,6 +10,9 @@
 #include "installed_package_relation_inventory.hpp"
 #include "shell_words.hpp"
 #include <sstream>
+#include <fcntl.h>
+#include <pty.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <exception>
@@ -67,6 +70,7 @@ struct State {
     bool interactive = false;
     int confirmation_exception = 0;
     std::function<void()> after_confirmation;
+    std::function<void(const CrossSourceTransitionExecutionResult&)> at_dispatch;
     int removal_calls = 0;
     int removal_status = 0;
     int state_reads = 0;
@@ -110,6 +114,15 @@ const std::vector<bool>& no_confirm_calls() {
 }
 
 } // namespace system_aur_update_repository_test_stub
+
+// This target links the coordinator with transport stubs instead of source_build.cpp.
+void configure_reviewed_source_policy_for_test(AppConfig& config, ReviewedSourcePolicyInvocation::Origin origin) {
+    config.reviewed_source_policy_ = std::shared_ptr<const ReviewedSourcePolicyInvocation>(new ReviewedSourcePolicyInvocation(origin, true));
+}
+
+void observe_coordinated_dispatch_for_test(const CrossSourceTransitionExecutionResult& result) {
+    if(auto& observe = system_aur_update_repository_test_stub::g_state.at_dispatch) observe(result);
+}
 
 ExplicitConfirmationResult confirm_cross_source_transition(
     const CrossSourceCoordinatedTransitionPlan&, const AppConfig& config) {
@@ -205,6 +218,31 @@ namespace repository_stub = system_aur_update_repository_test_stub;
 void expect(bool condition, const std::string& message) {
     if(!condition) throw std::runtime_error(message);
 }
+
+class TransitionTestTerminal {
+    int saved_ = -1;
+    int master_ = -1;
+    int slave_ = -1;
+
+public:
+    TransitionTestTerminal() {
+        this->saved_ = dup(STDIN_FILENO);
+        expect(this->saved_ >= 0 && openpty(&this->master_, &this->slave_, nullptr, nullptr, nullptr) == 0 &&
+                   dup2(this->slave_, STDIN_FILENO) >= 0 && isatty(STDIN_FILENO),
+               "Cannot prepare coordinated transition PTY");
+    }
+    TransitionTestTerminal(const TransitionTestTerminal&) = delete;
+    ~TransitionTestTerminal() {
+        dup2(this->saved_, STDIN_FILENO);
+        close(this->saved_);
+        close(this->master_);
+        close(this->slave_);
+    }
+    void lose_tty() {
+        int fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
+        expect(fd >= 0 && dup2(fd, STDIN_FILENO) >= 0 && close(fd) == 0 && !isatty(STDIN_FILENO), "Cannot revoke coordinated transition PTY");
+    }
+};
 
 template <typename ExpectedException, typename Callable>
 void expect_exception(Callable callable, const std::string& context) {
@@ -717,7 +755,7 @@ void expect_success_lifecycle(
 }
 
 PreparedSystemAurUpdateOperation prepare_system_aur_update_fixture(
-    std::vector<std::string> ordered_pacman_args = {"-Syu"}) {
+    std::vector<std::string> ordered_pacman_args = {"-Syu"}, const AppConfig& config = {}) {
     AutoSystemUpdateRouteCandidate candidate{
         CompatibleAutoSystemUpdatePacmanArguments{},
         std::move(ordered_pacman_args)};
@@ -730,7 +768,7 @@ PreparedSystemAurUpdateOperation prepare_system_aur_update_fixture(
 
     PreparedSystemAurUpdateOperation prepared =
         prepare_system_aur_update_operation(
-            std::move(request.value()));
+            std::move(request.value()), config);
     expect(
         prepared.is_valid(),
         "System+AUR fixture did not create a valid prepared operation");
@@ -1835,7 +1873,7 @@ void test_system_aur_repository_failure_stops_all_later_authority() {
 // Use the same installed/sync/AUR transport boundaries as #460, with the
 // production ordinary coordinator, observer, collector, assessor and reducer.
 void test_coordinated_execution_boundaries() {
-    for(const std::string scenario : {"success", "dependency", "decline", "cancel", "eof", "noninteractive", "noconfirm",
+    for(const std::string scenario : {"policy-before-remove", "policy-before-repo", "policy-new-owner", "policy-no-confirm", "policy-skip-diff", "success", "dependency", "decline", "cancel", "eof", "noninteractive", "noconfirm",
                                       "confirmation-exception", "confirmation-unknown", "input-failure", "candidate-changed", "reason-changed", "runtime-changed",
                                       "replacement-changed", "installed-changed", "removal-changed", "remove-failure", "repo-failure", "repo-post-state",
                                       "aur-changed", "aur-query-failure", "aur-missing", "aur-update-query-failure", "plan-changed", "source-failure", "build-failure", "install-failure", "cleanup-failure",
@@ -1925,6 +1963,25 @@ void test_coordinated_execution_boundaries() {
         if(scenario == "source-failure") preparation_stub::fail_reviewed_state_preflight_on_call(1, "fixture source preflight failure");
         AppConfig config;
         config.no_confirm = scenario == "noconfirm";
+        std::optional<TransitionTestTerminal> terminal;
+        unsigned fence_count = 0;
+        const bool policy_case = scenario.starts_with("policy-");
+        if(policy_case) {
+            terminal.emplace();
+            configure_reviewed_source_policy_for_test(config, ReviewedSourcePolicyInvocation::Origin::Configuration);
+            state.at_dispatch = [&](const CrossSourceTransitionExecutionResult& current) {
+                expect(current.confirmation_result && std::get<ConfirmationAccepted>(*current.confirmation_result).origin == ConfirmationDecisionOrigin::ExplicitToken &&
+                           current.validation == CrossSourceExecutionPhaseStatus::Completed && current.revalidation &&
+                           current.revalidation->transition_plans == std::vector{current.confirmed_plan},
+                       "Fence reached before explicit approval and exact revalidation");
+                ++fence_count;
+                if((fence_count == 1 && scenario == "policy-before-remove") || (fence_count == 2 && scenario == "policy-before-repo"))
+                    terminal->lose_tty();
+                if(scenario == "policy-new-owner") configure_reviewed_source_policy_for_test(config, ReviewedSourcePolicyInvocation::Origin::Configuration);
+                if(scenario == "policy-no-confirm") config.no_confirm = true;
+                if(scenario == "policy-skip-diff") config.user_config.review.diff = ReviewPolicy::Skip;
+            };
+        }
         execution_stub::ExpectedExecution expected{0, replacement.PackageBase, {{replacement.PackageBase, replacement.Name, reason == InstalledPackageReason::Dependency ? DesiredInstallReason::Dependency : DesiredInstallReason::Explicit, replacement.Version}}, false, {"/stub/root", "/stub/database"}, config};
         const std::vector<PackageBaseSourceBuildSelectedResult> selected{{{replacement.Name, replacement.Version},
                                                                           expected.ordered_required_targets.front().desired_reason,
@@ -1935,9 +1992,22 @@ void test_coordinated_execution_boundaries() {
             execution_stub::enqueue_cleanup_failure(expected, replacement.PackageBase, selected, {}, "fixture cleanup failure");
         else
             execution_stub::enqueue_success(expected, replacement.PackageBase, selected);
-        auto result = execute_prepared_system_aur_update_operation(prepare_system_aur_update_fixture(), config);
+        auto result = execute_prepared_system_aur_update_operation(prepare_system_aur_update_fixture({"-Syu"}, config), config);
         expect(result.coordinated_transition.has_value(), scenario + ": coordinated result missing");
         auto& coordinated = *result.coordinated_transition;
+        if(policy_case) {
+            const bool removed = scenario == "policy-before-repo";
+            expect(fence_count == (removed ? 2u : 1u) && (isatty(STDIN_FILENO) == 0) == scenario.starts_with("policy-before-") && !result.is_success() && coordinated.has_partial_completion() == removed &&
+                       coordinated.stopped_phase == (removed ? CrossSourceExecutionPhase::RepositorySystemUpgrade : CrossSourceExecutionPhase::RemoveInstalledForeign) &&
+                       coordinated.removal_exit_status.has_value() == removed && !coordinated.repository_exit_status &&
+                       coordinated.removal == (removed ? CrossSourceExecutionPhaseStatus::Completed : CrossSourceExecutionPhaseStatus::NotAttempted) &&
+                       coordinated.repository == CrossSourceExecutionPhaseStatus::NotAttempted && result.repository.status == SystemAurUpdateRepositoryPhaseStatus::NotAttempted && !result.repository.command_exit_status &&
+                       coordinated.diagnostic == (scenario == "policy-new-owner" ? "Prepared source work belongs to a different review policy invocation." : "Prepared recipe policy work requires interactive review.") &&
+                       state.removal_calls == (removed ? 1 : 0) && state.ordered_argument_calls.empty() && execution_stub::event_history().empty(),
+                   scenario);
+            std::cout << scenario << ": approved/revalidated; removal=" << state.removal_calls << " repository=0 source/install=0 partial=" << removed << '\n';
+            continue;
+        }
         const bool success = scenario == "success" || scenario == "dependency";
         const std::map<std::string, CrossSourceExecutionPhase> expected_stops{
             {"repo-primary-failure", CrossSourceExecutionPhase::RepositoryPostState},

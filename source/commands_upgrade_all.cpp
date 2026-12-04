@@ -1916,6 +1916,8 @@ bool is_supported_upgrade_all_global_option(const std::string& option) {
         case cli_authority::GlobalOptionId::CleanBuild:
         case cli_authority::GlobalOptionId::Devel:
         case cli_authority::GlobalOptionId::NoDevel:
+        case cli_authority::GlobalOptionId::AutoAcceptUpstream:
+        case cli_authority::GlobalOptionId::NoAutoAcceptUpstream:
         case cli_authority::GlobalOptionId::Details:
             return true;
         case cli_authority::GlobalOptionId::RmDeps:
@@ -2006,6 +2008,11 @@ int cmd_upgrade_all(const AppConfig& config) {
                       config)
                 : std::move(std::get<UpgradeAllOperationResult>(preparation));
 
+        if(config.has_explicit_review_policy() && result.is_success() && !result.system_source.has_selected_aur_recipe() &&
+           (result.aur.status == UpgradeAllAurPhaseStatus::NoUpdates || (result.aur.operation_result &&
+                                                                         result.aur.operation_result->reduced_operation_result.execution_work_items.empty()))) {
+            Logger::info(localization::format_translated_message("No canonical {} recipe updates were selected for execution.", "AUR"));
+        }
         print_operation_result(result, config.presentation_detail);
         return result.is_success() ? 0 : 1;
     } catch(const ConfirmationOperationStopped& stop) {

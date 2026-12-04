@@ -239,17 +239,17 @@ void validate_review_keys(
     for(const auto& [key, node] : review) {
         static_cast<void>(node);
         const std::string_view name = key.str();
-        if(name == "pkgbuild" || name == "diff") continue;
+        if(name == "pkgbuild" || name == "diff" || name == "auto_accept_upstream") continue;
 
         // TRANSLATORS: review, pkgbuild, and diff are literal TOML keys; the
         // other placeholders are a config path, unknown key, and source
         // location.
         throw UserConfigError(localization::format_translated_message(
-            "User config error: '{}': section '{}', key '{}' (line {}, column {}): unknown key; accepted keys: {}, {}",
+            "User config error: '{}': section '{}', key '{}' (line {}, column {}): unknown key; accepted keys: {}, {}, {}",
             config_path.string(), "review", name,
             source_index_text(key.source().begin.line),
             source_index_text(key.source().begin.column), "pkgbuild",
-            "diff"));
+            "diff", "auto_accept_upstream"));
     }
 }
 
@@ -324,6 +324,17 @@ BuildMode parse_build_mode(
         "rebuild", "clean"));
 }
 
+bool parse_boolean(const toml::node& node, const fs::path& config_path, std::string_view key) {
+    const auto value = node.value_exact<bool>();
+    if(!value) {
+        throw UserConfigError(localization::format_translated_message(
+            "User config error: '{}': key '{}' (line {}, column {}): expected boolean; got {}",
+            config_path.string(), key, source_index_text(node.source().begin.line),
+            source_index_text(node.source().begin.column), node_type_name(node)));
+    }
+    return *value;
+}
+
 void apply_review_config(
     UserConfig& config, const toml::table& root,
     const fs::path& config_path) {
@@ -331,6 +342,10 @@ void apply_review_config(
     if(review == nullptr) return;
 
     validate_review_keys(*review, config_path);
+    if(const auto* policy = review->get("auto_accept_upstream")) {
+        config.review.has_auto_accept_upstream_setting = true;
+        config.review.auto_accept_upstream = parse_boolean(*policy, config_path, "review.auto_accept_upstream");
+    }
     if(const toml::node* pkgbuild = review->get("pkgbuild")) {
         config.review.pkgbuild =
             parse_review_policy(*pkgbuild, config_path, "review.pkgbuild");
@@ -366,15 +381,7 @@ void apply_updates_config(
                 source_index_text(key.source().begin.line),
                 source_index_text(key.source().begin.column), "devel"));
         }
-        const auto value = node.value_exact<bool>();
-        if(!value.has_value()) {
-            throw UserConfigError(localization::format_translated_message(
-                "User config error: '{}': key '{}' (line {}, column {}): expected boolean; got {}",
-                config_path.string(), "updates.devel",
-                source_index_text(node.source().begin.line),
-                source_index_text(node.source().begin.column), node_type_name(node)));
-        }
-        config.updates.devel = *value;
+        config.updates.devel = parse_boolean(node, config_path, "updates.devel");
     }
 }
 

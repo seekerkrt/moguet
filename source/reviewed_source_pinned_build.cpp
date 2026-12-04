@@ -812,6 +812,18 @@ PinnedReviewedSourceBuild::reviewed_upstream_base_revision() const {
     return identity().target_revision();
 }
 
+std::optional<ReviewedSourceAcceptanceOrigin> PinnedReviewedSourceBuild::invocation_acceptance_origin() const {
+    if(const auto* accepted = std::get_if<AcceptedReviewedSourceCheckout>(&this->require_state().checkout))
+        return accepted->require_state().target.acceptance_origin();
+    return std::nullopt;
+}
+
+bool PinnedReviewedSourceBuild::has_manual_acceptance() const {
+    // A new receipt describes this operation, even when another writer won
+    // the same-target race. Only passive reuse draws authority from the tip.
+    return this->invocation_acceptance_origin().value_or(this->reviewed_state().acceptance_origin()) == ReviewedSourceAcceptanceOrigin::Manual;
+}
+
 const ReviewedSourceState&
 PinnedReviewedSourceBuild::reviewed_state() const {
     return require_state().state;
@@ -991,13 +1003,6 @@ publish_accepted_reviewed_source_checkout_with_editor_overlay(
     }
 
     const AurReviewedSourceReviewIdentity identity = target.identity();
-    const ReviewedSourceState next_state = ReviewedSourceState::make(
-        identity.package_base(), identity.target_revision());
-    ReviewedSourceStateStorePublishResult published =
-        publish_reviewed_source_state(
-            next_state,
-            target.expected_state_observation().observed_record());
-
     const auto finish_pinned =
         [&target, &editor_overlay, editor_overlay_status](
             ReviewedSourcePublicationStatus publication_status,
@@ -1022,40 +1027,55 @@ publish_accepted_reviewed_source_checkout_with_editor_overlay(
             std::move(observed), std::move(editor_overlay));
     };
 
-    if(auto* success =
-           std::get_if<ReviewedSourceStateStorePublished>(&published)) {
-        if(success->state != next_state) {
+    const auto origin = checkout_state.target.acceptance_origin();
+    const auto& expected = target.expected_state_observation();
+    const auto* prior = std::get_if<ReviewedSourceStateLoaded>(&expected.observation());
+    // A mandatory full manual review at the same policy-accepted revision
+    // carries its own live receipt. Retain the historical writer and generation.
+    const bool retain_policy_record = prior && prior->state.matches_target(identity.package_base(), identity.target_revision()) &&
+                                      prior->state.acceptance_origin() != ReviewedSourceAcceptanceOrigin::Manual &&
+                                      origin == ReviewedSourceAcceptanceOrigin::Manual;
+    if(!retain_policy_record) {
+        const bool use_v1 = origin == ReviewedSourceAcceptanceOrigin::Manual &&
+                            expected.manual_publication_format() == ReviewedSourceManualPublicationFormat::Version1;
+        const ReviewedSourceState next_state = use_v1 ? ReviewedSourceState::make(identity.package_base(), identity.target_revision())
+                                                      : ReviewedSourceState::make_v2(identity.package_base(), identity.target_revision(), origin);
+        auto published = ReviewedSourceStateStoreWriter::publish(next_state, expected.observed_record());
+        if(auto* success =
+               std::get_if<ReviewedSourceStateStorePublished>(&published)) {
+            if(success->state != next_state) {
+                return with_editor_overlay(
+                    publication_failure(
+                        ReviewedSourcePublicationFailureReason::
+                            InconsistentStoreResult),
+                    editor_overlay_status);
+            }
+            return finish_pinned(
+                ReviewedSourcePublicationStatus::Published,
+                std::move(success->state), std::move(success->observed));
+        }
+        if(auto* uncertain = std::get_if<
+               ReviewedSourceStateStorePublishedUncertain>(&published)) {
+            return ReviewedSourcePublicationUncertain{
+                std::move(*uncertain), editor_overlay_status};
+        }
+        if(auto* unsafe =
+               std::get_if<ReviewedSourceStateStoreUnsafeHistory>(
+                   &published)) {
+            return ReviewedSourcePublicationUnsafeHistory{
+                std::move(*unsafe), editor_overlay_status};
+        }
+
+        ReviewedSourceStateStoreFailure failure =
+            std::move(std::get<ReviewedSourceStateStoreFailure>(published));
+        if(failure.kind !=
+           ReviewedSourceStateStoreFailureKind::ConcurrentReplacement) {
             return with_editor_overlay(
-                publication_failure(
-                    ReviewedSourcePublicationFailureReason::
-                        InconsistentStoreResult),
+                store_publication_failure(
+                    ReviewedSourcePublicationFailureReason::StoreFailure,
+                    std::move(failure)),
                 editor_overlay_status);
         }
-        return finish_pinned(
-            ReviewedSourcePublicationStatus::Published,
-            std::move(success->state), std::move(success->observed));
-    }
-    if(auto* uncertain = std::get_if<
-           ReviewedSourceStateStorePublishedUncertain>(&published)) {
-        return ReviewedSourcePublicationUncertain{
-            std::move(*uncertain), editor_overlay_status};
-    }
-    if(auto* unsafe =
-           std::get_if<ReviewedSourceStateStoreUnsafeHistory>(
-               &published)) {
-        return ReviewedSourcePublicationUnsafeHistory{
-            std::move(*unsafe), editor_overlay_status};
-    }
-
-    ReviewedSourceStateStoreFailure failure =
-        std::move(std::get<ReviewedSourceStateStoreFailure>(published));
-    if(failure.kind !=
-       ReviewedSourceStateStoreFailureKind::ConcurrentReplacement) {
-        return with_editor_overlay(
-            store_publication_failure(
-                ReviewedSourcePublicationFailureReason::StoreFailure,
-                std::move(failure)),
-            editor_overlay_status);
     }
 
     ReviewedSourceStateStoreReadResult current_result =
@@ -1079,7 +1099,7 @@ publish_accepted_reviewed_source_checkout_with_editor_overlay(
         std::move(std::get<ReviewedSourceStateStoreRead>(current_result));
     const auto* loaded =
         std::get_if<ReviewedSourceStateLoaded>(&current.observation);
-    if(loaded != nullptr && loaded->state == next_state) {
+    if(loaded != nullptr && loaded->state.matches_target(identity.package_base(), identity.target_revision())) {
         if(!current.observed.has_value()) {
             return with_editor_overlay(
                 publication_failure(
@@ -1148,12 +1168,10 @@ confirm_already_reviewed_source_checkout_with_editor_overlay(
     }
 
     const AurReviewedSourceReviewIdentity identity = target.identity();
-    const ReviewedSourceState expected_state = ReviewedSourceState::make(
-        identity.package_base(), identity.target_revision());
     const auto* expected_loaded = std::get_if<ReviewedSourceStateLoaded>(
         &target.expected_state_observation().observation());
     if(expected_loaded == nullptr ||
-       expected_loaded->state != expected_state ||
+       !expected_loaded->state.matches_target(identity.package_base(), identity.target_revision()) ||
        !target.expected_state_observation().observed_record().has_value()) {
         return with_editor_overlay(
             publication_failure(
@@ -1195,7 +1213,7 @@ confirm_already_reviewed_source_checkout_with_editor_overlay(
         std::move(std::get<ReviewedSourceStateStoreRead>(current_result));
     const auto* loaded =
         std::get_if<ReviewedSourceStateLoaded>(&current.observation);
-    if(loaded == nullptr || loaded->state != expected_state) {
+    if(loaded == nullptr || !loaded->state.matches_target(identity.package_base(), identity.target_revision())) {
         return ReviewedSourcePublicationConflict{
             std::move(identity), std::move(current),
             editor_overlay_status};

@@ -14,7 +14,7 @@ contractの規範上の正本は各文書の日本語本文である。英語利
 | [Delegated query option spelling](pacman-query-completion.md) | #253 Slice 3 | pinned raw upstream input、bounded token-only extraction、Moguet ownership precedence、exact -Q / opaque tail boundary |
 | [Shell completion closure](shell-completion.md) | #253 Slice 1–5 | finite values、ownership表示、全候補のlexical boundary、cross-shell regressionとread-only process境界 |
 | [Source-aware package identity](source-package-identity.md) | #355 | source、PackageBase、package child、revision、release、architectureの分離とread-only projection |
-| [Reviewed AUR source state](reviewed-source-state.md) | #411 | PackageBase単位のexact reviewed revision、explicit acceptance、CAS publication、pinned build、legacy migration |
+| [Reviewed AUR source state](reviewed-source-state.md) | #411 / #698 | PackageBase単位のexact reviewed revision、手動受諾と通常forward updateのpolicy受諾、受諾元、CAS publication、pinned build、旧版との互換性 |
 | [Trusted Git remote revision observer](git-remote-revision-observer.md) | #475 | authority-approved request、HTTPS-only Git observation、bounded process、strict SHA-1 / SHA-256 result、mutation-free boundary |
 | [Installed devel Git tracking](devel-tracking.md) | #476 S8 | authority chain、identity invariants、schema/migration、compatibility、final acceptance |
 | [Devel build provenance store foundation](devel-build-provenance-store.md) | #476 | 別XDG namespace、exact #411 binding、strict schema、immutable-generation CAS |

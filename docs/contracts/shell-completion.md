@@ -19,6 +19,11 @@ shell別のoption/value catalogue、upstream prose由来のarity/effect推測を
 | current Moguet/static options | existing operation/form/conflict/occurrence authority | static、0回 |
 | `--devel` / `--no-devel` | exact target-less Auto `-Syu` / `-Su`、`upgrade` / `upgrade-aur` / `upgrade-all`、exact `-Qua`のsemantic prefix | static、0回 |
 
+`--auto-accept-upstream` / `--no-auto-accept-upstream`もMoguetが消費する値なしの静的候補である。
+対応するremote build、target付きAuto / `--aur` / `--select` install、registered / AUR / composite
+upgrade、targetなしのexact Auto `-Su` / `-Syu`に限る。tracking optionの`-Qua`やdry-runを
+このpolicyに含めない。configは読まず、work itemごとのAUR適格性は実行時に解決する。
+
 tracking optionは既存form relationとexported `QUERY_POLICY_SCOPE`から生成する。
 `--repo` / `--aur`、target、未知tail、delegated spelling、値待ち、`--`後では提示しない。
 `-Qua`ではpacman tailと`--dry-run`も対象外。既存のMoguet global optionはruntimeの対象範囲で受け付け、

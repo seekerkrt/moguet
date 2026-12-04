@@ -48,6 +48,7 @@ struct RequiredPackageArtifactTarget {
     // Ordinary source/devel updates leave this unset.
     std::optional<std::string> expected_full_version = std::nullopt;
     std::optional<AutomaticAurVersionUpdateIntent> automatic_version_update = std::nullopt;
+    bool operator==(const RequiredPackageArtifactTarget&) const = default;
 };
 
 struct PackageBaseArtifactSelectionRequest {

@@ -7,6 +7,7 @@
 #include <map>
 #include <memory>
 
+class ReviewedSourcePolicyInvocation;
 class ResolvedAurSourceBuildIdentity;
 struct ProductionSourceBuildWorkItem;
 struct AurUpdatePlan;
@@ -17,6 +18,7 @@ struct AurUpdateBuildUnitSelection;
 class AurUpgradePatchCandidate final {
     struct State;
     std::unique_ptr<State> state_;
+    std::shared_ptr<const ReviewedSourcePolicyInvocation> review_policy_invocation_;
     explicit AurUpgradePatchCandidate(std::unique_ptr<State> state);
     friend class AurUpgradePatchSet;
 
@@ -26,11 +28,19 @@ public:
     AurUpgradePatchCandidate& operator=(const AurUpgradePatchCandidate&) = delete;
     const ValidatedCacheRoot& recipe_cache() const;
     bool is_preparing() const noexcept;
+    bool matches_review_policy_invocation(const std::shared_ptr<const ReviewedSourcePolicyInvocation>& owner) const noexcept {
+        return this->review_policy_invocation_ == owner;
+    }
     void apply_before_sealing(const ValidatedCachePath& checkout,
                               const ReviewedDevelSourceBuildIntent& intent,
                               bool reviewed_route, std::optional<std::string> upstream_version, const AppConfig& config);
-    SourceBuildPreparationOutcome consume(const SourceBuildRequest& request,
-                                          const ReviewedDevelSourceBuildIntent& intent);
+
+private:
+    friend SourceBuildPreparationOutcome prepare_source_build_for_execution(
+        const SourceBuildRequest&, const std::string&, SourceBuildUpdatePolicy, const ValidatedCacheRoot&, const AppConfig&, const ReviewedDevelSourceBuildIntent*);
+    SourceBuildPreparationOutcome consume(const SourceBuildRequest& request, const ReviewedDevelSourceBuildIntent& intent);
+
+public:
     std::optional<std::string> upstream_version() const;
     std::optional<ProductionSourceBuildProvenance> provenance() const;
     void require_unchanged() const;

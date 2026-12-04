@@ -104,7 +104,7 @@ std::string current_schema_document(
 
 void test_valid_construction_keeps_aur_package_base_and_complete_revision() {
     const ReviewedSourceState state = aur_reviewed_state();
-    require(state.schema_version() == reviewed_source_state_schema_version,
+    require(state.schema_version() == 1,
             "Current schema version was not retained.");
     require(state.package_base() == aur_package_base(),
             "PackageBase identity was not retained.");
@@ -250,6 +250,37 @@ void test_schema_round_trip_and_publication_form() {
                 *loaded.state.reviewed_revision().git_object_format() ==
                     GitObjectFormat::Sha256,
             "SHA-256 reviewed commit format was lost.");
+}
+
+void test_versioned_acceptance_origins() {
+    using Origin = ReviewedSourceAcceptanceOrigin;
+    const auto legacy = aur_reviewed_state();
+    require(legacy.acceptance_origin() == Origin::Manual, "v1 lost its historical manual origin.");
+    std::string v2 = encode_reviewed_source_state(legacy);
+    v2.replace(0, std::string("schema_version = 1").size(), "schema_version = 2");
+    for(const auto& [token, origin] : {std::pair{"manual", Origin::Manual}, {"policy_cli", Origin::PolicyCli}, {"policy_config", Origin::PolicyConfig}}) {
+        const auto raw = v2 + "acceptance_origin = \"" + token + "\"\n";
+        const auto decoded = decode_reviewed_source_state(raw);
+        const auto& state = require_arm<ReviewedSourceStateLoaded>(decoded, "Valid v2 origin did not load.").state;
+        require(state.schema_version() == 2 && state.acceptance_origin() == origin && encode_reviewed_source_state(state) == raw &&
+                    state != legacy && state.matches_target(legacy.package_base(), legacy.reviewed_revision()),
+                "Record equality or round-trip failed.");
+        require(std::holds_alternative<ReviewedSourceStateInvalid>(
+                    decode_reviewed_source_state(encode_reviewed_source_state(legacy) + "acceptance_origin = \"" + token + "\"\n")),
+                "v1 accepted the v2 origin field.");
+    }
+    for(const char* suffix : {"", "acceptance_origin = true\n", "acceptance_origin = 1\n", "acceptance_origin = 'unknown'\n",
+                              "acceptance_origin = { manual = true }\n", "acceptance_origin = ['manual']\n", "acceptance_origin = 'manual'\nextra = 1\n"}) {
+        const auto doc = decode_reviewed_source_state(v2 + suffix);
+        require(require_arm<ReviewedSourceStateInvalid>(doc, "Invalid v2 origin/shape was accepted.").schema_version == 2,
+                "Invalid known v2 did not retain its observed schema.");
+    }
+    require(std::holds_alternative<ReviewedSourceStateCorrupted>(
+                decode_reviewed_source_state(v2 + "acceptance_origin = 'manual'\nacceptance_origin = 'manual'\n")),
+            "Duplicate origin lost the TOML corruption classification.");
+    const auto cli = ReviewedSourceState::make_v2(legacy.package_base(), legacy.reviewed_revision(), Origin::PolicyCli);
+    const auto config = ReviewedSourceState::make_v2(legacy.package_base(), legacy.reviewed_revision(), Origin::PolicyConfig);
+    require(cli != config && cli.matches_target(config.package_base(), config.reviewed_revision()), "Distinct writer records collapsed.");
 }
 
 void test_decode_accepts_equivalent_current_schema_layout() {
@@ -432,9 +463,9 @@ void test_corrupted_documents_are_not_missing() {
 void test_future_schema_is_identified_without_current_decode() {
     const auto sparse_future =
         require_arm<ReviewedSourceStateUnsupportedFuture>(
-            decode_reviewed_source_state("schema_version = 2\n"),
+            decode_reviewed_source_state("schema_version = 3\n"),
             "Sparse future schema was not UnsupportedFuture.");
-    require(sparse_future.schema_version == 2,
+    require(sparse_future.schema_version == 3,
             "Future schema version was lost.");
 
     const auto extra_future =
@@ -454,7 +485,7 @@ void test_future_schema_is_identified_without_current_decode() {
 
     const ReviewedSourceStateInterpretation interpreted =
         interpret_reviewed_source_state(
-            "schema_version = 2\nreviewed_commit = \"not-a-commit\"\n",
+            "schema_version = 3\nreviewed_commit = \"not-a-commit\"\n",
             aur_package_base());
     require_arm<ReviewedSourceStateUnsupportedFuture>(
         interpreted,
@@ -536,6 +567,7 @@ int main() {
         test_construction_rejects_non_aur_or_incomplete_authority();
         test_state_identity_is_package_base_and_explicit_source();
         test_schema_round_trip_and_publication_form();
+        test_versioned_acceptance_origins();
         test_decode_accepts_equivalent_current_schema_layout();
         test_required_fields_and_malformed_values_are_invalid();
         test_corrupted_documents_are_not_missing();

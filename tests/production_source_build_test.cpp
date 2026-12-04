@@ -1015,6 +1015,7 @@ struct UnitPlan {
 
 struct ProductionScenario {
     AppConfig config;
+    std::function<void()> after_install;
     fs::path caller_working_directory;
     std::vector<UnitPlan> units;
 
@@ -1220,6 +1221,8 @@ void schedule_source_unit(std::size_t unit_index) {
     process_stub::expect_capture_command(
         GIT_BRANCH_COMMAND,
         CapturedCommandResult{"origin/main\n", 0});
+    if(scenario.after_install && unit_index == 0)
+        process_stub::expect_run_command("git diff --quiet 'HEAD..origin/main'", 0);
     process_stub::expect_run_command(
         "git reset --hard 'origin/main'", 0);
 }
@@ -1448,6 +1451,7 @@ void observe_run_command() {
             "git fetch did not run from the scheduled checkout");
         return;
     }
+    if(scenario.after_install && command == "git diff --quiet 'HEAD..origin/main'") return;
     if(command == "git reset --hard 'origin/main'") {
         ++scenario.git_reset_calls;
         expect(
@@ -1515,6 +1519,10 @@ void observe_run_command() {
                 std::move(displaced);
         }
 
+        if(scenario.after_install) {
+            scenario.after_install();
+            return;
+        }
         // Failure/cleanup partial-success must stop before a later PackageBase.
         if(unit.install_exit_code == 0 &&
            !unit.replace_workspace_after_install &&
@@ -3487,7 +3495,7 @@ void test_standalone_repository_preparation_uses_package_base_set() {
     const PreparedRemoteSourceBuild* prepared =
         std::get_if<PreparedRemoteSourceBuild>(&preparation);
     expect(
-        prepared != nullptr && !prepared->aur_build_plan.has_value() &&
+        prepared != nullptr && !prepared->aur_build_plan().has_value() &&
             prepared->invocation.work_items.size() == 1,
         "Standalone repository preparation did not retain one exact repository work item");
     const ProductionSourceBuildWorkItem& work_item =
@@ -3542,6 +3550,110 @@ void test_standalone_repository_preparation_uses_package_base_set() {
     process_stub::reset_process_stub();
     query_stub::reset_repository_stub();
     query_stub::reset_aur_stub();
+}
+
+void test_standalone_original_execution_binding() {
+    TemporaryProductionEnvironment environment(false);
+    auto tty = ScopedStdinReplacement::terminal_with_input("");
+    const auto cache = xdg_paths::resolve_cache_process_environment().directory;
+    process_stub::reset_process_stub();
+    query_stub::reset_repository_stub();
+    query_stub::reset_aur_stub();
+    AppConfig config;
+    configure_reviewed_source_policy_for_test(config, ReviewedSourcePolicyInvocation::Origin::Configuration);
+    auto prepare = [&](const std::string& name, bool official) {
+        if(official) {
+            query_stub::set_repository_package_response(name, "extra", name);
+        } else {
+            query_stub::set_repository_package_response(name, std::nullopt);
+            AurPackageInfo recipe;
+            recipe.Name = recipe.PackageBase = name;
+            recipe.Version = "1-1";
+            if(name == "ordered-aur") recipe.Depends.push_back("second-aur");
+            query_stub::set_aur_package_response(name, recipe);
+        }
+        expect_database_paths();
+        return require_prepared_remote_source_build(name, {}, config, SourceEnvironmentEmptyValuePolicy::Omit);
+    };
+    const auto aur = prepare("bound-aur", false);
+    const auto other = prepare("second-aur", false);
+    const auto ordered = prepare("ordered-aur", false);
+    const auto official = prepare("bound-official", true);
+    const auto other_official = prepare("second-official", true);
+    ordered.require_execution_binding(config, false);
+    expect(ordered.invocation.work_items.size() == 2, "Ordered remote dependency fixture requires two selected AUR work items");
+    expect_database_paths();
+    auto official_pair = prepare_production_source_build_invocation({official.invocation.work_items.front(), other_official.invocation.work_items.front()}, config);
+    official_pair.require_matching_review_policy(config);
+    std::swap(official_pair.work_items[0], official_pair.work_items[1]);
+    bool reordered_official = false;
+    try {
+        official_pair.require_matching_review_policy(config);
+    } catch(const std::logic_error& error) {
+        reordered_official = std::string_view(error.what()) == "Prepared repository source identity changed after preparation.";
+    }
+    expect(reordered_official, "Ordered official identities changed without preflight rejection");
+    aur.require_execution_binding(config, false);
+    official.require_execution_binding(config, false);
+    expect(aur.invocation.work_items.front().request.review_policy_work_item != nullptr, "Positive remote preparation did not issue its AUR grant");
+    process_stub::require_process_expectations_consumed();
+    process_stub::reset_process_stub();
+    remote_cleanup_collector_stub::reset();
+    const auto reject = [&](PreparedRemoteSourceBuild changed, const AppConfig& executing,
+                            const std::string& expected, const std::string& label) {
+        bool refused = false;
+        try {
+            static_cast<void>(execute_prepared_remote_source_build(std::move(changed), executing));
+        } catch(const std::logic_error& error) {
+            refused = error.what() == expected;
+        }
+        expect(refused && !fs::exists(cache) && !remote_cleanup_collector_stub::call_count &&
+                   !process_stub::capture_command_call_count() && !process_stub::run_command_call_count(),
+               "Remote execution failed its pre-mutation guard: " + label);
+    };
+    const std::string changed = "Remote source build no longer matches its original preparation.";
+    for(const std::string change : {"payload and comparison", "official identity", "additional official before", "additional official after",
+                                    "removed official", "provider", "cleanup", "missing grant", "child", "slot", "root"}) {
+        bool use_official = change.find("official") != std::string::npos;
+        auto candidate = use_official ? official : aur;
+        auto executing = config;
+        auto& invocation = candidate.invocation;
+        if(change == "payload and comparison") invocation = other.invocation;
+        if(change == "official identity") invocation.work_items = other_official.invocation.work_items;
+        if(change == "additional official before") invocation.work_items.insert(invocation.work_items.begin(), other_official.invocation.work_items.front());
+        if(change == "additional official after") invocation.work_items.push_back(other_official.invocation.work_items.front());
+        if(change == "removed official") invocation.work_items.clear();
+        if(change == "provider") invocation.selected_repository_providers.push_back(ProvidedDependency::from_repository("extra", "other-provider"));
+        if(change == "cleanup") executing.rm_deps = candidate.remove_dependencies = true;
+        if(change == "missing grant") invocation.work_items.front().request.review_policy_work_item.reset();
+        if(change == "child") invocation.work_items.front().required_targets.front().package_name = "other-child";
+        if(change == "slot") invocation.work_items.front().request.reviewed_state_preflight = other.invocation.work_items.front().request.reviewed_state_preflight;
+        if(change == "root") candidate.source = other.source;
+        reject(std::move(candidate), executing, changed, change);
+    }
+    auto reordered = ordered;
+    std::swap(reordered.invocation.work_items[0], reordered.invocation.work_items[1]);
+    reject(std::move(reordered), config, changed, "two AUR items reversed");
+    const std::string foreign = "Prepared source work belongs to a different review policy invocation.";
+    auto other_config = config;
+    configure_reviewed_source_policy_for_test(other_config, ReviewedSourcePolicyInvocation::Origin::Configuration);
+    reject(aur, other_config, foreign, "separate command, same origin");
+    for(bool no_confirm : {false, true}) {
+        auto changed_config = config;
+        if(no_confirm)
+            changed_config.no_confirm = true;
+        else
+            changed_config.user_config.review.diff = ReviewPolicy::Skip;
+        reject(aur, changed_config, "Prepared recipe policy work requires interactive review.", "changed interaction options");
+    }
+    {
+        auto lost_tty = ScopedStdinReplacement::noninteractive();
+        reject(aur, config, "Prepared recipe policy work requires interactive review.", "lost TTY");
+        official.require_execution_binding(config, false);
+    }
+    query_stub::reset_repository_stub();
+    query_stub::reset_aur_stub();
+    std::cout << "checked original standalone preparation, work identities, providers, cleanup, grants and TTY: cache/command/collector mutations 0\n";
 }
 
 void test_repository_query_failure_stops_before_aur_or_mutation() {
@@ -4534,7 +4646,7 @@ ReviewedSourceStateStoreReadResult fatal_preflight_fixture(
     switch(kind) {
         case FatalPreflightFixtureKind::UnsupportedFuture: {
             const std::string document =
-                "schema_version = 2\nfuture_field = true\n";
+                "schema_version = 3\nfuture_field = true\n";
             ReviewedSourceStateObservation observation = std::visit(
                 [](const auto& value) -> ReviewedSourceStateObservation {
                     return value;
@@ -5820,6 +5932,8 @@ void test_invocation_aggregate_model_retains_reviewed_compatibility_failure_and_
         ReviewedSourcePublicationStatus::Published;
     reviewed.reviewed_outcome =
         ProductionReviewedSourceOutcome::InitialFullReview;
+    reviewed.stored_acceptance_origin = ReviewedSourceAcceptanceOrigin::Manual;
+    reviewed.invocation_acceptance_origin = ReviewedSourceAcceptanceOrigin::Manual;
     reviewed.reviewed_state_generation = 1;
 
     ProductionSourceBuildProvenance compatibility;
@@ -5897,6 +6011,42 @@ void test_invocation_aggregate_model_retains_reviewed_compatibility_failure_and_
                 PackageMetadataErrorCode::QueryFailed,
             "Four-entry aggregate changed typed metadata cause");
     }
+}
+
+void test_normal_invocation_lost_interaction(const TemporaryProductionEnvironment& environment) {
+    auto tty = ScopedStdinReplacement::terminal_with_input("y\ny\ny\ny\n");
+    std::optional<ScopedStdinReplacement> disconnected;
+    auto config = noninteractive_config();
+    config.user_config.review.diff = ReviewPolicy::Prompt;
+    configure_reviewed_source_policy_for_test(config, ReviewedSourcePolicyInvocation::Origin::Configuration);
+    auto first = make_registered_repository_package_base_work_item("installed-first", "installed-first");
+    std::vector<ProductionSourceBuildWorkItem> work{first, make_work_item("second-with-policy"), make_work_item("last-with-policy")};
+    auto scenario = make_execution_scenario(environment, work, config);
+    scenario.after_install = [&] {
+        expect(scenario.install_calls == 1 && isatty(STDIN_FILENO), "lost-interaction fault did not follow first installation");
+        disconnected.emplace(ScopedStdinReplacement::noninteractive());
+    };
+    auto invocation = prepare_execution(std::move(work), scenario);
+    const std::string reason = "Prepared recipe policy work requires interactive review.";
+    auto error = expect_invocation_error([&] { execute_invocation(invocation, scenario); }, "three-item interaction loss", reason);
+    const auto& items = error.result().work_items;
+    bool original = false;
+    try {
+        error.rethrow_failure();
+    } catch(const std::logic_error& cause) {
+        original = reason == cause.what();
+    }
+    expect(disconnected.has_value() && error.failed_work_item_index() == 1 && items.size() == 3 && original &&
+               items[0].status == ProductionSourceBuildWorkItemStatus::Succeeded && items[0].production_outcome &&
+               items[0].production_outcome->build_outcome == ProductionSourceBuildCommandOutcome::Succeeded &&
+               items[0].production_outcome->install_outcome == ProductionSourceInstallOutcome::Succeeded &&
+               items[1].status == ProductionSourceBuildWorkItemStatus::Failed && items[1].failure_stage == ProductionSourceBuildFailureStage::Review &&
+               items[1].failure_exception && items[1].diagnostic == reason && !items[1].production_outcome &&
+               items[2].status == ProductionSourceBuildWorkItemStatus::NotAttempted && !items[2].production_outcome &&
+               scenario.install_attempt_order == std::vector<std::string>{"installed-first"} && scenario.repository_provider_install_calls == 0,
+           "policy stop lost completed artifact, index, typed cause or untouched suffix");
+    require_scenario_complete(scenario, 1, "three-item interaction loss");
+    std::cout << "three-item interaction loss: Succeeded/Failed/NotAttempted index=1 logic_error; build=1 install=1 provider=0\n";
 }
 
 void test_normal_invocation_retains_completed_failure_and_suffix(
@@ -6330,6 +6480,7 @@ int main() {
         test_resolved_repository_split_identity_and_required_target_projection();
         test_registered_source_factory_selects_route_owned_lifecycle();
         test_standalone_repository_preparation_uses_package_base_set();
+        test_standalone_original_execution_binding();
         test_repository_query_failure_stops_before_aur_or_mutation();
         test_confirmed_repository_not_found_allows_exact_aur_fallback();
         test_repository_work_item_static_identity_invariants();
@@ -6411,6 +6562,7 @@ int main() {
                 environment);
             test_single_aur_root_uses_shared_lifecycle(environment);
             test_multi_unit_options_roles_and_order(environment);
+            test_normal_invocation_lost_interaction(environment);
             test_normal_invocation_retains_completed_failure_and_suffix(
                 environment);
             test_normal_invocation_retains_status_zero_postcheck_and_suffix(

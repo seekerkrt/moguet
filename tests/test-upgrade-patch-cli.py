@@ -16,6 +16,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import tomllib
 
 from patch_cli_fixture import BINARY, REPO, Case, RECIPE, require, write
 
@@ -42,6 +43,8 @@ import os, sys, shutil, tarfile
 from pathlib import Path
 args=sys.argv[1:]
 root=Path(__file__).resolve().parents[1]
+if os.environ.get('MOGUET_TEST_REGISTERED_PATCH_PREFLIGHT_BARRIER'):
+    with open(root/'sudo-attempts','a') as trace: trace.write(repr(args)+'\\n')
 if args[:2]==['pacman','-U'] and '--' in args:
     separator=args.index('--')
     if not set(args[2:separator]) <= {'--noconfirm','--needed','--asdeps','--asexplicit'}: raise SystemExit(125)
@@ -74,6 +77,12 @@ from pathlib import Path
 args=sys.argv[1:]
 root=Path(__file__).resolve().parents[1]
 with open(root/'git-log','a') as f: f.write(' '.join(args)+'\\n')
+expected_blob = os.environ.get('MOGUET_TEST_MISMATCH_SRCINFO_BLOB')
+if (expected_blob and args[-3:] == ['cat-file', 'blob', expected_blob] and
+        os.environ.get('MOGUET_TEST_TRUSTED_GIT_DISPLAY_COMMAND') == 'git cat-file blob <exact-metadata>'):
+    with (root/'mismatched-blob').open('a') as log: print(expected_blob, file=log)
+    sys.stdout.buffer.write(subprocess.check_output(['/usr/bin/git', *args]) + b'\\n')
+    raise SystemExit(0)
 operations=('clone','fetch','ls-remote')
 index=next((i for i,a in enumerate(args) if a in operations),None)
 canonical=None
@@ -150,7 +159,7 @@ raise SystemExit(code)
         return record,material
 
     def run_upgrade(self, route='upgrade-aur', choices=('y',), ok=True, tty=True, options=(), before_answer=None, allow_retained=False,
-                    review_edit=False, save_choice='n', destination='patches', unsupported_edit=False, targets=()):
+                    review_edit=False, save_choice='n', destination='patches', unsupported_edit=False, targets=(), scripted_answers=None, editor_sentinel=False):
         self.command_log.write_text(''); self.eval_log.write_text(''); self.build_log.write_text(''); self.git_log.write_text('')
         if route=='upgrade':
             for base in self.packages: write(self.root/'config/moguet/source-build.d'/base, '', 0o600)
@@ -183,6 +192,7 @@ if os.environ.get('PATCH_EDIT_SRCINFO') == '1':
             self.env['EDITOR']=str(self.root/'bin/editor-fixture')
             self.env['VISUAL']=self.env['EDITOR']
             self.env['PATCH_UNSUPPORTED_EDIT']='1' if unsupported_edit else '0'
+        self.answers = []
         argv=[BINARY,*([] if review_edit else ['--noedit']),*options,route,*targets]
         if not tty:
             result=subprocess.run(argv,input='yes\n',env=self.env,text=True,capture_output=True,timeout=60)
@@ -193,6 +203,11 @@ if os.environ.get('PATCH_EDIT_SRCINFO') == '1':
                 if review_edit: os.chdir(self.root)
                 os.execve(BINARY,argv,self.env)
             output=bytearray(); answered=0; selection=0; destination_answered=False; deadline=time.monotonic()+70
+            script = None if scripted_answers is None else {
+                question: list(answers) if isinstance(answers, list) else [answers]
+                for question, answers in scripted_answers.items()
+            }
+            sentinel_sent = False
             try:
                 while True:
                     require(time.monotonic()<deadline,'PTY timeout: '+output.decode(errors='replace'))
@@ -202,20 +217,36 @@ if os.environ.get('PATCH_EDIT_SRCINFO') == '1':
                     except OSError: data=b''
                     if not data: break
                     output.extend(data)
+                    if editor_sentinel and not sentinel_sent and b'Accepting the displayed recipe' in output:
+                        # Queue a real negative answer before the editor asks. The
+                        # policy path cannot consume it or synthesize a replacement.
+                        os.write(fd, b'n\n')
+                        sentinel_sent = True
                     prompts=list(re.finditer(rb':: ([^\r\n]+?) \[(?:Y/n|y/N|y/n)\] ',output))
                     for match in prompts[answered:]:
                         question=match.group(1).decode(errors='replace')
-                        answer='n' if question.startswith(('Show ', 'Edit ', 'Clean ', 'Rebuild ')) else 'y'
-                        if review_edit and question=='Edit PKGBUILD?':
-                            answer='n' if self.env.get('PATCH_EDIT_INSTALL')=='only' else 'y'
-                        if review_edit and question.startswith('Edit install script '):
-                            answer='y' if self.env.get('PATCH_EDIT_INSTALL') in ('only','both') else 'n'
-                        if question=='Save this edit as patch customization?': answer=save_choice
-                        if question.startswith('Apply saved patch customization to this update of '):
-                            require(selection<len(choices),'unexpected repeated patch selection')
-                            answer=choices[selection]; selection+=1
+                        if script is not None:
+                            require(question in script, 'unexpected prompt: '+question)
+                            answer = script[question].pop(0)
+                            if not script[question]:
+                                del script[question]
+                        else:
+                            answer='n' if question.startswith(('Show ', 'Edit ', 'Clean ', 'Rebuild ')) else 'y'
+                            if review_edit and question=='Edit PKGBUILD?':
+                                answer='n' if self.env.get('PATCH_EDIT_INSTALL')=='only' else 'y'
+                            if review_edit and question.startswith('Edit install script '):
+                                answer='y' if self.env.get('PATCH_EDIT_INSTALL') in ('only','both') else 'n'
+                            if question=='Save this edit as patch customization?': answer=save_choice
+                            if question.startswith('Apply saved patch customization to this update of '):
+                                require(selection<len(choices),'unexpected repeated patch selection')
+                                answer=choices[selection]; selection+=1
                         if before_answer: before_answer(question)
+                        if answer is None:
+                            require(sentinel_sent and question == 'Edit PKGBUILD?', 'missing queued editor answer')
+                            answered += 1
+                            continue
                         os.write(fd,b'\x04' if answer=='EOF' else (answer+'\n').encode())
+                        self.answers.append((question, answer))
                         answered+=1
                     if (DIRECTORY_PROMPT+' ').encode() in output and not destination_answered:
                         os.write(fd,(destination+'\n').encode()); destination_answered=True
@@ -226,6 +257,7 @@ if os.environ.get('PATCH_EDIT_SRCINFO') == '1':
                 os.waitpid(pid,0)
                 raise
             finally: os.close(fd)
+            require(not script, 'missing prompts: '+str(script))
             text=output.decode(errors='replace').replace('\r','')
         require((code==0)==ok,f'{argv}: exit={code}\n{text}\nGit (last calls):\n'+ '\n'.join(self.git_log.read_text().splitlines()[-8:]))
         if not allow_retained:
@@ -320,6 +352,262 @@ exec /usr/bin/makepkg "$@"
             require(libc.prctl(pr_set_child_subreaper, original.value, 0, 0, 0) == 0, 'could not restore fixture subreaper')
 
 
+def fixture_oid(case, base, revision='HEAD'):
+    return subprocess.check_output(
+        ['/usr/bin/git', '-C', case.root/'upstreams'/base, 'rev-parse', revision], text=True).strip()
+
+
+MIXED_CHOICES = {
+    'patch-second': ('n', '3:before:stock'),
+    'patch-upgrade': ('y', '3:custom:stock'),
+}
+
+
+def assert_mixed_reviews(tips, answers, notices, artifacts, records):
+    expected = sorted(MIXED_CHOICES)
+    require(sorted(tips) == expected, 'incorrect Git fixture bases')
+    require(sorted(answers) == sorted((base, pair[0]) for base, pair in MIXED_CHOICES.items()),
+            'patch question/answer differs by base')
+    require(sorted(notices) == sorted(tips.items()), 'policy notice base or OID differs')
+    require(sorted(artifacts) == sorted((base, '3-1', pair[1]) for base, pair in MIXED_CHOICES.items()),
+            'artifact identity/version/payload differs by base')
+    require(sorted(base for base, record in records) == expected, 'missing or duplicate R')
+    for base, record in records:
+        require(record == dict(schema_version=2, source_kind='aur', package_base=base,
+                               canonical_git_remote=f'https://aur.archlinux.org/{base}.git',
+                               reviewed_commit=tips[base], acceptance_origin='policy_cli'),
+                f'wrong successor R for {base}: {record}')
+
+
+def check_mixed_evidence(case, tips, baseline, text):
+    notices = re.findall(r'Accepting the displayed recipe for ([^ ]+) at exact revision ([0-9a-f]+) under the command-line policy\.', text)
+    require(text.count('Accepting the displayed recipe') == len(notices), 'malformed policy notice')
+    answers = [(q.removeprefix('Apply saved patch customization to this update of ').removesuffix('?'), answer)
+               for q, answer in case.answers if q.startswith('Apply saved patch customization')]
+    artifacts = []
+    for path in (case.root/'archives').glob('*-3-1-any.pkg.tar'):
+        with tarfile.open(path) as archive:
+            info = archive.extractfile('.PKGINFO').read().decode().splitlines()
+            name, = [line.removeprefix('pkgname = ') for line in info if line.startswith('pkgname = ')]
+            version, = [line.removeprefix('pkgver = ') for line in info if line.startswith('pkgver = ')]
+            require(all(line == 'pkgbase = '+name for line in info if line.startswith('pkgbase = ')), 'archive PackageBase differs')
+            artifacts.append((name, version, archive.extractfile('usr/share/patch-cli/probe').read().decode()))
+    records = []
+    generations = {}
+    for base, (raw, initial_tip) in baseline.items():
+        directory = case.root/'state/moguet/reviewed-sources/aur'/base
+        initial = directory/'1.toml'
+        require(initial.read_bytes() == raw and tomllib.loads(raw.decode()) == dict(
+            schema_version=1, source_kind='aur', package_base=base, canonical_git_remote=f'https://aur.archlinux.org/{base}.git',
+            reviewed_commit=initial_tip), 'incorrect manual predecessor')
+        st = initial.stat()
+        seconds, ns = divmod(st.st_ctime_ns, 10**9)
+        successor = f'2.{st.st_dev}-{st.st_ino}-{seconds}-{ns}.{hashlib.sha256(raw).hexdigest()}.toml'
+        require({p.name for p in directory.iterdir()} == {'1.toml', successor}, 'incorrect generation or predecessor binding')
+        successor_text = (directory/successor).read_text()
+        records.append((base, tomllib.loads(successor_text)))
+        generations[base] = {successor:successor_text}
+    assert_mixed_reviews(tips, answers, notices, artifacts, records)
+    print('[mixed base evidence]', json.dumps(dict(tips=tips, answers=answers, notices=notices, artifacts=artifacts,
+          records=generations, baseline={base:raw.decode() for base,(raw, _) in baseline.items()})), flush=True)
+    # Exercise the same oracle on copies of the observed evidence.
+    changed = [(name, ver, payload) for (name, ver, _), (_, _, payload) in zip(artifacts, reversed(artifacts))]
+    for label, args in (
+        ('swapped', (answers, notices, changed, records)),
+        *((payload, (answers, notices, [(n,v,payload) for n,v,_ in artifacts], records))
+          for payload in ('3:before:stock','3:custom:stock')),
+        ('notice OID', (answers, [(notices[0][0], '0'*40), notices[1]], artifacts, records)),
+        ('record OID', (answers, notices, artifacts, [(records[0][0],records[0][1] | {'reviewed_commit':'0'*40}),records[1]])),
+        ('record base', (answers, notices, artifacts, [(records[0][0],records[0][1] | {'package_base':records[1][0]}),records[1]])),
+        ('duplicate', (answers, notices + notices[:1], artifacts, records)),
+        ('missing', (answers, notices, artifacts, records[:1])),
+    ):
+        try:
+            assert_mixed_reviews(tips, *args)
+        except AssertionError:
+            print('  ok: mixed evidence rejected '+label, flush=True)
+        else:
+            raise AssertionError('mixed oracle accepted '+label)
+
+
+def check_local_dependency_and_metadata(root, rpc, prompt, notice):
+    base = 'patch-upgrade'
+    case = UpgradeCase(root/'policy-local-dependency', rpc, ())
+    write(case.root/'config/moguet/config.toml', 'schema_version=1\n[review]\nauto_accept_upstream=true\n', 0o600)
+    case.add_upstream(base, recipe(base))
+    write(case.source/'PKGBUILD', RECIPE.replace('depends=()', "depends=('patch-upgrade')"))
+    info = subprocess.check_output(['/usr/bin/makepkg', '--printsrcinfo'], cwd=case.source, env=case.env, text=True)
+    write(case.source/'.SRCINFO', info)
+    local = dict(route='build', targets=('--local', str(case.source)), ok=False, scripted_answers={prompt:'q'})
+    state = case.root/'state/moguet/reviewed-sources/aur'/base
+    def snapshot(directory):
+        return {p.name:p.read_bytes() for p in directory.glob('*.toml')}
+    text = case.run_upgrade(**local)
+    require(not snapshot(state) and notice not in text, 'initial local cancellation advanced R')
+    initial_text = case.run_upgrade(route='build', targets=(base,), scripted_answers={prompt:'y'})
+    require(notice not in initial_text and case.probe_aur(base, '2') == '2:before:stock' and case.command_log.read_text(),
+            'original standalone preparation failed its initial manual build/install control')
+    before = snapshot(state)
+    require(set(before) == {'1.toml'} and tomllib.loads(before['1.toml'].decode())['reviewed_commit'] == fixture_oid(case, base),
+            'local dependency lacks an exact manual baseline')
+    case.add_upstream(base, recipe(base, '3'))
+    text = case.run_upgrade(**local)
+    print('[local dependency forward cancellation]', text, '[retained R]', before['1.toml'].decode(), flush=True)
+    require('Interactive confirmation stopped the current operation.' in text and notice not in text and snapshot(state) == before and not case.build_log.read_text() and not case.command_log.read_text(),
+            'local dependency update accepted or continued after q: '+text)
+    text = case.run_upgrade(route='-S', options=('--aur','--cleanbuild'), targets=('--needed', '--', base), scripted_answers={})
+    require(f'{notice} for {base} at exact revision {fixture_oid(case, base)} under the configuration policy.' in text and
+            'No canonical AUR recipe' not in text and any(tomllib.loads(raw.decode()).get('acceptance_origin')=='policy_config'
+            for raw in snapshot(state).values()), 'remote positive control lost the eligible update: '+text)
+    print('  ok: local dependency q retained exact R, same remote --needed -- target accepted via configuration', flush=True)
+
+    case = UpgradeCase(root/'policy-early-srcinfo', rpc)
+    state = case.root/'state/moguet/reviewed-sources/aur'/base
+    case.run_upgrade(options=('--auto-accept-upstream',), scripted_answers={prompt:'y'})
+    before = snapshot(state)
+    case.add_upstream(base, recipe(base,'3'))
+    blob = fixture_oid(case, base, 'HEAD:.SRCINFO')
+    case.env['MOGUET_TEST_MISMATCH_SRCINFO_BLOB'] = blob
+    text = case.run_upgrade(options=('--auto-accept-upstream',), ok=False, scripted_answers={prompt:'q'})
+    require('AUR update: Cancelled' in text and (case.root/'mismatched-blob').read_text().splitlines() == [blob] and notice not in text and
+            snapshot(state) == before and set(before) == {'1.toml'} and not case.build_log.read_text() and not case.command_log.read_text(),
+            'exact metadata mismatch did not stop on manual q: '+text)
+    print('[early .SRCINFO]', blob, '[retained R sha256]', hashlib.sha256(before['1.toml']).hexdigest(), text, flush=True)
+    print('  ok: early .SRCINFO blob mismatch fell back to manual review, q retained R', flush=True)
+
+
+def check_review_policy(root, rpc):
+    package = 'patch-upgrade'
+    prompt = 'Accept this reviewed upstream revision?'
+    notice = 'Accepting the displayed recipe'
+    positive = '--auto-accept-upstream'
+    negative = '--no-auto-accept-upstream'
+    for name, configured, overrides, origin in (
+            ('default', None, (), None),
+            ('negative', True, (negative, negative), None),
+            ('cli', False, (positive, positive), 'policy_cli'),
+            ('config', True, ('--diff',), 'policy_config')):
+        case = UpgradeCase(root/('review-policy-'+name), rpc)
+        config_path = case.root/'config/moguet/config.toml'
+        if configured is not None:
+            diff = 'skip' if name == 'config' else 'prompt'
+            config_bytes = f'schema_version=1\n[review]\ndiff="{diff}"\nauto_accept_upstream={str(configured).lower()}\n'
+            write(config_path, config_bytes, 0o600)
+        makepkg_argv = case.root/'makepkg-argv'
+        case.env['RECIPE_MAKEPKG_ARGV'] = str(makepkg_argv)
+        write(case.root/'bin/makepkg', """#!/usr/bin/python3
+import json, os, sys
+with open(os.environ['RECIPE_MAKEPKG_ARGV'], 'a') as log:
+    print(json.dumps(sys.argv[1:]), file=log)
+os.execv('/usr/bin/makepkg', ['makepkg', *sys.argv[1:]])
+""", 0o755)
+        state = case.root/'state/moguet/reviewed-sources/aur'/package
+        first = case.run_upgrade(options=overrides, scripted_answers={prompt: 'y'})
+        initial = state/'1.toml'
+        initial_bytes = initial.read_bytes()
+        initial_record = tomllib.loads(initial_bytes.decode())
+        require(initial_record['schema_version'] == 1 and 'acceptance_origin' not in initial_record and notice not in first,
+                'initial review must be manual/v1: '+first)
+
+        case.add_upstream(package, recipe(package, '3'))
+        oid = subprocess.check_output(['/usr/bin/git', '-C', case.root/'upstreams'/package, 'rev-parse', 'HEAD'], text=True).strip()
+        answers = {'Edit PKGBUILD?': None} if origin else {prompt: 'y'}
+        # --cleanbuild selects the existing build mode without an additional
+        # clean/rebuild question. Editor No leaves the source bytes intact.
+        text = case.run_upgrade(options=(*overrides, '--cleanbuild'), review_edit=bool(origin),
+                                scripted_answers=answers, editor_sentinel=bool(origin))
+        records = list(state.glob('2*.toml'))
+        require(initial.read_bytes() == initial_bytes and len(records) == 1, 'generation chain changed unexpectedly')
+        record = tomllib.loads(records[0].read_text())
+        require(record['reviewed_commit'] == oid and record.get('acceptance_origin') == origin and
+                record['schema_version'] == (2 if origin else 1), 'incorrect persisted origin/revision: '+str(record))
+        require(case.probe_aur(version='3') == '3:before:stock', 'queued editor No was lost')
+        if origin:
+            require(text.index('overall review readiness: complete') < text.index('+pkgver=3') < text.index(notice)
+                    < text.index('Edit PKGBUILD?') and prompt not in text and text.count(notice) == 1,
+                    'policy presentation sequence differs: '+text)
+            require(oid in text[text.index(notice):text.index('Edit PKGBUILD?')], 'notice omitted the exact revision')
+        else:
+            require(notice not in text, 'manual acceptance emitted policy notice')
+        if configured is not None:
+            require(config_path.read_text() == config_bytes, 'invocation override changed persistent config')
+        require(positive not in case.command_log.read_text() and negative not in case.command_log.read_text(), 'pacman received policy flag')
+        commands = [json.loads(line) for line in makepkg_argv.read_text().splitlines()]
+        require(commands and all(positive not in args and negative not in args for args in commands),
+                'makepkg received policy option')
+        # CTest retains this fixture output for independent comparison of the
+        # PTY presentation, recorded origins and the external command boundary.
+        print(f'[{name}] initial review\n{first}\n[{initial.name}]\n{initial_bytes.decode()}')
+        print(f'[{name}] forward update\n{text}\n[{records[0].name}]\n{records[0].read_text()}')
+        print(f'[{name}] pacman\n{case.command_log.read_text()}makepkg argv\n{makepkg_argv.read_text()}')
+        print(f'  ok: {name}: generation 1 manual/v1 -> {oid} v{record["schema_version"]}/{origin or "manual"}', flush=True)
+
+    case = UpgradeCase(root/'policy-authoritative-devel', rpc)
+    case.run_upgrade(options=(positive,), scripted_answers={prompt:'y'})
+    state = case.root/'state/moguet/reviewed-sources/aur'/package
+    prior = {p.name:p.read_bytes() for p in state.iterdir()}
+    case.add_upstream(package, recipe(package, '3').replace('depends=()', "depends=()\nsource=('git+https://example.invalid/upstream.git')\nsha256sums=('SKIP')"))
+    text = case.run_upgrade(options=(positive,), ok=False, scripted_answers={prompt:'q'})
+    require(notice not in text and not case.build_log.read_text() and not case.command_log.read_text() and
+            {p.name:p.read_bytes() for p in state.iterdir()} == prior, 'authoritative devel bypassed manual acceptance')
+
+    # The same Git-shaped recipe can be accepted by an ordinary --needed
+    # work item. Stop its build at the makepkg boundary before any source
+    # download, then re-enter the authoritative route against that exact R.
+    write(case.root/'bin/makepkg', """#!/bin/sh
+case "$1" in --packagelist|--printsrcinfo) exec /usr/bin/makepkg "$@" ;; *) exit 89 ;; esac
+""", 0o755)
+    text = case.run_upgrade(route='-S', targets=('--needed',package), options=('--aur',positive,'--cleanbuild'),
+                            ok=False, scripted_answers={})
+    records = list(state.glob('2*.toml'))
+    require(notice in text and len(records) == 1 and tomllib.loads(records[0].read_text())['acceptance_origin'] == 'policy_cli',
+            'ordinary route did not establish the policy baseline: '+text)
+    prior = {p.name:p.read_bytes() for p in state.iterdir()}
+    full_prompt = 'Accept this complete recipe review manually for this build?'
+    text = case.run_upgrade(options=(positive,), ok=False, scripted_answers={full_prompt:'q'})
+    require('PKGBUILD' in text and notice not in text and not case.build_log.read_text() and
+            {p.name:p.read_bytes() for p in state.iterdir()} == prior, 'same-target policy record skipped manual review')
+    print('[same-target manual-only review]\n'+text)
+    print('  ok: authoritative devel forward and same-target full review stopped on manual q', flush=True)
+
+    check_local_dependency_and_metadata(root, rpc, prompt, notice)
+
+    case = UpgradeCase(root/'policy-mixed-patches', rpc, (package, 'patch-second'))
+    case.run_upgrade(scripted_answers={prompt:['y','y']})
+    baseline = {base: ((case.root/'state/moguet/reviewed-sources/aur'/base/'1.toml').read_bytes(), fixture_oid(case,base)) for base in case.packages}
+    for base in case.packages:
+        case.add_upstream(base, recipe(base, '3'))
+        case.save(base)
+    text = case.run_upgrade(options=(positive,'--cleanbuild'), scripted_answers={
+        'Apply saved patch customization to this update of patch-second?': 'n',
+        'Apply saved patch customization to this update of patch-upgrade?': 'y',
+        'Evaluate PKGBUILD metadata with makepkg --printsrcinfo?': 'y',
+        'Evaluate patched PKGBUILD metadata with makepkg --printsrcinfo?': 'y',
+        'Proceed with build?': 'y',
+    })
+    require(prompt not in text, 'unexpected manual recipe prompt')
+    check_mixed_evidence(case, {base:fixture_oid(case, base) for base in case.packages}, baseline, text)
+    print('  ok: independently declined and accepted patches with two policy-reviewed forward updates', flush=True)
+
+    for route in ('upgrade-aur', 'upgrade-all', '-Su', '-Syu'):
+        case = UpgradeCase(root/('policy-no-updates-'+route), rpc)
+        case.install_record(package, '2-1')
+        if route == 'upgrade-all':
+            # This isolated repository transaction really changes the local DB.
+            # No AUR work is selected once the post-transaction query runs.
+            case.env['PATCH_SYSTEM_VERSION'] = '3-1'
+        text = case.run_upgrade(route=route, options=(positive,), scripted_answers={})
+        if route == 'upgrade-all':
+            require((case.root/'db/local'/f'{package}-3-1/desc').is_file(), 'repository-only change missing')
+        require('No canonical AUR recipe updates were selected for execution.' in text and notice not in text and not case.git_log.read_text() and not case.command_log.read_text() and
+                not (case.root/'state/moguet/reviewed-sources/aur'/package).exists(),
+                'no-update operation fabricated acceptance: '+text)
+        if route in ('-Su', '-Syu', 'upgrade-all'):
+            require((case.root/'system-log').read_text().strip() in ('pacman -Su', 'pacman -Syu'),
+                    'legitimate repository phase did not run exactly once: '+route)
+        print('  ok: '+route+' with no AUR updates created no acceptance', flush=True)
+
+
 with tempfile.TemporaryDirectory(prefix='moguet-upgrade-patch-cli-') as temporary:
     root=Path(temporary)
     names=('patch-upgrade','patch-second','patch-split-child','patch-split-base','patch-devel','patch-forced-git',
@@ -341,6 +629,10 @@ with tempfile.TemporaryDirectory(prefix='moguet-upgrade-patch-cli-') as temporar
         while not port.exists():
             require(server.poll() is None and time.monotonic()<deadline,'RPC fixture failed'); time.sleep(.02)
         rpc='http://127.0.0.1:'+port.read_text().strip()+'/rpc/'
+        if sys.argv[2:] == ['reviewed-source-policy']:
+            check_review_policy(root, rpc)
+            sys.exit(0)
+        require(not sys.argv[2:], 'unknown fixture selection')
         # #650 producer: actual review/editor/Proceed -> separate Save consent,
         # native makepkg identity/build/archive and existing #649 later reuse.
         for shape, save in (('ordinary','n'), ('ordinary','y'), ('unsupported','n'), ('unsupported','y')):
@@ -635,9 +927,56 @@ with tempfile.TemporaryDirectory(prefix='moguet-upgrade-patch-cli-') as temporar
         c.save('patch-forced-git'); c.env['MOGUET_TEST_INSPECTION_SCENARIO']='foreign-authoritative-different'
         text=c.run_upgrade(ok=False, options=('--devel',))
         require('not supported by authoritative devel execution' in text and not c.git_log.read_text() and not c.eval_log.read_text(),'forced devel entered candidate acquisition')
+        for registered_route, change in (('upgrade', 'drift'), ('upgrade-all', 'drift'), ('upgrade', 'lose-tty')):
+            c = UpgradeCase(root/f'registered-preflight-{change}-{registered_route}', rpc)
+            c.save('patch-upgrade')
+            write(c.root/'config/moguet/source-build.d/patch-upgrade', '', 0o600)
+            c.env['MOGUET_TEST_REGISTERED_PATCH_PREFLIGHT_BARRIER'] = change
+            (c.root/'config/moguet/source-build.d').chmod(0o700)
+            observed = []
+            cache_watch = libc.inotify_init1(os.O_NONBLOCK|os.O_CLOEXEC)
+            require(cache_watch >= 0, 'cannot create cache mutation observer')
+            def change_after_preparation(question):
+                if question != 'Prepared registered patch ready?':
+                    return
+                # New/moved-in entries are cache acquisition/build evidence.
+                # Later cleanup may remove the prepared private workspace.
+                require(libc.inotify_add_watch(cache_watch, os.fsencode(c.root/'cache/moguet'), 0x100|0x80) >= 0,
+                        'cannot observe production cache')
+                candidate = Path(c.eval_log.read_text().splitlines()[-1].split('|')[0])/'PKGBUILD'
+                observed.append(candidate)
+                if change == 'drift':
+                    candidate.write_bytes(candidate.read_bytes() + b'\n# changed after registered preparation\n')
+            try:
+                text = c.run_upgrade(registered_route, ok=False, before_answer=change_after_preparation,
+                                     options=('--auto-accept-upstream',) if change == 'lose-tty' else ())
+                try:
+                    cache_events = os.read(cache_watch, 65536)
+                except BlockingIOError:
+                    cache_events = b''
+            finally:
+                os.close(cache_watch)
+            require(len(observed) == 1, 'prepare/execute boundary was not observed exactly once')
+            reason = (f'Local source entry content changed during the operation: {observed[0]}' if change == 'drift'
+                      else 'Prepared recipe policy work requires interactive review.')
+            require(reason in text and 'Fixture observed prepared correlation rejection before execution.' in text and
+                    'Fixture execution cache call:' not in text and not cache_events and not (c.root/'sudo-attempts').exists() and not (c.root/'system-log').exists() and
+                    not c.command_log.read_text() and not c.build_log.read_text() and not list((c.root/'archives').iterdir()),
+                    'registered pre-mutation rejection failed: ' + text)
+            print(f'{registered_route}/{change}: PreparedCorrelationInconsistent, BlocksExecution, Preparation: {reason} '
+                  f'cache_calls={text.count("Fixture execution cache call:")} cache_events_bytes={len(cache_events)} '
+                  f'sudo={int((c.root/"sudo-attempts").exists())} system={int((c.root/"system-log").exists())} '
+                  f'provider/install_commands={len(c.command_log.read_text().splitlines())} '
+                  f'source_builds={len(c.build_log.read_text().splitlines())} artifacts={len(list((c.root/"archives").iterdir()))}')
         c=UpgradeCase(root/'registered-current',rpc); c.save('patch-upgrade'); c.install_record('patch-upgrade','2-1')
-        c.run_upgrade('upgrade')
+        c.env['MOGUET_TEST_REGISTERED_PATCH_PREFLIGHT_BARRIER'] = 'observe-only'
+        text = c.run_upgrade('upgrade')
+        require(all('Fixture execution cache call: ' + step in text for step in ('acquire', 'seed', 'activate')) and
+                (c.root/'sudo-attempts').exists(), 'registered positive control did not reach execution cache and system observers')
         require(not c.build_log.read_text() and not c.command_log.read_text(),'up-to-date registered source built after Yes')
+        print('registered unchanged positive: ' + ', '.join(
+            f'{step}={text.count("Fixture execution cache call: " + step)}' for step in ('acquire', 'seed', 'activate')) +
+              f', system_commands={len((c.root/"sudo-attempts").read_text().splitlines())}')
         c=UpgradeCase(root/'system-failure',rpc); c.save('patch-upgrade'); c.env['PATCH_SYSTEM_EXIT']='17'
         c.run_upgrade('upgrade',ok=False)
         require(not c.build_log.read_text() and not c.command_log.read_text(),'system failure continued into custom build/install')

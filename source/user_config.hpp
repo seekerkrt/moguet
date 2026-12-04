@@ -18,6 +18,8 @@ enum class BuildMode {
 struct ReviewConfig {
     ReviewPolicy pkgbuild = ReviewPolicy::Prompt;
     ReviewPolicy diff = ReviewPolicy::Prompt;
+    bool auto_accept_upstream = false;
+    bool has_auto_accept_upstream_setting = false;
 };
 
 struct BuildConfig {

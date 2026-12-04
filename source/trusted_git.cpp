@@ -3029,6 +3029,27 @@ TrustedGitCommitResolutionResult trusted_git_resolve_remote_commit(
     return revision;
 }
 
+std::optional<std::string> trusted_git_review_target_srcinfo(
+    const ValidatedCachePath& checkout, const AurReviewedSourceReviewIdentity& identity) {
+    const auto& oid = require_known_commit(identity.target_revision());
+    const auto& remote = identity.canonical_git_remote();
+    const auto tree = capture_review_git(checkout, remote, {"ls-tree", "-z", "--no-abbrev", oid, "--", ".SRCINFO"},
+                                         "git ls-tree <exact-commit> -- .SRCINFO", 128);
+    const std::string_view entry(tree.output);
+    const std::string_view prefix = entry.starts_with("100755 ") ? "100755 blob " : "100644 blob ";
+    constexpr std::string_view suffix("\t.SRCINFO\0", 10);
+    if(tree.exit_code != 0 || tree.stdout_capture_limit_exceeded || !entry.starts_with(prefix) ||
+       !entry.ends_with(suffix) || entry.size() != prefix.size() + oid.size() + suffix.size()) return std::nullopt;
+    const auto blob = entry.substr(prefix.size(), oid.size());
+    if(blob.find_first_not_of("0123456789abcdef") != std::string_view::npos) return std::nullopt;
+    constexpr std::size_t metadata_limit = 256 * 1024;
+    auto bytes = capture_review_git(checkout, remote, {"cat-file", "blob", std::string(blob)},
+                                    "git cat-file blob <exact-metadata>", metadata_limit);
+    if(bytes.exit_code != 0 || bytes.stdout_capture_limit_exceeded ||
+       !matches_reviewed_source_blob(ReviewedSourceObjectId::make(std::string(blob)), bytes.output)) return std::nullopt;
+    return std::move(bytes.output);
+}
+
 TrustedGitReviewedSourceProjectionResult trusted_git_project_reviewed_source(
     const ValidatedCachePath& checkout,
     const std::string& expected_remote_url,

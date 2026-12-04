@@ -12,6 +12,7 @@ class PinnedReviewedSourceBuild;
 // this binding through the production interface.
 enum class ReviewedSourceStateRecordBindingFailureReason {
     InvalidPinnedBuild,
+    ManualAcceptanceRequired,
     EditorOverlayPresent,
     InvalidObservedGeneration,
     InconsistentObservedDocument,

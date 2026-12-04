@@ -19,7 +19,8 @@ class ReviewedSourceOperationStop;
 
 // A bootstrap requests a full inventory without erasing the observed CAS input.
 enum class ReviewedSourceReviewPurpose { NormalUpdate,
-                                         DevelTrackingBootstrap };
+                                         DevelTrackingBootstrap,
+                                         ManualAuthorityRequired };
 
 using ReviewedSourceLifecyclePlanResult = std::variant<
     ReviewedSourceReviewRequirement,
@@ -78,6 +79,12 @@ private:
     SourceRevisionIdentity target_revision_;
 };
 
+enum class ReviewedSourceManualPublicationFormat {
+    Version1,
+    Version2,
+    UnknownVersionRecovery,
+};
+
 // Exact read-time CAS input. Missing alone has no observed record; every
 // observed document retains the exact record identity and raw bytes returned by
 // the store, including invalid/corrupted/source-mismatched records.
@@ -94,6 +101,7 @@ public:
         ReviewedSourceExpectedStateObservation&&) noexcept = default;
     ~ReviewedSourceExpectedStateObservation() = default;
 
+    [[nodiscard]] ReviewedSourceManualPublicationFormat manual_publication_format() const;
     [[nodiscard]] const ReviewedSourceStateObservation& observation()
         const noexcept;
     [[nodiscard]] const std::optional<ReviewedSourceStateObservedRecord>&
@@ -120,6 +128,7 @@ private:
 enum class ReviewedSourceReviewRequirementKind {
     InitialFullReview,
     BootstrapFullReview,
+    ManualAuthorityFullReview,
     UpdateReview,
     AbnormalStateRebindFullReview,
 };
@@ -137,6 +146,10 @@ struct ReviewedSourceLifecycleInitialFullReview {
 
 struct ReviewedSourceLifecycleBootstrapFullReview {
     bool operator==(const ReviewedSourceLifecycleBootstrapFullReview&) const = default;
+};
+
+struct ReviewedSourceLifecycleManualAuthorityFullReview {
+    bool operator==(const ReviewedSourceLifecycleManualAuthorityFullReview&) const = default;
 };
 
 struct ReviewedSourceLifecycleAlreadyReviewed {
@@ -199,6 +212,7 @@ struct ReviewedSourceFatalStateFailure {
 using ReviewedSourceIntegrationLifecycle = std::variant<
     ReviewedSourceLifecycleInitialFullReview,
     ReviewedSourceLifecycleBootstrapFullReview,
+    ReviewedSourceLifecycleManualAuthorityFullReview,
     ReviewedSourceLifecycleAlreadyReviewed,
     ReviewedSourceLifecycleUpdateReview,
     ReviewedSourceLifecycleRebaselineFullReview,
@@ -277,6 +291,10 @@ public:
     ~ReviewedSourceFatalStatePreflight() = default;
 
     [[nodiscard]] const PackageBaseIdentity& package_base() const noexcept;
+    [[nodiscard]] bool has_policy_baseline() const noexcept;
+    [[nodiscard]] const std::optional<ReviewedSourceStateObservedRecord>& observed_record() const noexcept {
+        return this->store_read_.observed;
+    }
 
 private:
     friend std::variant<

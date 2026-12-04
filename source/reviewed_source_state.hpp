@@ -28,7 +28,13 @@
 // retain observed raw bytes separately and must not re-encode as the content
 // guard.
 
-inline constexpr std::int64_t reviewed_source_state_schema_version = 1;
+inline constexpr std::int64_t reviewed_source_state_schema_version = 2;
+
+enum class ReviewedSourceAcceptanceOrigin {
+    Manual,
+    PolicyCli,
+    PolicyConfig,
+};
 
 class ReviewedSourceState final {
 public:
@@ -43,6 +49,12 @@ public:
         PackageBaseIdentity package_base,
         SourceRevisionIdentity reviewed_revision);
 
+    // These constructors represent historical values, never permission to publish.
+    [[nodiscard]] static ReviewedSourceState make_v2(
+        PackageBaseIdentity package_base, SourceRevisionIdentity reviewed_revision,
+        ReviewedSourceAcceptanceOrigin origin);
+    [[nodiscard]] ReviewedSourceAcceptanceOrigin acceptance_origin() const noexcept;
+    [[nodiscard]] bool matches_target(const PackageBaseIdentity& base, const SourceRevisionIdentity& revision) const noexcept;
     [[nodiscard]] std::int64_t schema_version() const noexcept;
     [[nodiscard]] const PackageBaseIdentity& package_base() const noexcept;
     [[nodiscard]] const SourceRevisionIdentity& reviewed_revision()
@@ -57,6 +69,7 @@ private:
         SourceRevisionIdentity reviewed_revision) noexcept;
 
     std::int64_t schema_version_;
+    ReviewedSourceAcceptanceOrigin origin_ = ReviewedSourceAcceptanceOrigin::Manual;
     PackageBaseIdentity package_base_;
     SourceRevisionIdentity reviewed_revision_;
 };
@@ -82,6 +95,8 @@ enum class ReviewedSourceStateInvalidReason {
     MalformedCanonicalGitRemote,
     MissingReviewedCommit,
     MalformedReviewedCommit,
+    MissingAcceptanceOrigin,
+    InvalidAcceptanceOrigin,
     UnknownKey,
     UnexpectedRepresentation,
 };
@@ -89,6 +104,8 @@ enum class ReviewedSourceStateInvalidReason {
 struct ReviewedSourceStateInvalid {
     ReviewedSourceStateInvalidReason reason;
     std::optional<std::string> field;
+    // Retain a recognized version even if another field makes the document invalid.
+    std::optional<std::int64_t> schema_version = std::nullopt;
 
     bool operator==(const ReviewedSourceStateInvalid&) const = default;
 };

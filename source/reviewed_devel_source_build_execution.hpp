@@ -17,12 +17,33 @@ enum class ReviewedProductionExecutionChoice { Legacy,
 
 // Ordinary execution intent, never planning OIDs or an assessment capability.
 // Existing provider/dependency preparation remains the future caller's owner.
+class RemoteAurCleanupCandidateCollector;
+struct AppConfig;
+// This narrow marker proves which executor selected the work item. It never
+// authorizes dependency cleanup or any package transaction.
+class ReviewedSourceCleanupWorkItem final {
+public:
+    ReviewedSourceCleanupWorkItem(const ReviewedSourceCleanupWorkItem&) = delete;
+    bool matches(const SourceBuildRequest& request) const noexcept {
+        return this->request_ == &request;
+    }
+
+private:
+    friend PackageBaseSourceBuildExecutionResult execute_source_build_package_base_with_cleanup_authority(
+        const SourceBuildRequest&, const std::vector<RequiredPackageArtifactTarget>&, const ValidatedCacheRoot&,
+        const PacmanDatabasePaths&, const AppConfig&, RemoteAurCleanupCandidateCollector&, std::size_t);
+    explicit ReviewedSourceCleanupWorkItem(const SourceBuildRequest& request) : request_(&request) {
+    }
+    const SourceBuildRequest* request_;
+};
+
 struct ReviewedDevelSourceBuildIntent {
     SourceBuildRequest request;
     std::vector<RequiredPackageArtifactTarget> required_targets;
     PacmanDatabasePaths database_paths;
     bool rm_deps = false;
     ArtifactInstallExecutionOptions execution_options;
+    const ReviewedSourceCleanupWorkItem* cleanup_work_item = nullptr;
 };
 
 enum class ReviewedDevelSourceBuildStage {
@@ -40,6 +61,7 @@ enum class ReviewedDevelSourceBuildStage {
 
 enum class ReviewedDevelSourceBuildIssue {
     InvalidPin,
+    ManualAcceptanceRequired,
     CheckoutMismatch,
     IdentityMismatch,
     UnsupportedChoice,

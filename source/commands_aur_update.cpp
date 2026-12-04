@@ -321,13 +321,13 @@ std::string target_status_label(
                 return localization::translate_message(
                     "not attempted: repository provider transaction failed");
             }
-            if(target.execution_failure_kind ==
-               AurUpdateWorkItemFailureKind::PriorWorkItemStopped) {
-                return localization::translate_message("not attempted: prior work item stopped");
-            }
             if(operation_status ==
                AurUpdateOperationStatus::BlockedBeforeExecution) {
                 return localization::translate_message("not attempted: operation blocked before execution");
+            }
+            if(target.execution_failure_kind ==
+               AurUpdateWorkItemFailureKind::PriorWorkItemStopped) {
+                return localization::translate_message("not attempted: prior work item stopped");
             }
             if(operation_status == AurUpdateOperationStatus::InconsistentResult) {
                 return localization::translate_message("not attempted: result inconsistent");
@@ -638,6 +638,9 @@ int cmd_upgrade_aur(
 
     // POLICY(#281): upgrade-aur presentationはlegacy reducer resultを正本にし、
     // filtered boundary固有のplanner/mapping detailをcommand outputへ追加しない。
+    if(config.has_explicit_review_policy() && result.is_success() && result.reduced_operation_result.status == AurUpdateOperationStatus::NoUpdates) {
+        Logger::info(localization::format_translated_message("No canonical {} recipe updates were selected for execution.", "AUR"));
+    }
     present_filtered_aur_update_execution_result(result, config.presentation_detail);
     return result.is_success() ? 0 : 1;
 } catch(const FilteredAurUpdateCancelled& stop) {
