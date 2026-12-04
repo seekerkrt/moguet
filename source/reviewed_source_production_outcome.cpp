@@ -80,11 +80,24 @@ std::string compatibility_line(
         "Compatibility production outcome has an unknown reason.");
 }
 
+std::string_view acceptance_origin_token(ReviewedSourceAcceptanceOrigin origin) {
+    switch(origin) {
+        case ReviewedSourceAcceptanceOrigin::Manual: return "manual";
+        case ReviewedSourceAcceptanceOrigin::PolicyCli: return "policy_cli";
+        case ReviewedSourceAcceptanceOrigin::PolicyConfig: return "policy_config";
+    }
+    throw std::logic_error("Unknown reviewed-source acceptance origin.");
+}
+
 std::string accepted_review_line(
     const std::string& package_base,
     const ProductionSourceBuildProvenance& provenance) {
     const std::string& commit = reviewed_commit(provenance);
     switch(*provenance.reviewed_outcome) {
+        case ProductionReviewedSourceOutcome::ManualAuthorityFullReview:
+            return localization::format_translated_message(
+                "Manually accepted a complete recipe review for {} at {} for this build.",
+                package_base, commit);
         case ProductionReviewedSourceOutcome::BootstrapFullReview:
             return localization::format_translated_message(
                 "Reviewed-source outcome for {} {}: bootstrap full review accepted for exact upstream commit {}.",
@@ -119,6 +132,10 @@ std::string accepted_review_line(
             throw std::logic_error(
                 "Abnormal reviewed production outcome has an unknown reason.");
         case ProductionReviewedSourceOutcome::AlreadyReviewed:
+            if(*provenance.stored_acceptance_origin != ReviewedSourceAcceptanceOrigin::Manual)
+                return localization::format_translated_message(
+                    "Reused recipe {} at {}. Stored acceptance: {}. No new acceptance occurred.",
+                    package_base, commit, acceptance_origin_token(*provenance.stored_acceptance_origin));
             return localization::format_translated_message(
                 "Reviewed-source outcome for {} {}: exact upstream commit {} was already reviewed; no review prompt or state rewrite occurred.",
                 PACKAGE_BASE_FIELD, package_base, commit);
@@ -227,6 +244,8 @@ ReviewedSourceProductionOutcomePresentation
 format_reviewed_source_production_outcome(
     const std::string& package_base,
     const ProductionSourceBuildProvenance& provenance) {
+    if(!provenance.has_consistent_acceptance_origins())
+        throw std::logic_error("Reviewed production outcome has inconsistent acceptance provenance.");
     if(package_base.empty()) {
         throw std::invalid_argument(
             "Reviewed production outcome requires a PackageBase.");
@@ -267,6 +286,14 @@ format_reviewed_source_production_outcome(
             require_reviewed_provenance(provenance);
             presentation.info_lines.push_back(
                 accepted_review_line(package_base, provenance));
+            if(provenance.invocation_acceptance_origin &&
+               (*provenance.invocation_acceptance_origin != ReviewedSourceAcceptanceOrigin::Manual ||
+                provenance.invocation_acceptance_origin != provenance.stored_acceptance_origin)) {
+                // TRANSLATORS: The first placeholder is the complete lifecycle outcome, followed by two fixed origin tokens.
+                presentation.info_lines.back() = localization::format_translated_message(
+                    "{} This invocation: {}. Stored acceptance: {}.", presentation.info_lines.back(),
+                    acceptance_origin_token(*provenance.invocation_acceptance_origin), acceptance_origin_token(*provenance.stored_acceptance_origin));
+            }
             presentation.info_lines.push_back(
                 publication_line(package_base, provenance));
             presentation.info_lines.push_back(

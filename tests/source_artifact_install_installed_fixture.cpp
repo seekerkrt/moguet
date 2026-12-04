@@ -296,7 +296,7 @@ int run_cleanup_lifecycle_fixture(int argc, char* argv[]) {
     try {
         RemoteAurCleanupCollectionResult result =
             collect_remote_aur_cleanup_candidates(
-                cleanup_lifecycle_prepared(input), config);
+                bind_cleanup_fixture_for_test(cleanup_lifecycle_prepared(input)), config);
         g_cleanup_lifecycle_input.reset();
         if(scenario != CleanupLifecycleScenario::Positive) {
             fail("negative cleanup lifecycle unexpectedly completed");

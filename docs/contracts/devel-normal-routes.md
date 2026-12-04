@@ -87,6 +87,12 @@ GitRevision更新でも既存P/RをMissingへ戻さず、通常のrecipe review�
 この分岐は既存のordinary execution scope内だけで、standalone/registered routeへ波及させない。
 UpToDateでは実行・source reviewを開始しない。closure未承認・失敗からplain/legacy経路へfallbackしない。
 
+authoritative devel全体に手動由来のrecipe authorityを要求する。対象にはGitRevision、bootstrap、
+ordinary Version splitと、exact recipeの選択結果がauthoritativeになり得るbuildを含む。
+`--auto-accept-upstream`でも、policy由来の同一targetにはfull reviewを再提示して手動receiptを得る。
+過去の手動recordを再利用できる通常経路と、毎回full reviewが必要なbootstrapの違いを維持する。
+手動proof不足をLegacyへのfallbackで回避しない。[Reviewed-source契約](reviewed-source-state.md)
+
 既存#411のinteraction policyを維持する。--noconfirm/non-TTY/explicit diff bypassからreviewed pinをfabricateしない。
 Git automatic branchでcompatibility checkoutしか得られない場合はreject。
 explicit supported compatibility buildは従来Legacyであり、S6 publicationを起こさない。

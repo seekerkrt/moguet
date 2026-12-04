@@ -74,6 +74,9 @@ ProductionSourceBuildProvenance reviewed_provenance(
     provenance.publication_status = publication_status;
     provenance.reviewed_outcome = outcome;
     provenance.abnormal_state_reason = abnormal_reason;
+    provenance.stored_acceptance_origin = ReviewedSourceAcceptanceOrigin::Manual;
+    if(outcome != ProductionReviewedSourceOutcome::AlreadyReviewed)
+        provenance.invocation_acceptance_origin = ReviewedSourceAcceptanceOrigin::Manual;
     provenance.reviewed_state_generation = 17;
     return provenance;
 }
@@ -193,6 +196,28 @@ void test_outcome_projection_matrix() {
         raced.info_lines[1],
         "already matched the accepted target at publication",
         "Same-target publication was flattened into a fresh write");
+
+    auto bootstrap = reviewed_provenance(ProductionReviewedSourceOutcome::BootstrapFullReview,
+                                         ReviewedSourcePublicationStatus::AlreadyPublishedSameTarget);
+    bootstrap.stored_acceptance_origin = ReviewedSourceAcceptanceOrigin::PolicyConfig;
+    const auto description = format_reviewed_source_production_outcome("matrix-base", bootstrap).info_lines.front();
+    require_contains(description, "bootstrap full review accepted", "A stored policy origin hid the manual bootstrap review.");
+    require_contains(description, "This invocation: manual. Stored acceptance: policy_config", "Bootstrap review lost its two origins.");
+    for(const auto invalid : {false, true}) {
+        if(invalid) {
+            bootstrap.reviewed_outcome = ProductionReviewedSourceOutcome::AbnormalStateRebindFullReview;
+            bootstrap.abnormal_state_reason = static_cast<ReviewedSourceAbnormalStateReason>(999);
+        } else {
+            bootstrap.reviewed_outcome = static_cast<ProductionReviewedSourceOutcome>(999);
+        }
+        bool rejected = false;
+        try {
+            (void)format_reviewed_source_production_outcome("matrix-base", bootstrap);
+        } catch(const std::logic_error&) {
+            rejected = true;
+        }
+        require(rejected, "An origin mismatch bypassed lifecycle validation.");
+    }
 
     ReviewedSourceProductionOutcomePresentation overlay =
         format_reviewed_source_production_outcome(
@@ -528,6 +553,344 @@ void mutate_after_recipe_snapshot() {
     if(g_recipe_fault_request) g_recipe_fault_request->aur_review_identity = g_recipe_fault_identity;
 }
 
+enum class PolicyOutputFault { None,
+                               ReviewWrite,
+                               ReviewFlush,
+                               NoticeWrite,
+                               NoticeFlush };
+
+class PolicyReviewOutput final : public std::stringbuf {
+    PolicyOutputFault fault_;
+    std::streambuf* original_;
+    bool review_ = false;
+    bool notice_ = false;
+
+public:
+    bool review_flushed = false;
+    bool notice_flushed = false;
+    bool ordered = false;
+    explicit PolicyReviewOutput(PolicyOutputFault fault) : fault_(fault), original_(std::cout.rdbuf(this)) {
+    }
+    ~PolicyReviewOutput() {
+        std::cout.rdbuf(this->original_);
+        std::cout.clear();
+    }
+    std::streamsize xsputn(const char* data, std::streamsize count) override {
+        const std::string_view part(data, static_cast<std::size_t>(count));
+        if(part.find("+pkgver=2") != part.npos) {
+            this->review_ = true;
+            if(this->fault_ == PolicyOutputFault::ReviewWrite) return 0;
+        }
+        if(part.find("Accepting the displayed recipe") != part.npos) {
+            this->notice_ = true;
+            this->ordered = this->review_flushed;
+            if(this->fault_ == PolicyOutputFault::NoticeWrite) return 0;
+        }
+        return std::stringbuf::xsputn(data, count);
+    }
+    int sync() override {
+        if(this->notice_) {
+            if(this->fault_ == PolicyOutputFault::NoticeFlush) return -1;
+            this->notice_flushed = true;
+        } else if(this->review_) {
+            if(this->fault_ == PolicyOutputFault::ReviewFlush) return -1;
+            this->review_flushed = true;
+        }
+        return std::stringbuf::sync();
+    }
+};
+
+PreparedProductionSourceBuildInvocation prepared_policy_invocation(const AppConfig& config, bool only_if_updated = false) {
+    ProductionSourceBuildWorkItem item;
+    item.request = request();
+    item.request.only_if_updated = only_if_updated;
+    item.required_targets = {{std::string(PACKAGE_BASE), std::string(PACKAGE_BASE), DesiredInstallReason::Explicit}};
+    item.required_target_provenance = RequiredTargetProvenance::AurBuildPlanProjection;
+    item.artifact_lifecycle_intent = only_if_updated ? ArtifactLifecycleIntent::SingularCompatibility : ArtifactLifecycleIntent::PackageBaseSet;
+    return prepare_production_source_build_invocation({std::move(item)}, config);
+}
+
+ProductionSourceBuildWorkItem prepared_policy_item(const AppConfig& config, bool only_if_updated = false) {
+    return prepared_policy_invocation(config, only_if_updated).work_items.front();
+}
+
+std::optional<PresentedReviewedSourceTarget> g_other_presentation;
+void exchange_presented_target(PresentedReviewedSourceTarget& target) {
+    if(g_other_presentation) {
+        target = std::move(*g_other_presentation);
+        g_other_presentation.reset();
+    } else {
+        g_other_presentation.emplace(std::move(target));
+    }
+}
+
+void test_production_policy(const fs::path& root, const fs::path& editor, const ValidatedCacheRoot& cache_root,
+                            const SourceRevisionIdentity& baseline, const SourceRevisionIdentity& target) {
+    using Origin = ReviewedSourcePolicyInvocation::Origin;
+    const auto bin = root / "policy-bin";
+    fs::create_directory(bin);
+    write_file(bin / "pacman-conf", "#!/bin/sh\nprintf 'RootDir = %s\nDBPath = %s\n' " + shell_quote(root) + " " + shell_quote(root) + "\n", fs::perms::owner_all);
+    const std::string old_path = std::getenv("PATH");
+    const std::string old_state = std::getenv("XDG_STATE_HOME");
+    require(setenv("PATH", (bin.string() + ":" + old_path).c_str(), 1) == 0, "Cannot isolate metadata query");
+    const auto run_item = [&](const auto& item, const AppConfig& config, const ReviewedDevelSourceBuildIntent& intent,
+                              SourceBuildUpdatePolicy update = SourceBuildUpdatePolicy::AlwaysBuild) {
+        return prepare_source_build_for_execution(item.request, std::string(PACKAGE_BASE), update, cache_root, config, &intent);
+    };
+    const auto state = [] { return std::get<ReviewedSourceStateStoreRead>(read_reviewed_source_state(aur_identity())); };
+    for(const auto origin : {Origin::CommandLine, Origin::Configuration}) {
+        const auto home = root / (origin == Origin::CommandLine ? "policy-cli" : "policy-config");
+        fs::create_directory(home);
+        fs::permissions(home, fs::perms::owner_all);
+        require(setenv("XDG_STATE_HOME", home.c_str(), 1) == 0, "Cannot isolate policy state");
+        const auto seeded = publish_reviewed_source_state(ReviewedSourceState::make(aur_identity(), baseline), std::nullopt);
+        require(std::holds_alternative<ReviewedSourceStateStorePublished>(seeded), "Cannot seed exact predecessor");
+        auto config = reviewed_config(editor);
+        configure_reviewed_source_policy_for_test(config, origin);
+        const auto prior = state();
+        if(origin == Origin::CommandLine) {
+            for(const std::string change : {"invocation", "origin", "child", "route", "missing grant", "stripped AUR identity", "removed work item"}) {
+                auto prepared = prepared_policy_invocation(config);
+                auto execution = config;
+                auto& item = prepared.work_items.front();
+                if(change == "origin" || change == "invocation")
+                    configure_reviewed_source_policy_for_test(execution, change == "origin" ? Origin::Configuration : origin);
+                if(change == "child") item.required_targets.front().package_name = "substituted";
+                if(change == "route") item.request.authoritative_devel_update = !item.request.authoritative_devel_update;
+                if(change == "missing grant") item.request.review_policy_work_item.reset();
+                if(change == "stripped AUR identity") {
+                    item.request.review_policy_work_item.reset();
+                    item.request.reviewed_state_preflight.reset();
+                    item.request.aur_review_identity.reset();
+                }
+                if(change == "removed work item") prepared.work_items.clear();
+                bool rejected = false;
+                try {
+                    prepared.require_matching_review_policy(execution);
+                } catch(const std::logic_error&) {
+                    rejected = true;
+                }
+                require(rejected && state() == prior, "Prepared pre-transaction guard accepted substitution: " + change);
+            }
+            // Both commands target the same exact revision. Correlation must
+            // still use the invocation owner, selected child and single-use slot.
+            for(const std::string mismatch : {"invocation", "child", "slot", "needed", "ordinary-split", "moved-receipt", "no-confirm", "no-diff", "non-tty"}) {
+                auto item = prepared_policy_item(config);
+                auto executing = config;
+                if(mismatch == "invocation") configure_reviewed_source_policy_for_test(executing, origin);
+                if(mismatch == "slot") item.request.reviewed_state_preflight = prepared_policy_item(config).request.reviewed_state_preflight;
+                if(mismatch == "no-confirm") executing.no_confirm = true;
+                if(mismatch == "no-diff") executing.user_config.review.diff = ReviewPolicy::Skip;
+                auto intent = ReviewedDevelSourceBuildIntent{item.request, item.required_targets, {}, false, {}};
+                if(mismatch == "needed") intent.request.needed = !item.request.needed;
+                if(mismatch == "ordinary-split") intent.request.ordinary_devel_package_base = !item.request.ordinary_devel_package_base;
+                if(mismatch == "child") intent.required_targets.front().package_name = "unrelated-child";
+                if(mismatch == "moved-receipt") {
+                    set_reviewed_source_policy_receipt_hook_for_test([](ReviewedSourcePolicyAcceptance& receipt) {
+                        auto moved = std::move(receipt);
+                        auto once = decide_reviewed_source_acceptance(std::move(moved));
+                        auto twice = decide_reviewed_source_acceptance(std::move(moved));
+                        require(!receipt.valid() && !moved.valid() && std::holds_alternative<AcceptedReviewedSourceTarget>(once) &&
+                                    std::get<ReviewedSourceOperationStop>(twice).reason() == ReviewedSourceOperationStopReason::InvalidCapability,
+                                "Policy receipt was reusable or its moved-from source retained authority");
+                    });
+                }
+                int terminal = -1;
+                if(mismatch == "non-tty") {
+                    terminal = dup(STDIN_FILENO);
+                    const auto empty = open("/dev/null", O_RDONLY | O_CLOEXEC);
+                    require(terminal >= 0 && empty >= 0 && dup2(empty, STDIN_FILENO) >= 0 && close(empty) == 0, "Cannot isolate non-TTY input");
+                }
+                ReviewAnswers answers("SENTINEL\n");
+                ReviewOutput output;
+                const auto git_trace = root / "git-calls";
+                const auto before_git = fs::exists(git_trace) ? fs::file_size(git_trace) : 0;
+                bool rejected = false;
+                try {
+                    static_cast<void>(run_item(item, executing, intent));
+                } catch(const ReviewedSourceProductionError& error) {
+                    const auto* stop = std::get_if<ReviewedSourceOperationStop>(&error.failure().detail);
+                    const bool interaction = mismatch == "non-tty" || mismatch == "no-diff" || mismatch == "no-confirm";
+                    rejected = stop && stop->reason() == (interaction ? ReviewedSourceOperationStopReason::NonExplicitAcceptance : ReviewedSourceOperationStopReason::InvalidCapability);
+                }
+                if(mismatch != "moved-receipt")
+                    require((fs::exists(git_trace) ? fs::file_size(git_trace) : 0) == before_git, "Rejected direct work invoked Git: " + mismatch);
+                if(terminal >= 0) require(dup2(terminal, STDIN_FILENO) >= 0 && close(terminal) == 0, "Cannot restore PTY");
+                std::string next;
+                std::getline(std::cin, next);
+                require(rejected && next == "SENTINEL" && state() == prior, "Unbound/reused/disabled policy advanced state or read input: " + mismatch);
+            }
+            // Two separately composed commands review the identical target and raw
+            // predecessor. A fully rendered target from the first cannot be accepted by the second.
+            auto first = prepared_policy_item(config);
+            auto next_config = reviewed_config(editor);
+            configure_reviewed_source_policy_for_test(next_config, origin);
+            auto second = prepared_policy_item(next_config);
+            for(const bool first_command : {true, false}) {
+                const auto& item = first_command ? first : second;
+                auto intent = ReviewedDevelSourceBuildIntent{item.request, item.required_targets, {}, false, {}};
+                set_reviewed_source_policy_presentation_hook_for_test(exchange_presented_target);
+                ReviewAnswers answers("SENTINEL\n");
+                ReviewOutput output;
+                bool rejected = false;
+                try {
+                    static_cast<void>(run_item(item, first_command ? config : next_config, intent));
+                } catch(const ReviewedSourceProductionError& error) {
+                    const auto* stop = std::get_if<ReviewedSourceOperationStop>(&error.failure().detail);
+                    rejected = stop && stop->reason() == ReviewedSourceOperationStopReason::InvalidCapability;
+                }
+                require(rejected && state() == prior && output.text().find("Accepting the displayed recipe") == std::string::npos,
+                        "A foreign presented capability authorized the same exact target in another invocation");
+            }
+            const auto cache_checkout = cache_root.path() / std::string(PACKAGE_BASE);
+            const auto divergent = SourceRevisionIdentity::git_commit(capture(
+                "/usr/bin/git -C " + shell_quote(cache_checkout) +
+                " -c user.name=fixture -c user.email=test@example.invalid commit-tree " +
+                *baseline.git_commit() + "^{tree} -m unrelated-root"));
+            for(const std::string mode : {"initial", "divergence", "unavailable", "unknown-recovery"}) {
+                const auto manual_home = root / mode;
+                fs::create_directory(manual_home);
+                fs::permissions(manual_home, fs::perms::owner_all);
+                require(setenv("XDG_STATE_HOME", manual_home.c_str(), 1) == 0, "Cannot isolate manual lifecycle");
+                if(mode != "initial") {
+                    const auto from = mode == "divergence" ? divergent : SourceRevisionIdentity::git_commit(std::string(40, 'a'));
+                    auto seed = publish_reviewed_source_state(ReviewedSourceState::make(aur_identity(), from), std::nullopt);
+                    if(mode == "unknown-recovery") {
+                        auto second = publish_reviewed_source_state(ReviewedSourceState::make(aur_identity(), baseline),
+                                                                    std::get<ReviewedSourceStateStorePublished>(seed).observed);
+                        write_file(reviewed_source_state_store_entry_path(aur_identity()) / std::get<ReviewedSourceStateStorePublished>(second).observed.leaf_name,
+                                   "schema_version = 'lost'\n", fs::perms::owner_read | fs::perms::owner_write);
+                    }
+                }
+                auto before = state();
+                auto no_editor = config;
+                no_editor.user_config.review.pkgbuild = ReviewPolicy::Skip;
+                auto item = prepared_policy_item(no_editor);
+                auto intent = ReviewedDevelSourceBuildIntent{item.request, item.required_targets, {}, false, {}};
+                ReviewAnswers answers("n\nSENTINEL\n");
+                ReviewOutput output;
+                auto result = run_item(item, no_editor, intent);
+                const auto& provenance = prepared_source_build_provenance_for_test(std::get<PreparedSourceBuildNeedsBuild>(result));
+                const auto text = output.text();
+                require(text.find("Accept this") != text.npos && text.find("Accepting the displayed recipe") == text.npos &&
+                            provenance.compatibility_reason == ReviewedSourceCompatibilityBuildReason::ExplicitReviewDecline &&
+                            state() == before,
+                        "Policy bypassed mandatory manual review: " + mode);
+                if(mode == "unknown-recovery")
+                    require(text.find("Successful manual recovery will save schema v2") < text.find("Accept this"),
+                            "Policy suppressed the manual schema-recovery notice");
+                std::string next;
+                std::getline(std::cin, next);
+                require(next == "SENTINEL", "Manual lifecycle consumed downstream input: " + mode);
+            }
+            // The Unknown confirmation consumes its own 'n'. No finalization
+            // occurs. UpToDate does finalize the reviewed recipe before return.
+            for(const bool compare_succeeds : {false, true}) {
+                const auto version_home = root / (compare_succeeds ? "policy-up-to-date" : "policy-unknown");
+                fs::create_directory(version_home);
+                fs::permissions(version_home, fs::perms::owner_all);
+                require(setenv("XDG_STATE_HOME", version_home.c_str(), 1) == 0, "Cannot isolate update-status case");
+                const auto initial = publish_reviewed_source_state(ReviewedSourceState::make(aur_identity(), baseline), std::nullopt);
+                require(std::holds_alternative<ReviewedSourceStateStorePublished>(initial), "Cannot seed update-status case");
+                write_file(bin / "vercmp", compare_succeeds ? "#!/bin/sh\necho 0\n" : "#!/bin/sh\nexit 1\n", fs::perms::owner_all);
+                auto item = prepared_policy_item(config, true);
+                item.request.installed_snapshot = SourceInstalledSnapshot{std::string("2-1")};
+                item.request.only_if_updated = true;
+                auto intent = ReviewedDevelSourceBuildIntent{item.request, item.required_targets, {}, false, {}};
+                ReviewAnswers answers(compare_succeeds ? "SENTINEL\n" : "n\nSENTINEL\n");
+                ReviewOutput output;
+                auto result = run_item(item, config, intent, SourceBuildUpdatePolicy::OnlyIfUpdated);
+                require(compare_succeeds ? std::holds_alternative<SourceBuildUpToDate>(result) : std::holds_alternative<SourceBuildUpdateStatusUnknownSkipped>(result),
+                        "OnlyIfUpdated result changed");
+                require(state().observed->generation == (compare_succeeds ? 2U : 1U), "OnlyIfUpdated finalized at the wrong boundary");
+                std::string sentinel;
+                std::getline(std::cin, sentinel);
+                require(sentinel == "SENTINEL", "Unknown review consumed an extra confirmation");
+            }
+            require(setenv("XDG_STATE_HOME", home.c_str(), 1) == 0, "Cannot restore policy scope");
+            std::cout << "checked mismatched invocation/slot/child, consumed receipt, TTY/diff/no-confirm, OnlyIfUpdated UpToDate/Unknown\n";
+        }
+        for(const auto fault : {PolicyOutputFault::ReviewWrite, PolicyOutputFault::ReviewFlush,
+                                PolicyOutputFault::NoticeWrite, PolicyOutputFault::NoticeFlush, PolicyOutputFault::None}) {
+            auto item = prepared_policy_item(config, true);
+            item.request.only_if_updated = false;
+            ReviewedDevelSourceBuildIntent intent{item.request, item.required_targets, {}, false, {}};
+            // This is the late refinement performed by the registered Version query.
+            intent.required_targets.front().automatic_version_update = AutomaticAurVersionUpdateIntent{
+                std::string(PACKAGE_BASE), std::string(PACKAGE_BASE), "2-1", "1-1", InstalledPackageReason::Explicit};
+            ReviewAnswers answers("n\nSENTINEL\n");
+            PolicyReviewOutput output(fault);
+            bool failed = false;
+            try {
+                auto result = run_item(item, config, intent);
+                const auto& provenance = prepared_source_build_provenance_for_test(std::get<PreparedSourceBuildNeedsBuild>(result));
+                const auto expected = origin == Origin::CommandLine ? ReviewedSourceAcceptanceOrigin::PolicyCli : ReviewedSourceAcceptanceOrigin::PolicyConfig;
+                require(provenance.invocation_acceptance_origin == expected && provenance.stored_acceptance_origin == expected &&
+                            provenance.reviewed_state_generation == 2 && provenance.editor_overlay == ReviewedSourceEditorOverlayStatus::None,
+                        "Production issuer lost policy receipt or consumed the editor answer");
+                const auto text = output.str();
+                require(output.ordered && output.notice_flushed && text.find("PKGBUILD") < text.find("Accepting the displayed recipe") &&
+                            text.find("Accept this reviewed upstream revision?") == text.npos &&
+                            text.find(origin == Origin::CommandLine ? "command-line policy" : "configuration policy") != text.npos &&
+                            text.find(*target.git_commit(), text.find("Accepting the displayed recipe")) != text.npos &&
+                            text.find("Edit PKGBUILD?") > text.find("Accepting the displayed recipe"),
+                        "Policy output ordering or origin mismatch");
+            } catch(const ReviewedSourceProductionError& error) {
+                const auto* stop = std::get_if<ReviewedSourceOperationStop>(&error.failure().detail);
+                failed = stop && stop->reason() == ReviewedSourceOperationStopReason::PresentationOutputFailure;
+                if(!failed) throw;
+            }
+            require(failed == (fault != PolicyOutputFault::None), "Output failure produced a policy acceptance");
+            std::string next;
+            std::getline(std::cin, next);
+            require(next == (failed ? "n" : "SENTINEL"), "Policy transition consumed downstream input");
+            if(failed) require(state() == prior, "Output failure advanced reviewed state");
+        }
+        const auto winner = state();
+        auto off = reviewed_config(editor);
+        off.user_config.review.pkgbuild = ReviewPolicy::Skip;
+        {
+            auto item = prepared_policy_item(off);
+            ReviewedDevelSourceBuildIntent intent{item.request, item.required_targets, {}, false, {}};
+            ReviewAnswers answers("SENTINEL\n");
+            ReviewOutput output;
+            auto result = run_item(item, off, intent);
+            require(!prepared_source_build_provenance_for_test(std::get<PreparedSourceBuildNeedsBuild>(result)).invocation_acceptance_origin &&
+                        output.text().find("[y/n]") == std::string::npos && state() == winner,
+                    "Ordinary Already re-reviewed the policy baseline");
+        }
+        for(const std::string answer : {"n\n", "q\n", "", "yes\n"}) {
+            auto item = prepared_policy_item(off);
+            // An unknown selected child cannot exclude authoritative devel,
+            // including a candidate with no P. Only the late test profile is Legacy.
+            auto intent = ReviewedDevelSourceBuildIntent{item.request, item.required_targets, {}, false, {}};
+            intent.required_targets.front().package_name = "unresolved-child";
+            ReviewAnswers answers(answer);
+            ReviewOutput output;
+            bool stopped = false;
+            try {
+                auto result = run_item(item, off, intent);
+                const auto& p = prepared_source_build_provenance_for_test(std::get<PreparedSourceBuildNeedsBuild>(result));
+                require(p.invocation_acceptance_origin == ReviewedSourceAcceptanceOrigin::Manual &&
+                            p.stored_acceptance_origin == std::get<ReviewedSourceStateLoaded>(winner.observation).state.acceptance_origin() &&
+                            p.reviewed_outcome == ProductionReviewedSourceOutcome::ManualAuthorityFullReview &&
+                            p.publication_status == ReviewedSourcePublicationStatus::AlreadyPublishedSameTarget,
+                        "Manual review altered historical origin");
+            } catch(const ReviewedSourceProductionError&) {
+                stopped = true;
+            } catch(const ConfirmationOperationStopped&) {
+                stopped = true;
+            }
+            require(stopped == (answer != "yes\n") && state() == winner &&
+                        output.text().find("PKGBUILD") < output.text().find("Accept this complete recipe review manually"),
+                    "Required full manual review was skipped");
+        }
+        std::cout << "checked production policy " << (origin == Origin::CommandLine ? "CLI" : "config")
+                  << ", complete output and flush, zero acceptance reads, historical and live origins\n";
+    }
+    require(setenv("PATH", old_path.c_str(), 1) == 0 && setenv("XDG_STATE_HOME", old_state.c_str(), 1) == 0, "Cannot restore fixture namespace");
+}
+
 } // namespace
 
 int main() {
@@ -565,7 +928,8 @@ int main() {
         write_file(
             work / "PKGBUILD",
             "pkgname=reviewed-production-fixture\npkgver=1\npkgrel=1\n");
-        run("/usr/bin/git -C " + shell_quote(work) + " add PKGBUILD");
+        write_file(work / ".SRCINFO", "pkgbase = reviewed-production-fixture\n\tpkgver = 2\n\tpkgrel = 1\n\tarch = any\npkgname = reviewed-production-fixture\n");
+        run("/usr/bin/git -C " + shell_quote(work) + " add PKGBUILD .SRCINFO");
         run("/usr/bin/git -C " + shell_quote(work) +
             " commit -q -m initial");
         run("/usr/bin/git clone -q --bare " + shell_quote(work) + " " +
@@ -604,14 +968,16 @@ int main() {
             wrapper,
             "#!/bin/sh\n"
             "set -eu\n"
-            "is_fetch=0\n"
-            "is_checkout=0\n"
-            "for argument do\n"
-            "  if [ \"$argument\" = fetch ]; then is_fetch=1; fi\n"
-            "  if [ \"$argument\" = checkout ]; then is_checkout=1; fi\n"
-            "done\n"
-            "if [ \"$is_fetch\" -eq 1 ]; then\n"
-            "  exec /usr/bin/git -c protocol.file.allow=always fetch -q " +
+            "printf x >> " +
+                shell_quote(tree.path() / "git-calls") + "\n"
+                                                         "is_fetch=0\n"
+                                                         "is_checkout=0\n"
+                                                         "for argument do\n"
+                                                         "  if [ \"$argument\" = fetch ]; then is_fetch=1; fi\n"
+                                                         "  if [ \"$argument\" = checkout ]; then is_checkout=1; fi\n"
+                                                         "done\n"
+                                                         "if [ \"$is_fetch\" -eq 1 ]; then\n"
+                                                         "  exec /usr/bin/git -c protocol.file.allow=always fetch -q " +
                 shell_quote(remote) +
                 " '+refs/heads/*:refs/remotes/origin/*'\n"
                 "fi\n"
@@ -630,6 +996,9 @@ int main() {
                 fs::perms::owner_exec);
         require(setenv("MOGUET_TEST_GIT_EXECUTABLE", wrapper.c_str(), 1) == 0,
                 "Failed to set trusted Git test executable");
+
+        test_production_policy(tree.path(), editor, cache_root,
+                               SourceRevisionIdentity::git_commit(capture("/usr/bin/git -C " + shell_quote(work) + " rev-parse HEAD^")), target);
 
         {
             ReviewAnswers answers("y\ny\ny\nn\n");
@@ -916,6 +1285,59 @@ int main() {
                         " status --porcelain=v2 -z --untracked-files=all --ignored=matching")
                         .empty(),
                     "Already-reviewed exact checkout retained editor residue");
+        }
+
+        {
+            // Use a separate private state namespace to exercise a real ambiguous
+            // generation-2 recovery without disturbing the existing test lineage.
+            const auto recovery_home = tree.path() / "recovery-state";
+            fs::create_directory(recovery_home);
+            fs::permissions(recovery_home, fs::perms::owner_all);
+            require(setenv("XDG_STATE_HOME", recovery_home.c_str(), 1) == 0, "Cannot isolate recovery fixture.");
+            const auto first = publish_reviewed_source_state(ReviewedSourceState::make(aur_identity(), SourceRevisionIdentity::git_commit(std::string(40, 'a'))), std::nullopt);
+            const auto policy = ReviewedSourceState::make_v2(aur_identity(), target, ReviewedSourceAcceptanceOrigin::PolicyCli);
+            const auto second = publish_reviewed_source_state(policy, std::get<ReviewedSourceStateStorePublished>(first).observed);
+            const auto before = std::get<ReviewedSourceStateStorePublished>(second).observed;
+            auto config = reviewed_config(editor);
+            config.user_config.review.pkgbuild = ReviewPolicy::Skip;
+            {
+                ReviewAnswers no_input("");
+                auto observed = prepare_source_build_for_execution(request(), std::string(PACKAGE_BASE), SourceBuildUpdatePolicy::AlwaysBuild, cache_root, config);
+                const auto& provenance = prepared_source_build_provenance_for_test(std::get<PreparedSourceBuildNeedsBuild>(observed));
+                require(provenance.stored_acceptance_origin == ReviewedSourceAcceptanceOrigin::PolicyCli && !provenance.invocation_acceptance_origin,
+                        "Production Already reused the wrong origin.");
+                const auto lines = format_reviewed_source_production_outcome(std::string(PACKAGE_BASE), provenance);
+                require_contains(lines.info_lines.front(), "Stored acceptance: policy_cli", "Historical policy origin was hidden.");
+            }
+            const auto damaged = reviewed_source_state_store_entry_path(aur_identity()) / before.leaf_name;
+            write_file(damaged, "schema_version = 'lost'\n", fs::perms::owner_read | fs::perms::owner_write);
+            const auto read = std::get<ReviewedSourceStateStoreRead>(read_reviewed_source_state(aur_identity()));
+            require(std::holds_alternative<ReviewedSourceStateInvalid>(read.observation), "Unknown schema fixture is not Invalid.");
+            for(const std::string answers : {"n\n", "q\n", "", "y\n"}) {
+                ReviewAnswers input(answers);
+                ReviewOutput output;
+                bool cancelled = false;
+                try {
+                    auto prepared = prepare_source_build_for_execution(request(), std::string(PACKAGE_BASE), SourceBuildUpdatePolicy::AlwaysBuild, cache_root, config);
+                    const auto& provenance = prepared_source_build_provenance_for_test(std::get<PreparedSourceBuildNeedsBuild>(prepared));
+                    require(answers == "y\n" ? provenance.invocation_acceptance_origin == ReviewedSourceAcceptanceOrigin::Manual : answers == "n\n" && provenance.review_status == ProductionSourceReviewStatus::CompatibilityWithoutReview,
+                            "Unexpected recovery disposition.");
+                } catch(const ConfirmationOperationStopped&) {
+                    cancelled = true;
+                }
+                require(cancelled == (answers.empty() || answers == "q\n"), "Recovery quit/EOF semantics changed.");
+                const auto notice = output.text().find("Successful manual recovery will save schema v2");
+                const auto prompt = output.text().find("Accept this explicit rebind/rebaseline");
+                require(notice < prompt && prompt != std::string::npos, "Recovery prompt omitted or preceded migration notice.");
+                const auto current = std::get<ReviewedSourceStateStoreRead>(read_reviewed_source_state(aur_identity()));
+                if(answers == "y\n") {
+                    const auto& saved = std::get<ReviewedSourceStateLoaded>(current.observation).state;
+                    require(current.observed->generation == 3 && saved.schema_version() == 2 && saved.acceptance_origin() == ReviewedSourceAcceptanceOrigin::Manual,
+                            "Explicit recovery failed to publish v2/manual.");
+                } else
+                    require(current == read, "Recovery without acceptance rewrote the tip.");
+            }
+            require(setenv("XDG_STATE_HOME", state_home.c_str(), 1) == 0, "Cannot restore fixture state.");
         }
 
         {

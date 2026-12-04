@@ -392,4 +392,23 @@ assert_contains "Missing value for option --config" "$output_file"
 assert_command_log_empty
 assert_no_runtime_storage
 
+setup_integration_case prepared-review-policy
+mkdir -p "$config_root/moguet" "$case_dir/pkg-root" "$case_dir/db/local" "$case_dir/db/sync"
+printf 'schema_version=1\n[review]\nauto_accept_upstream=true\n' > "$config_file"
+printf '9\n' > "$case_dir/db/local/ALPM_DB_VERSION"
+tar -cf "$case_dir/db/sync/core.db" -T /dev/null
+export MOGUET_TEST_PACKAGE_METADATA_ROOT_DIR=$case_dir/pkg-root
+export MOGUET_TEST_PACKAGE_METADATA_DB_PATH=$case_dir/db
+export MOGUET_TEST_PACMAN_CONF_REPOSITORY_LIST=core
+export MOGUET_TEST_PACMAN_EXIT_CODE=0
+export MOGUET_TEST_APP_CONFIG_CASE=prepared-review-policy
+if ! python3 "$repo_root/tests/run-with-pty.py" --no-input -- "$integration_test_binary" > "$output_file" 2>&1; then
+    cat "$output_file" >&2
+    fail 'real CLI/config prepared invocation correlation failed'
+fi
+if grep -Eq '^(sudo|git|makepkg) ' "$command_log"; then
+    fail 'prepared invocation mismatch mutated a package'
+fi
+echo '  ok: real CLI/config invocation copy accepted, same-origin and changed-origin substitutions rejected'
+
 echo "app config production cutover tests passed"

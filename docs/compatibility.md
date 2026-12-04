@@ -563,7 +563,7 @@ PackageBaseはclone / fetch / build repositoryの単位であり、package name�
 | Behavior / safety contract | User-visible compatibility summary | Normative contract |
 | --- | --- | --- |
 | common source-aware identity | package child、PackageBase、source、revision、release、architectureを別fieldで保持するinternal foundation。既存routeを置換せず、incomplete evidenceをcomplete identityへ推測しない | [source-aware package identity](contracts/source-package-identity.md) |
-| reviewed AUR source state | AUR PackageBaseごとにexplicit accept済みexact revisionを保持し、previous reviewed revisionからexact targetまでをreviewする。skipではstateを進めず、accepted targetだけをpinned build authorityにする | [reviewed AUR source state](contracts/reviewed-source-state.md) |
+| reviewed AUR source state | AUR PackageBaseごとに受諾済みexact revisionとその由来を保持し、previous reviewed revisionからexact targetまでをreviewする。skipではstateを進めず、accepted targetだけをpinned build authorityにする | [reviewed AUR source state](contracts/reviewed-source-state.md) |
 | trusted Git remote revision observer | authority-approved sourceだけを受けるHTTPS Git read-only observer foundation。default HEAD / exact branchとstrict SHA-1 / SHA-256 resultに限定し、7-B coordinatorだけがproduction comparisonに使用 | [trusted Git remote revision observer](contracts/git-remote-revision-observer.md) |
 | PackageBase / child selection | PackageBase単位でbuildするが、installするのはsource-build upper projectionが要求しmetadata identityで選択したchildだけ。sibling / debugは暗黙installしない | [PackageBase / required-child selection](contracts/packagebase-child-selection.md) |
 | separated source-build `--rmdeps` | remote AUR buildだけ明示承認・fresh再検証後のexact cleanupをsupport。他のsource routeは拒否。pacman-onlyではMoguetが消費するが作用させず、pacmanへ転送しない | [source-build `--rmdeps`](contracts/source-build-rmdeps.md) |
@@ -578,7 +578,7 @@ PackageBaseはclone / fetch / build repositoryの単位であり、package name�
 
 ## Reviewed AUR source state compatibility
 
-AUR Git source-buildでは、最後に利用者が明示acceptしたcomplete commit OIDをPackageBase単位で
+AUR Git source-buildでは、最後に受諾したcomplete commit OIDと受諾元をPackageBase単位で
 XDG stateへ保持する。fetch / clone後にexact targetをpinし、reviewed continuationのreview、
 acceptance、detached checkout、state publication、build continuationへ同じOIDを渡す。cache
 checkoutのHEAD、branch、`origin/<branch>`等のmutable refをreview baselineやreviewed build
@@ -586,7 +586,8 @@ authorityとして再利用しない。
 
 reviewed stateがない場合はempty treeからexact targetまでのinitial full review、valid baselineが
 targetと異なる場合はprevious reviewed revisionからexact targetまでのupdate review、同じ場合は
-prompt / rewriteなしのalready-reviewed continuationとなる。baseline objectが利用不能ならcache HEADへ
+通常prompt / rewriteなしのalready-reviewed continuationとなる。手動必須経路でpolicy由来の同一targetを
+再利用するときはfull reviewを再提示し、今回の手動receiptをpinに結び付ける。baseline objectが利用不能ならcache HEADへ
 fallbackせずfull rebaseline reviewを行う。current-schemaのinvalid / corrupted / source-mismatched
 stateはreason付きfull rebind reviewを要求し、unsupported future schema、unsafe history、store /
 observation failureはoverwriteせずfail closedとする。
@@ -596,12 +597,29 @@ type-changedを保持する。root `PKGBUILD`とtop-level `*.install`をreview-s
 patch、service unit、helper script、config / local source、binary / non-text change等をextensionで除外
 しない。`.SRCINFO`はgenerated metadataとして表示に残すが、source-review authorityにはしない。
 
-review表示とacceptanceは別eventである。defaultなしのinteractive promptへ明示入力した`y` /
-`yes`だけがstate advancementを許可する。`--nodiff`、review decline、safe default No、
+review表示とacceptanceは別eventである。手動受諾ではdefaultなしのinteractive promptへ明示入力した`y` /
+`yes`だけがstate advancementを許可する。対応する通常のforward updateでは、明示的に選択したpolicyでも
+受諾できる。全reviewと対象・由来の通知をそれぞれflushした後、入力を読まずにreceiptを発行する。
+初回/full、divergence、rebaseline/rebind、authoritative develは手動必須である。policy受諾は人間による明示reviewを証明しない。
+policyがOFFなら、`--nodiff`、review decline、safe default No、
 `--noconfirm`、non-TTYはreviewed authorityを作らず、compatibility buildを継続し得る場合もstateを
 進めない。q-family、EOF、input failure、materialization / presentation failure、manual inspection
 required、review-sensitive source unrenderable等のstop outcomeではbuildへ進まない。unsafe / future /
 inconsistent stateをcompatibility routeで迂回しない。
+
+`--auto-accept-upstream` / `--no-auto-accept-upstream`は当回だけschema version 1のstrict TOML boolean
+`[review] auto_accept_upstream = false`を上書きする。対応はremote build、target付きAuto / `--aur` /
+`--select` install、登録済みAUR upgrade、`upgrade-aur` / `upgrade-all`、targetなしのexact Auto `-Su` /
+`-Syu`の適格なcanonical AUR itemとその依存に限る。対象外operationへの明示flagは正負ともusage error。
+config ONだけなら対象外operationは実行できる。対応invocationで有効なときはdiff skip、`--noconfirm`、
+non-TTYを副作用前に拒否する。config skipには`--diff`、config opt-inの当回解除には負のflagを使う。
+
+**旧版へ戻すとき**はconfigから`auto_accept_upstream`を行ごと外す。`false`でも旧parserには未知keyである。
+正常な手動v1履歴はそのまま利用できる。policy受諾後のv2を旧readerは拒否する。policy未使用でも、
+版不明の後続tipを警告後に明示手動復旧するとv2/manualになり得る。OFFへの変更はschemaを戻さない。
+元のgeneration chainは保全し、対応binaryで継続する。旧版が必須ならそのinvocation専用の別の安全な私有
+`XDG_STATE_HOME`を選び、真にstateのない状態からfull manual reviewと必要なdevel baselineを確立し直す。
+既存stateの削除・手編集・generation chainの部分コピーは復旧手順に含めない。
 
 compatibility-only buildはreviewed authorityを持たず、legacy checkout continuationをreview済みまたは
 pinned reviewed buildとして表示しない。この経路からreviewed revision provenanceやstate publicationを
@@ -825,7 +843,7 @@ pacmanへ直接委譲する経路では、Moguetが明示的に消費しないpa
 ### Moguet固有 option
 
 - `--edit` / `--noedit`: PKGBUILD / detected top-level `.install`のinvocation-local editor prompt policyを選ぶ。upstream reviewed-source acceptanceではない。
-- `--diff`: previous reviewed revisionからexact targetまでのreviewed source change、またはinitial / rebaseline full reviewのprompt policyを選ぶ。state advancementには別のexplicit acceptanceが必要である。
+- `--diff`: previous reviewed revisionからexact targetまでのreviewed source change、またはinitial / rebaseline full reviewのprompt policyを選ぶ。state advancementには別の手動受諾、または適格なforward updateへのpolicy受諾が必要である。
 - `--nodiff`: reviewed source changeのreview / acceptance導線を省略し、reviewed stateを進めない。
 - `--rebuild`: build-only makepkgの`-f`へ変換する。
 - `--cleanbuild`: build-only makepkgの`-C`へ変換する。

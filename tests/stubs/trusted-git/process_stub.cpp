@@ -199,6 +199,12 @@ TrustedGitCommitResolutionResult trusted_git_resolve_remote_commit(
         1};
 }
 
+std::optional<std::string> trusted_git_review_target_srcinfo(
+    const ValidatedCachePath&, const AurReviewedSourceReviewIdentity&) {
+    // This process-only fixture cannot prove bytes belonging to an exact tree.
+    return std::nullopt;
+}
+
 TrustedGitAurReviewedSourceProjectionResult
 trusted_git_project_aur_reviewed_source(
     const ValidatedCachePath&,

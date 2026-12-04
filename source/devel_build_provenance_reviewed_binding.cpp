@@ -39,6 +39,8 @@ derive_reviewed_source_state_record_binding(
             ReviewedSourceStateRecordBindingFailureReason::
                 InvalidPinnedBuild);
     }
+    if(!pinned_build.has_manual_acceptance())
+        return binding_failure(ReviewedSourceStateRecordBindingFailureReason::ManualAcceptanceRequired);
     if(pinned_build.editor_overlay_status() !=
        ReviewedSourceEditorOverlayStatus::None) {
         return binding_failure(

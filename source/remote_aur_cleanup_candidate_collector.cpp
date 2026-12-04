@@ -276,11 +276,11 @@ bool RemoteAurCleanupCandidateCollector::
         std::size_t work_item_index) const noexcept {
     try {
         const PreparedRemoteSourceBuild& prepared = session_.prepared();
-        if(!prepared.aur_build_plan.has_value() ||
+        if(!prepared.aur_build_plan().has_value() ||
            work_item_index >= prepared.invocation.work_items.size()) {
             return false;
         }
-        const BuildPlan& plan = prepared.aur_build_plan.value();
+        const BuildPlan& plan = prepared.aur_build_plan().value();
         const ProductionSourceBuildWorkItem& work_item =
             prepared.invocation.work_items[work_item_index];
         if(work_item.required_targets.empty() ||
@@ -466,7 +466,7 @@ RemoteAurCleanupCandidateCollector::finish(
     }
 
     const PreparedRemoteSourceBuild& prepared = session_.prepared();
-    const BuildPlan& plan = prepared.aur_build_plan.value();
+    const BuildPlan& plan = prepared.aur_build_plan().value();
     // Slice 2B only enumerates receipt-free repository candidates. A source
     // build/check edge needs actual artifact correlation unless authoritative
     // current absence or PreExisting evidence excludes it from cleanup.
@@ -720,6 +720,7 @@ void RemoteAurCleanupCandidateCollector::
 RemoteAurCleanupCollectionResult collect_remote_aur_cleanup_candidates(
     PreparedRemoteSourceBuild prepared,
     const AppConfig& config) {
+    prepared.require_execution_binding(config, true);
     RemoteAurCleanupCandidateCollector collector(std::move(prepared));
     collector.baseline_.emplace(
         observe_cleanup_baseline_before_first_dependency_mutation(

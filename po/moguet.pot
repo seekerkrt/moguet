@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Moguet 2.12.2\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-13 11:28+0900\n"
+"POT-Creation-Date: 2026-12-04 11:18+0900\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -777,6 +777,14 @@ msgid "{} patch candidate already cleaned."
 msgstr ""
 
 msgid "Saved recipe patch candidate changed after replay."
+msgstr ""
+
+#, c++-format
+msgid "Local source entry content changed during the operation: {}"
+msgstr ""
+
+#, c++-format
+msgid "Local source entry changed identity during the operation: {}"
 msgstr ""
 
 msgid "Installed package state changed after patch candidate preparation. Update stopped."
@@ -2958,6 +2966,10 @@ msgstr ""
 msgid "{} update completed, but query failures were reported."
 msgstr ""
 
+#, c++-format
+msgid "No canonical {} recipe updates were selected for execution."
+msgstr ""
+
 msgid "Metadata       : unavailable (configuration unavailable)"
 msgstr ""
 
@@ -3554,14 +3566,6 @@ msgstr ""
 
 #, c++-format
 msgid "Failed to read local source entry: {}"
-msgstr ""
-
-#, c++-format
-msgid "Local source entry changed identity during the operation: {}"
-msgstr ""
-
-#, c++-format
-msgid "Local source entry content changed during the operation: {}"
 msgstr ""
 
 #, c++-format
@@ -4218,6 +4222,9 @@ msgstr ""
 msgid "The {} build plan lost root attribution for selected package {}."
 msgstr ""
 
+msgid "Prepared source work belongs to a different review policy invocation."
+msgstr ""
+
 msgid "Package selection query must not be empty."
 msgstr ""
 
@@ -4237,6 +4244,10 @@ msgstr ""
 #. TRANSLATORS: The placeholder is the literal pacman program identity.
 #, c++-format
 msgid "A selected repository package cannot be represented as an exact {} target."
+msgstr ""
+
+#, c++-format
+msgid "The explicit recipe acceptance option requires at least one canonical {} recipe. Remove the option for this repository-only route."
 msgstr ""
 
 #. TRANSLATORS: The placeholder is the AUR project identity.
@@ -6111,6 +6122,21 @@ msgstr ""
 msgid "Failed to load the user configuration because of an unknown error."
 msgstr ""
 
+#, c++-format
+msgid "Automatic recipe acceptance requires review display. Remove {}."
+msgstr ""
+
+#, c++-format
+msgid "Automatic recipe acceptance requires review display. Use {} to override the configured skip."
+msgstr ""
+
+#, c++-format
+msgid "Automatic recipe acceptance requires interactive confirmation for other decisions. Remove {}."
+msgstr ""
+
+msgid "Automatic recipe acceptance requires interactive standard input. Run in a terminal."
+msgstr ""
+
 #. TRANSLATORS: The placeholder is the AUR project identity.
 #, c++-format
 msgid "The combined system and {} update request is incompatible."
@@ -6349,6 +6375,32 @@ msgid "For {}, assess the current installed {} state; actual execution re-evalua
 msgstr ""
 
 #, c++-format
+msgid "Accept eligible canonical {} recipe forward updates after complete review display and policy notification"
+msgstr ""
+
+#, c++-format
+msgid "Remote {}, targeted {} (Auto, {}, {}), {}, {}, {}, and exact target-less Auto {} or {} support this policy"
+msgstr ""
+
+#, c++-format
+msgid "Only {} recipes in the existing source plan participate. An official root alone does not start {} dependency resolution."
+msgstr ""
+
+msgid "Initial or full review, history recovery, authoritative devel builds and other confirmations require manual decisions"
+msgstr ""
+
+#, c++-format
+msgid "Requires interactive standard input and review display. Incompatible with {} and {}. Use {} to override a configured skip."
+msgstr ""
+
+msgid "Disable automatic recipe acceptance for this invocation"
+msgstr ""
+
+#, c++-format
+msgid "The same option may repeat; combining {} and {} is a usage error (exit 1)"
+msgstr ""
+
+#, c++-format
 msgid "Request {} revision tracking in addition to normal {} package-version updates"
 msgstr ""
 
@@ -6362,10 +6414,6 @@ msgstr ""
 
 #, c++-format
 msgid "Only exact target-less Auto {}, {}, {}, {}, {} and {}; dry-run is supported only for the five update routes"
-msgstr ""
-
-#, c++-format
-msgid "The same option may repeat; combining {} and {} is a usage error (exit 1)"
 msgstr ""
 
 #, c++-format
@@ -6401,7 +6449,7 @@ msgstr ""
 msgid "Use the previous reviewed revision, or all tracked source on first review"
 msgstr ""
 
-msgid "Advance reviewed state only after explicit acceptance"
+msgid "Advance reviewed state after explicit acceptance or an eligible forward update accepted by policy"
 msgstr ""
 
 msgid "Skip repository diff / reviewed-source review without advancing reviewed state"
@@ -6497,6 +6545,9 @@ msgid "Repository diff / {} reviewed-source review policy; skipping does not adv
 msgstr ""
 
 msgid "Source-build mode"
+msgstr ""
+
+msgid "Accept eligible recipe forward updates by policy; strict boolean, default false, explicit CLI takes precedence"
 msgstr ""
 
 #, c++-format
@@ -7513,6 +7564,9 @@ msgstr ""
 msgid "Reviewed source review materialization failed; the build was not started."
 msgstr ""
 
+msgid "This devel build requires manual acceptance of the exact packaging recipe."
+msgstr ""
+
 msgid "Reviewed source editor overlay could not be proven; the build was not started."
 msgstr ""
 
@@ -7562,6 +7616,10 @@ msgid "Reviewed-source outcome for {} {}: review acceptance was declined by the 
 msgstr ""
 
 #, c++-format
+msgid "Manually accepted a complete recipe review for {} at {} for this build."
+msgstr ""
+
+#, c++-format
 msgid "Reviewed-source outcome for {} {}: bootstrap full review accepted for exact upstream commit {}."
 msgstr ""
 
@@ -7587,6 +7645,10 @@ msgstr ""
 
 #, c++-format
 msgid "Reviewed-source outcome for {} {}: explicit source-identity rebind/rebaseline accepted for exact upstream commit {}."
+msgstr ""
+
+#, c++-format
+msgid "Reused recipe {} at {}. Stored acceptance: {}. No new acceptance occurred."
 msgstr ""
 
 #, c++-format
@@ -7647,6 +7709,13 @@ msgstr ""
 
 #, c++-format
 msgid "Build input for {} {} includes invocation-local editor changes, but no reviewed upstream authority was created."
+msgstr ""
+
+#, c++-format
+msgid "{} This invocation: {}. Stored acceptance: {}."
+msgstr ""
+
+msgid "The previous reviewed-source record's schema version is unknown. Successful manual recovery will save schema v2, which older versions of this program may reject. Your confirmation accepts this recovery and cannot recover the previous acceptance origin."
 msgstr ""
 
 msgid "100644 (regular file)"
@@ -8038,6 +8107,16 @@ msgstr ""
 msgid "Prepared source-build execution capability is invalid or test-only."
 msgstr ""
 
+msgid "command-line"
+msgstr ""
+
+msgid "configuration"
+msgstr ""
+
+#, c++-format
+msgid "Accepting the displayed recipe for {} at exact revision {} under the {} policy."
+msgstr ""
+
 #, c++-format
 msgid "{} is up to date ({}). Skipping."
 msgstr ""
@@ -8079,6 +8158,9 @@ msgstr ""
 
 #, c++-format
 msgid "Edit install script {}?"
+msgstr ""
+
+msgid "Accept this complete recipe review manually for this build?"
 msgstr ""
 
 msgid "Accept this full source review for devel tracking bootstrap?"
@@ -8567,6 +8649,9 @@ msgstr ""
 
 #, c++-format
 msgid "{} assessment failed with an unknown exception."
+msgstr ""
+
+msgid "Prepared recipe policy work requires interactive review."
 msgstr ""
 
 msgid "Cross-source state changed after confirmation; rerun required. No package mutation was attempted."
@@ -9154,7 +9239,7 @@ msgid "User config error: '{}': section '{}' (line {}, column {}): expected tabl
 msgstr ""
 
 #, c++-format
-msgid "User config error: '{}': section '{}', key '{}' (line {}, column {}): unknown key; accepted keys: {}, {}"
+msgid "User config error: '{}': section '{}', key '{}' (line {}, column {}): unknown key; accepted keys: {}, {}, {}"
 msgstr ""
 
 #, c++-format

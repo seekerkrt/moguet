@@ -3099,6 +3099,8 @@ void test_production_work_item_outcome_shape_matrix() {
         ReviewedSourcePublicationStatus::Published;
     unknown_revision_provenance.reviewed_outcome =
         ProductionReviewedSourceOutcome::InitialFullReview;
+    unknown_revision_provenance.stored_acceptance_origin = ReviewedSourceAcceptanceOrigin::Manual;
+    unknown_revision_provenance.invocation_acceptance_origin = ReviewedSourceAcceptanceOrigin::Manual;
     unknown_revision_provenance.reviewed_state_generation = 1;
     expect(
         validate_production_source_build_work_item_outcome(
@@ -3124,6 +3126,7 @@ void test_production_work_item_outcome_shape_matrix() {
         .reviewed_state_generation = 1;
     contradictory_publication.production_outcome->source_provenance
         .reviewed_outcome = ProductionReviewedSourceOutcome::AlreadyReviewed;
+    contradictory_publication.production_outcome->source_provenance.invocation_acceptance_origin.reset();
     contradictory_publication.production_outcome->source_provenance
         .publication_status = ReviewedSourcePublicationStatus::Published;
     expect(

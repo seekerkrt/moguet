@@ -59,6 +59,8 @@
     "--recursive": "Resolve dependencies recursively",
     "--devel": "Request Git revision tracking in addition to AUR package-version updates; explicit CLI overrides config, default OFF",
     "--no-devel": "Disable Git revision tracking for this invocation, overriding config",
+    "--auto-accept-upstream": "Accept eligible canonical AUR recipe forward updates after complete review display for this invocation",
+    "--no-auto-accept-upstream": "Disable policy acceptance of canonical AUR recipe updates for this invocation, overriding config",
     "--use-patches": "Explicitly select saved recipe patches for build --local; requires metadata evaluation consent"
   }
 }

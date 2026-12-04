@@ -262,6 +262,32 @@ def tracking_scenarios():
     return cases
 
 
+def reviewed_policy_scenarios():
+    positive = "--auto-accept-upstream"
+    negative = "--no-auto-accept-upstream"
+    both = {positive, negative}
+    for prefix in ([], ["build", "pkg"], ["build", "--rmdeps", "pkg"], ["-S", "pkg"],
+                   ["-S", "--needed", "pkg", "pkg2"], ["--aur", "-S", "pkg"],
+                   ["-S", "--select", "query"], ["-S", "--aur", "--select", "query"],
+                   ["upgrade"], ["upgrade-aur"], ["upgrade-all"], ["-Su"], ["-Syu", "--needed"]):
+        yield prefix + ["--"], both
+    for prefix in (["build", "--local", "dir"], ["--local", "build", "dir"],
+                   ["--repo", "-S", "pkg"], ["-S", "--select", "--repo", "query"],
+                   ["-S", "--select", "query", "extra"], ["-S", "--unknown", "pkg"],
+                   ["-Su", "--repo"], ["-Syu", "pkg"], ["-Syu", "--aur"],
+                   ["-Sy", "pkg"], ["-Syu", "--config", "alternate"],
+                   ["-S", "--config", positive, "pkg"], ["-S", "pkg", "--"],
+                   ["--dry-run", "-S", "pkg"], ["build", "--dry-run", "pkg"],
+                   ["upgrade-aur", "--dry-run"], ["plan", "pkg"], ["deps", "pkg"],
+                   ["fetch", "pkg"], ["-Qua"], ["-R", "pkg"], ["--help"], ["--version"]):
+        yield prefix + ["--"], set()
+    for option in ("--nodiff", "--noconfirm"):
+        yield ["-S", option, "pkg", "--"], {negative}
+        yield [option, "upgrade-all", "--"], {negative}
+    yield [positive, "build", "pkg", "--"], {positive}
+    yield ["build", "pkg", negative, "--"], {negative}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--adapters", type=Path, help="existing bound adapters for staged proof")
@@ -373,6 +399,14 @@ for name in names:
                 assert observed == expected, (shell, label, actual, expected)
                 record("tracking", label, args, expected, 0, actual)
             print(f"{shell}: {len(tracking_scenarios())} tracking semantic prefixes PASS")
+            for args, expected in reviewed_policy_scenarios():
+                label = " ".join(args)
+                calls.write_text("")
+                actual = run(shell, adapter, args, "ok", env)
+                assert not calls.read_text(), (shell, label, "recipe policy completion invoked provider")
+                observed = set(actual).intersection({"--auto-accept-upstream", "--no-auto-accept-upstream"})
+                assert observed == expected, (shell, label, actual, expected)
+                record("reviewed-policy", label, args, expected, 0, actual)
             for label, args, expected in lexical_cases:
                 calls.write_text("")
                 actual = run(shell, adapter, args, "ok", env)

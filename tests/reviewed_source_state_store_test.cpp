@@ -823,7 +823,7 @@ void test_future_schema_is_not_overwritten() {
         "Seed publication failed.");
 
     const fs::path origin = origin_path(state.package_base());
-    const std::string future = "schema_version = 2\nnext_field = true\n";
+    const std::string future = "schema_version = 3\nnext_field = true\n";
     write_bytes(origin, future, 0600);
 
     const auto read_future = require_arm<ReviewedSourceStateStoreRead>(
@@ -1199,7 +1199,7 @@ void test_future_schema_boundary_preserves_future_bytes() {
     const auto published = require_arm<ReviewedSourceStateStorePublished>(
         publish_reviewed_source_state(first, std::nullopt),
         "Seed publication failed.");
-    const std::string future = "schema_version = 2\nnext_field = true\n";
+    const std::string future = "schema_version = 3\nnext_field = true\n";
     OccupyingPublication occupier{future};
     OccupyingPublication::instance = &occupier;
     run_reviewed_source_state_store_race_once_for_test(
@@ -1410,7 +1410,7 @@ void test_publication_boundary_same_inode_future_rewrite_is_not_downgraded() {
         "Seed publication failed.");
     const fs::path origin = origin_path(first.package_base());
     const FileIdentity original_identity = file_identity(origin);
-    const std::string future = "schema_version = 2\nnext_field = true\n";
+    const std::string future = "schema_version = 3\nnext_field = true\n";
     RewritingCurrentInPlace rewriter{future};
     RewritingCurrentInPlace::instance = &rewriter;
     run_reviewed_source_state_store_race_once_for_test(
@@ -1460,7 +1460,7 @@ void test_internal_temp_is_not_authoritative() {
         reviewed_source_state_store_entry_path(state.package_base());
     write_bytes(
         package_dir / "-.moguet-reviewed-source-999-1",
-        "schema_version = 2\nstale_temp = true\n", 0600);
+        "schema_version = 3\nstale_temp = true\n", 0600);
     const auto current = require_arm<ReviewedSourceStateStoreRead>(
         read_reviewed_source_state(state.package_base()),
         "Lookup with leftover temp failed.");
@@ -1906,7 +1906,7 @@ void test_future_orphan_successor_is_fail_closed() {
         reviewed_source_state_store_entry_path(first.package_base());
     const std::string future_leaf = reviewed_source_state_store_successor_leaf(
         2, other, published.observed.raw_contents);
-    const std::string future = "schema_version = 2\nnext_field = true\n";
+    const std::string future = "schema_version = 3\nnext_field = true\n";
     write_bytes(package_dir / future_leaf, future, 0600);
     const auto result = read_reviewed_source_state(first.package_base());
     require(is_unsafe_history(result),
@@ -2287,7 +2287,7 @@ PlantedEntry make_planted_entry(
                 reviewed_source_state_store_successor_leaf(
                     4, other,
                     fixture.published_third->observed.raw_contents),
-                "schema_version = 2\nnext_field = true\n"};
+                "schema_version = 3\nnext_field = true\n"};
         }
         case PlantedEntryKind::UnrecognizedManagedEntry:
             break;

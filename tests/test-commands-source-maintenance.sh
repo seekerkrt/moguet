@@ -1281,7 +1281,7 @@ chmod 700 \
     "$XDG_STATE_HOME/moguet/reviewed-sources/aur" \
     "$reviewed_state_package_dir"
 reviewed_state_file=$reviewed_state_package_dir/1.toml
-printf '%s\n' 'schema_version = 2' > "$reviewed_state_file"
+printf '%s\n' 'schema_version = 3' > "$reviewed_state_file"
 chmod 600 "$reviewed_state_file"
 reviewed_state_before=$case_dir/reviewed-state-before
 cp "$reviewed_state_file" "$reviewed_state_before"
@@ -1313,12 +1313,15 @@ assert_contains "clean-root" "$request_log"
 # A non-fatal remote AUR dependency continues through cache activation,
 # dependency installation, and then the local root build.
 setup_case build-local-aur-dependency-before-root
+printf 'schema_version=1\n[review]\nauto_accept_upstream=true\n' > "$config_file"
 local_root=$case_dir/local-source
 prepare_local_source_root "$local_root" local-app local-app clean-root
 export MOGUET_TEST_MAKEPKG_LOCAL_PACKAGE_BASE=local-app
 export MOGUET_TEST_MAKEPKG_ARTIFACT_IDENTITIES='clean-root|clean-root|1.0-1
 local-app|local-app|1.0-1'
 run_ok --noedit --noconfirm build --local "$local_root"
+assert_not_contains "Accepting the displayed recipe" "$output_file"
+assert_not_contains "auto-accept-upstream" "$command_log"
 if [ ! -d "$cache_root" ] || [ -L "$cache_root" ]; then
     echo "non-fatal local dependency route did not activate its cache root" >&2
     exit 1
@@ -2809,7 +2812,8 @@ setup_upgrade_transition_case \
     https://gitlab.archlinux.org/archlinux/packaging/packages/clean-root.git
 export MOGUET_TEST_PACMAN_REPO_PACKAGES=$upgrade_package
 run_upgrade_ok --noedit --nodiff --noconfirm \
-    --build-mode=rebuild --rebuild upgrade
+    --build-mode=rebuild --rebuild --no-auto-accept-upstream upgrade
+assert_contains "No canonical AUR recipe updates were selected for execution." "$output_file"
 assert_command "sudo pacman -Syu --noconfirm"
 assert_command_count "makepkg -sc --noconfirm -f" 1
 assert_command_absent "sudo pacman -Syu --noconfirm -f"

@@ -20,6 +20,7 @@
 namespace {
 #ifdef MOGUET_ENABLE_AUR_UPDATE_EXECUTION_RUNNER_TEST_HOOKS
 AurUpdateNonBootstrapExecutionTestHook g_non_bootstrap_execution_hook;
+AurUpdateReviewFenceTestHook g_review_fence_hook;
 #endif
 
 constexpr std::string_view AUR_SERVICE_NAME = "AUR";
@@ -749,6 +750,7 @@ execute_prepared_aur_update_source_build_invocation(
     PreparedProductionSourceBuildInvocation& production_invocation =
         invocation.production_invocation_;
     require_valid_prepared_invocation(invocation, production_invocation);
+    production_invocation.require_matching_review_policy(config);
     const std::vector<AurUpdatePreparedWorkItemAttribution>& attributions =
         invocation.work_item_attributions();
 
@@ -841,6 +843,30 @@ execute_prepared_aur_update_source_build_invocation(
     if(provider_invocation.work_items.empty()) return result;
     // choice/static preflight完了後、高コストなpackage transactionより先に
     // shared cache capabilityを確定する。
+    // The bootstrap answers are already owned by result. Preserve them even
+    // when interaction expires before the first source item can be dispatched.
+    const auto may_start = [&](AurUpdateInvocationExecutionPhase phase) {
+#ifdef MOGUET_ENABLE_AUR_UPDATE_EXECUTION_RUNNER_TEST_HOOKS
+        if(g_review_fence_hook) g_review_fence_hook(phase);
+#endif
+        try {
+            production_invocation.require_matching_review_policy(config);
+            return true;
+        } catch(const std::logic_error& error) {
+            result.phase = phase;
+            result.status = AurUpdateInvocationExecutionStatus::BlockedByReviewPolicy;
+            result.review_policy_diagnostic = error.what();
+            if(!provider_invocation.selected_repository_providers.empty()) {
+                auto& providers = result.selected_repository_provider_transaction;
+                providers.status = SelectedRepositoryProviderTransactionStatus::BlockedBeforeExecution;
+                providers.selected_providers = provider_invocation.selected_repository_providers;
+                providers.diagnostic = error.what();
+            }
+            return false;
+        }
+    };
+    if(!may_start(AurUpdateInvocationExecutionPhase::BeforeCacheActivation)) return result;
+    provider_invocation.require_matching_patches();
     activate_production_source_build_cache(production_invocation);
     // The filtered invocation shares the retained validated state, including
     // its descriptor identity; a pathname cannot recreate this authority.
@@ -850,6 +876,7 @@ execute_prepared_aur_update_source_build_invocation(
 
     // POLICY(#272): source executionより前にexact provider transactionを
     // invocation全体で1回だけ行う。
+    if(!may_start(AurUpdateInvocationExecutionPhase::BeforeProviderTransaction)) return result;
     result.selected_repository_provider_transaction =
         execute_selected_repository_provider_transaction(
             provider_invocation, config);
@@ -1120,6 +1147,10 @@ const char* AurUpdateExecutionCancelled::what() const noexcept {
 }
 
 #ifdef MOGUET_ENABLE_AUR_UPDATE_EXECUTION_RUNNER_TEST_HOOKS
+void set_aur_update_review_fence_test_hook(AurUpdateReviewFenceTestHook hook) {
+    g_review_fence_hook = std::move(hook);
+}
+
 void set_aur_update_non_bootstrap_execution_test_hook(AurUpdateNonBootstrapExecutionTestHook hook) {
     g_non_bootstrap_execution_hook = std::move(hook);
 }

@@ -73,6 +73,8 @@ ProductionSourceBuildStagedOutcome reviewed_staged_outcome(
         ReviewedSourcePublicationStatus::Published;
     provenance.reviewed_outcome =
         ProductionReviewedSourceOutcome::UpdateReview;
+    provenance.stored_acceptance_origin = ReviewedSourceAcceptanceOrigin::Manual;
+    provenance.invocation_acceptance_origin = ReviewedSourceAcceptanceOrigin::Manual;
     provenance.reviewed_state_generation = 9;
     return ProductionSourceBuildStagedOutcome{
         std::move(provenance), build_outcome, install_outcome};

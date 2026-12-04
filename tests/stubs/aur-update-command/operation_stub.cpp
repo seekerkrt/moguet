@@ -98,6 +98,9 @@ ProductionSourceBuildProvenance reviewed_source_provenance(
             "2222222222222222222222222222222222222222");
     provenance.publication_status = publication_status;
     provenance.reviewed_outcome = outcome;
+    provenance.stored_acceptance_origin = ReviewedSourceAcceptanceOrigin::Manual;
+    if(outcome != ProductionReviewedSourceOutcome::AlreadyReviewed)
+        provenance.invocation_acceptance_origin = ReviewedSourceAcceptanceOrigin::Manual;
     provenance.reviewed_state_generation = generation;
     return provenance;
 }

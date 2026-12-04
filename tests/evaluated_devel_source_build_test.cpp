@@ -3197,6 +3197,7 @@ void test_reviewed_devel_execution_bridge(bool normal = false, const std::string
                                              "cleanup-failure", "retirement-failure", "no-allocation", "registered-different", "registered-same", "registered-unknown", "registered-check", "registered-unsupported",
                                              "outer-singular-publication-failure", "outer-singular-publication-unknown", "outer-singular-cleanup-failure", "outer-singular-no-allocation",
                                              "outer-set-publication-failure", "outer-set-publication-unknown", "outer-set-cleanup-failure", "outer-set-no-allocation"};
+    if(!bootstrap) bridge_cases.emplace_back("policy-record");
     if(normal && !bootstrap) bridge_cases.emplace_back("exact-version-intent");
     if(normal && !bootstrap)
         for(const auto* mode : {"registered-version-comparison-unavailable", "registered-non-aur-foreign", "registered-metadata-unavailable"})
@@ -3981,7 +3982,7 @@ done
             script(bin / "pacman-conf", "#!/bin/sh\nif [ \"$1\" = --repo-list ]; then printf 'core\\n'; else printf 'RootDir = /\\nDBPath = %s\\n' \"$MOGUET_TEST_PACKAGE_METADATA_DB_PATH\"; fi\n");
             const std::string system_update_option = ordinary_version_split && mode == "su" ? "-Su" : "-Syu";
             script(bin / "sudo", "#!/bin/sh\ncase \"$*\" in 'pacman " + system_update_option + "'|'pacman " + system_update_option + " --noconfirm') ;; *) exit 99 ;; esac\nprintf '%s\\n' \"$*\" >> \"$MOGUET_TEST_COMMAND_LOG\"\n");
-            const bool provider_case = mode.starts_with("provider-");
+            const bool provider_case = mode.starts_with("provider-") || mode == "before-provider";
             if(provider_case) {
                 script(bin / "sudo", "#!/bin/sh\ncase \"$*\" in 'pacman -Syu') ;; 'pacman -S --asdeps --needed -- core/anchor') ;; *) exit 99 ;; esac\nprintf '%s\\n' \"$*\" >> \"$MOGUET_TEST_COMMAND_LOG\"\n" +
                                          std::string(mode == "provider-failure" ? "[ \"$2\" != -S ] || exit 42\n" : ""));
@@ -4141,7 +4142,8 @@ done
                 if(mode == "unsafe") write_file(p_directory / "unexpected", "unsafe history");
             }
 
-            const bool decisions_only = multi && (mode == "decisions" || mode == "decision-cancel" || mode == "all-decline");
+            const bool fence_case = mode == "before-cache" || mode == "before-provider";
+            const bool decisions_only = multi && (fence_case || mode == "decisions" || mode == "decision-cancel" || mode == "all-decline");
             const std::string first_name = decisions_only ? "bootstrap-a-git" : "bootstrap-a";
             const std::string last_name = decisions_only ? "zz-bootstrap-c-git" : "zz-bootstrap-c";
             const auto write_sidecar = [&](const std::string& name, const std::string& version) {
@@ -4232,6 +4234,21 @@ done
                         return metadata; }});
             }
             AppConfig config;
+            int saved_terminal = -1;
+            unsigned fence_calls = 0;
+            if(fence_case) {
+                configure_reviewed_source_policy_for_test(config, ReviewedSourcePolicyInvocation::Origin::Configuration);
+                set_aur_update_review_fence_test_hook([&](AurUpdateInvocationExecutionPhase phase) {
+                    ++fence_calls;
+                    if((mode == "before-cache") == (phase == AurUpdateInvocationExecutionPhase::BeforeCacheActivation)) {
+                        require(isatty(STDIN_FILENO) == 1, "fixture reached policy fence without live PTY");
+                        saved_terminal = dup(STDIN_FILENO);
+                        int empty = open("/dev/null", O_RDONLY | O_CLOEXEC);
+                        require(saved_terminal >= 0 && empty >= 0 && dup2(empty, STDIN_FILENO) >= 0 && close(empty) == 0 && !isatty(STDIN_FILENO),
+                                "fixture did not lose live PTY");
+                    }
+                });
+            }
             config.user_config.updates.devel = true;
             config.user_config.review.diff = mode == "diff-skip" ? ReviewPolicy::Skip : ReviewPolicy::Prompt;
             if(mode == "patch-selection") {
@@ -4350,7 +4367,11 @@ done
                 return capture_bounded_explicit_process_output_raw(invocation, policy);
             };
             set_recipe_acquisition_test_hooks(std::move(acquisition_hooks));
-            auto result = execute_prepared_system_aur_update_operation(prepare_system_aur_update_operation(std::move(*request)), config);
+            auto result = execute_prepared_system_aur_update_operation(prepare_system_aur_update_operation(std::move(*request), config), config);
+            if(fence_case) {
+                set_aur_update_review_fence_test_hook({});
+                require(saved_terminal >= 0 && dup2(saved_terminal, STDIN_FILENO) >= 0 && close(saved_terminal) == 0, "bootstrap fixture failed to reach or restore its fence");
+            }
             require(result.repository.status == SystemAurUpdateRepositoryPhaseStatus::Completed, "fixture repository phase did not complete");
             if(!result.aur.operation_result && result.aur.diagnostic) std::cerr << *result.aur.diagnostic << '\n';
             require(result.aur.operation_result.has_value(), "bootstrap lost filtered result");
@@ -4934,7 +4955,28 @@ done
                 require(filtered.execution && sidecar_calls.empty() && build_entries == 0 && execute_calls == 0, "decision fixture performed package mutation");
                 const auto& items = filtered.execution->work_item_results;
                 require(items.size() == 3, "multiple bootstrap candidates lost ordering");
-                if(mode == "all-decline") {
+                if(fence_case) {
+                    std::ifstream command_stream(commands);
+                    const std::string dispatched((std::istreambuf_iterator<char>(command_stream)), {});
+                    require(dispatched == "pacman -Syu\n", "unexpected dispatch before stopped bootstrap source work: " + dispatched);
+                    require(fence_calls == (mode == "before-cache" ? 1u : 2u) &&
+                                filtered.execution->phase == (mode == "before-cache" ? AurUpdateInvocationExecutionPhase::BeforeCacheActivation : AurUpdateInvocationExecutionPhase::BeforeProviderTransaction) &&
+                                filtered.execution->status == AurUpdateInvocationExecutionStatus::BlockedByReviewPolicy &&
+                                filtered.reduced_operation_result.status == AurUpdateOperationStatus::BlockedBeforeExecution &&
+                                filtered.reduced_operation_result.review_policy_diagnostic == "Prepared recipe policy work requires interactive review." &&
+                                result.stopped_phase == SystemAurUpdateOperationPhase::AurExecution &&
+                                targets[0].status == AurUpdateOperationTargetStatus::NotAttempted && targets[1].status == AurUpdateOperationTargetStatus::Skipped && targets[2].status == AurUpdateOperationTargetStatus::NotAttempted &&
+                                items[0].bootstrap_decision && items[1].bootstrap_decision && items[2].bootstrap_decision &&
+                                targets[0].bootstrap_decision && targets[1].bootstrap_decision && targets[2].bootstrap_decision &&
+                                targets[0].bootstrap_decision->state == items[0].bootstrap_decision->state && targets[1].bootstrap_decision->state == items[1].bootstrap_decision->state &&
+                                targets[2].bootstrap_decision->state == items[2].bootstrap_decision->state &&
+                                items[0].bootstrap_decision->state == AurUpdateBootstrapDecisionState::Accepted && items[1].bootstrap_decision->state == AurUpdateBootstrapDecisionState::Declined &&
+                                items[2].bootstrap_decision->state == AurUpdateBootstrapDecisionState::Accepted &&
+                                filtered.execution->selected_repository_provider_transaction.status == (mode == "before-cache" ? SelectedRepositoryProviderTransactionStatus::NotRequired : SelectedRepositoryProviderTransactionStatus::BlockedBeforeExecution) &&
+                                !filtered.execution->selected_repository_provider_transaction.command_exit_status,
+                            "pre-source policy stop lost decisions, remaining work, phase or provider result");
+                    std::cout << mode << ": accepted/declined/accepted; system dispatch=1, source/install/provider dispatch=0; retained filtered result\n";
+                } else if(mode == "all-decline") {
                     require(result.is_success(), "all-decline did not complete with attention");
                     for(const auto& item : targets)
                         require(item.status == AurUpdateOperationTargetStatus::Skipped, "all-decline was not a typed skip");
@@ -5455,6 +5497,54 @@ done
         if(mode == "artifact-mismatch") {
             intent.request.package_name = "wrong-child";
             intent.required_targets[0].package_name = "wrong-child";
+        }
+        if(mode == "policy-record") {
+            const auto& base = *intent.request.aur_review_identity;
+            const auto seed = publish_reviewed_source_state(ReviewedSourceState::make(base, SourceRevisionIdentity::git_commit(std::string(40, 'a'))), std::nullopt);
+            const auto policy = ReviewedSourceState::make_v2(base, SourceRevisionIdentity::git_commit(fixture.recipe_oid()), ReviewedSourceAcceptanceOrigin::PolicyConfig);
+            const auto saved = publish_reviewed_source_state(policy, std::get<ReviewedSourceStateStorePublished>(seed).observed);
+            require(std::holds_alternative<ReviewedSourceStateStorePublished>(saved), "Cannot seed policy R.");
+            auto pin = fixture.execution_pin();
+            require(!pin.invocation_acceptance_origin() && !pin.has_manual_acceptance(), "Policy Already invented a manual receipt.");
+            ReviewedProductionSourceExecution selected =
+#ifdef MOGUET_TEST_NORMAL_REVIEWED_DEVEL_EXECUTION
+                normal ? select_normal_reviewed_source_execution(fixture.execution_checkout(), std::move(pin), ProductionReviewedSourceOutcome::AlreadyReviewed, std::nullopt, &intent) :
+#endif
+                       prepare_reviewed_production_source_execution(ReviewedProductionExecutionChoice::AuthoritativeDevel,
+                                                                    fixture.execution_checkout(), std::move(pin), ProductionReviewedSourceOutcome::AlreadyReviewed, std::nullopt, intent);
+            const auto* rejected = std::get_if<ReviewedDevelSourceBuildRejected>(&selected);
+            require(rejected && rejected->issue == Issue::ManualAcceptanceRequired &&
+                        build_entries == 0 && prepare_calls == 0 && execute_calls == 0,
+                    "Stored policy R authorized devel execution or silent fallback.");
+            fixture.require_no_provenance_publication();
+#ifdef MOGUET_TEST_NORMAL_REVIEWED_DEVEL_EXECUTION
+            if(normal) {
+                const auto historical = std::get<ReviewedSourceStateStorePublished>(saved).observed;
+                std::istringstream answers("yes\n");
+                auto* previous = std::cin.rdbuf(answers.rdbuf());
+                SourceBuildExecutionResult result;
+                try {
+                    result = fixture.normal_execution(intent);
+                } catch(...) {
+                    std::cin.rdbuf(previous);
+                    throw;
+                }
+                std::cin.rdbuf(previous);
+                require(result.devel_execution && result.devel_execution->complete && result.devel_execution->owner &&
+                            result.devel_execution->owner->source_provenance().invocation_acceptance_origin == ReviewedSourceAcceptanceOrigin::Manual &&
+                            result.devel_execution->owner->source_provenance().stored_acceptance_origin == ReviewedSourceAcceptanceOrigin::PolicyConfig &&
+                            build_entries == 1 && execute_calls == 1 && g_bridge_publication_entries == 1,
+                        "Full manual replay did not authorize the selected devel child");
+                const auto r = std::get<ReviewedSourceStateStoreRead>(read_reviewed_source_state(base));
+                const auto p = std::get<DevelBuildProvenanceStoreLoaded>(read_devel_build_provenance(base));
+                const auto& binding = p.provenance.reviewed_source_binding();
+                require(r.observed == historical && binding.generation().value() == historical.generation &&
+                            binding.document_digest().value() == xdg_generation_store_raw_contents_sha256(historical.raw_contents),
+                        "First devel provenance failed to bind the unchanged policy record");
+                std::cout << "S698 authoritative selected child / same policy R / manual full review / first P bound to original digest PASS\n";
+            }
+#endif
+            continue;
         }
 #ifdef MOGUET_TEST_NORMAL_REVIEWED_DEVEL_EXECUTION
         if(normal && mode == "exact-version-intent") {

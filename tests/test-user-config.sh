@@ -39,8 +39,8 @@ assert_contains() {
 
 assert_config_field_count() {
     file=$1
-    if [ "$(wc -l < "$file")" -ne 5 ]; then
-        echo "UserConfig output did not contain exactly five fields" >&2
+    if [ "$(wc -l < "$file")" -ne 6 ]; then
+        echo "UserConfig output did not contain exactly six fields" >&2
         cat "$file" >&2
         exit 1
     fi
@@ -56,6 +56,7 @@ assert_config() {
     assert_line "REVIEW_DIFF=$diff" "$file"
     assert_line "BUILD_MODE=$mode" "$file"
     assert_line "UPDATES_DEVEL=${5:-false}" "$file"
+    assert_line "AUTO_ACCEPT_UPSTREAM=${6:-false}" "$file"
     assert_config_field_count "$file"
 }
 
@@ -111,6 +112,9 @@ canonical_sample_expected=$tmp_dir/canonical-sample.expected
     printf '%s\n' '[review]'
     printf '%s\n' 'pkgbuild = "prompt"'
     printf '%s\n' 'diff = "prompt"'
+    printf '%s\n' '# Accept eligible forward AUR recipe updates after complete interactive display.'
+    printf '%s\n' '# Remove this key entirely before using an older binary, even when false.'
+    printf '%s\n' 'auto_accept_upstream = false'
     printf '%s\n' ''
     printf '%s\n' '[build]'
     printf '%s\n' 'mode = "normal"'
@@ -504,5 +508,15 @@ printf 'schema_version = 1\n[updates]\nunexpected = true\n' > "$tmp_dir/updates-
 assert_failure "$output" "$tmp_dir/updates-unknown.toml" "section 'updates', key 'unexpected'" "accepted key: devel"
 printf 'schema_version = 1\nupdates = false\n' > "$tmp_dir/updates-type.toml"
 assert_failure "$output" "$tmp_dir/updates-type.toml" "section 'updates'" "expected table"
+
+for value in true false; do
+    printf 'schema_version=1\n[review]\nauto_accept_upstream=%s\n' "$value" > "$tmp_dir/recipe.toml"
+    run_ok "$output" load "$tmp_dir/recipe.toml"
+    assert_config "$output" prompt prompt normal false "$value"
+done
+for value in '"false"' 0 '[true]' '{ enabled = false }'; do
+    printf 'schema_version=1\n[review]\nauto_accept_upstream=%s\n' "$value" > "$tmp_dir/recipe.toml"
+    assert_failure "$output" "$tmp_dir/recipe.toml" "review.auto_accept_upstream" "expected boolean"
+done
 
 echo "user_config tests passed"

@@ -1,4 +1,5 @@
 #include "reviewed_source_state_store.hpp"
+#include "reviewed_source_pinned_build.hpp"
 
 #include <new>
 #include <stdexcept>
@@ -116,7 +117,7 @@ ReviewedSourceStateStorePublishResult publish_state(
     const ReviewedSourceState& next_state,
     const std::optional<ReviewedSourceStateObservedRecord>&
         expected_observed) {
-    if(next_state.schema_version() != reviewed_source_state_schema_version) {
+    if(next_state.schema_version() != 1 && next_state.schema_version() != reviewed_source_state_schema_version) {
         throw std::invalid_argument(
             "Reviewed source state store cannot publish a non-current schema.");
     }
@@ -157,7 +158,7 @@ ReviewedSourceStateStorePublishResult publish_state(
 
 } // namespace
 
-ReviewedSourceStateStorePublishResult publish_reviewed_source_state(
+ReviewedSourceStateStorePublishResult ReviewedSourceStateStoreWriter::publish(
     const ReviewedSourceState& next_state,
     const std::optional<ReviewedSourceStateObservedRecord>& expected_observed) {
     static_assert(std::is_nothrow_move_constructible_v<ReviewedSourceStateStorePublishResult>);
@@ -171,6 +172,13 @@ ReviewedSourceStateStorePublishResult publish_reviewed_source_state(
             ReviewedSourceStateStoreFailureKind::ResourceFailure, {}, std::nullopt, std::nullopt, std::nullopt};
     }
 }
+
+#if defined(MOGUET_ENABLE_REVIEWED_SOURCE_STATE_STORE_TEST_HOOKS) || defined(MOGUET_ENABLE_DEVEL_PACKAGE_ASSESSMENT_TEST_HOOKS)
+ReviewedSourceStateStorePublishResult publish_reviewed_source_state(
+    const ReviewedSourceState& state, const std::optional<ReviewedSourceStateObservedRecord>& expected) {
+    return ReviewedSourceStateStoreWriter::publish(state, expected);
+}
+#endif
 
 #ifdef MOGUET_ENABLE_REVIEWED_SOURCE_STATE_STORE_TEST_HOOKS
 void fail_next_reviewed_source_state_store_operation_for_test(

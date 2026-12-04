@@ -848,12 +848,12 @@ are examples. Plain one-off builds keep their existing value contract.
 
 ### Reviewed AUR source workflow
 
-For an AUR Git source build, Moguet keeps the last explicitly accepted exact
+For an AUR Git source build, Moguet keeps the last accepted exact
 upstream commit for each PackageBase in persistent XDG state. After fetch or
 clone, it pins one exact target commit. With no reviewed state—including an
 existing cache created before this workflow—the first affected PackageBase
 gets a full tracked-file review. A later target is reviewed from the previous
-reviewed revision; the same target needs no new prompt or state write. The explicit devel
+reviewed revision; an ordinary build reuses the same target without a new prompt or state write. The explicit devel
 tracking bootstrap described above always requires a full review, including the same target. If the
 old commit object is unavailable, Moguet presents a full rebaseline review
 instead of falling back to the cache checkout. Invalid, corrupted, or
@@ -867,9 +867,30 @@ units, helper scripts, local source/config files, binary changes, and other
 tracked content remain visible. `.SRCINFO` stays visible as lower-priority
 generated metadata and is not a substitute for source review.
 
-`--diff` selects the reviewed-source prompt policy, but only an explicit
-interactive `y` or `yes` after a complete review advances the stored revision.
-`--nodiff`, a review decline, `--noconfirm`, or non-TTY input may retain the
+By default, only an explicit interactive `y` or `yes` after a complete review advances the stored revision.
+With `--auto-accept-upstream`, an ordinary forward update from a valid baseline to a different exact
+AUR recipe commit can advance it without reading an answer. Moguet displays the entire review,
+flushes it, then prints and flushes a notice identifying the policy and revision. The acceptance is
+recorded as `policy_cli` or `policy_config`. Initial/full review, divergent history, rebaseline/rebind,
+and all authoritative devel builds require manual acceptance. When a manual-only route encounters
+a policy-accepted record at the same target, it shows the full review again. Provider and root
+selection, editing, build mode, patch and metadata decisions, upstream application snapshots,
+submodule closure, install and removal keep their own confirmations.
+
+Eligible commands are remote `build`, supported targeted `-S` installs (Auto, `--aur`, or `--select`),
+`upgrade` for registered AUR sources, `upgrade-aur`, `upgrade-all`, and exact target-less Auto `-Su` /
+`-Syu`. An AUR root and each canonical AUR dependency produced by the existing source plan need their own eligible review, including
+on supported cleanup routes. An official root alone does not start AUR dependency resolution. Mixed plans apply the policy only to eligible AUR work. A standalone
+remote build or targeted install that resolves entirely to official packages rejects either explicit
+flag before the first package transaction. A composite upgrade with no eligible work can still
+succeed. Both flags are usage errors on `build --local` (including its AUR dependencies), `--repo`,
+inspection, plan, deps, fetch, dry-run, information-only queries such as `-Qua`, delegated pacman
+operations, help/version, and unsupported forms. A configured opt-in alone leaves those routes usable.
+
+On a supported invocation, an enabled policy requires interactive stdin, diff display and normal
+confirmation. Non-TTY stdin, `--noconfirm` or effective diff skip exits 1 before logging, cloning or
+a package transaction, including the first phase of a composite upgrade. Use `--diff` to override a
+configured skip, or disable the policy for the invocation. With the policy off, `--nodiff`, a review decline, `--noconfirm`, or non-TTY input may retain the
 existing compatibility build behavior, but they do not advance reviewed
 state. Cancellation, EOF, input failure, an unsupported review, and unsafe or
 future state stop without advancing it.
@@ -1114,6 +1135,9 @@ schema_version = 1
 [review]
 pkgbuild = "prompt"
 diff = "prompt"
+# Accept eligible forward AUR recipe updates after complete interactive display.
+# Remove this key entirely before using an older binary, even when false.
+auto_accept_upstream = false
 
 [build]
 mode = "normal"
@@ -1132,7 +1156,20 @@ built-in defaults -> user config -> CLI override
 ```
 
 The canonical CLI overrides are `--edit` / `--noedit`, `--diff` /
-`--nodiff`, `--build-mode=normal|rebuild|clean`, and `--devel` / `--no-devel`.
+`--nodiff`, `--build-mode=normal|rebuild|clean`, `--devel` / `--no-devel`, and
+`--auto-accept-upstream` / `--no-auto-accept-upstream`. The latter pair overrides
+the `auto_accept_upstream` key in `[review]` for one invocation. This key accepts only TOML
+booleans, defaults to false, and is validated even with the negative override. Repeating the same flag is
+allowed. Combining the two signs in either order or attaching a value is a usage error. A pacman
+option argument or operand after `--` remains data. Moguet consumes both flags before invoking
+pacman or makepkg.
+
+Before downgrading, remove the entire `auto_accept_upstream` key from the config. Even `false` is
+an unknown key to the old parser. Old readers reject v2 reviewed-source state. Explicit manual recovery
+of a damaged tip of unknown version can also write v2 without a policy acceptance. Preserve the
+original state and use a compatible binary with it. If an old binary is essential, give only that
+invocation a separate, private `XDG_STATE_HOME` and establish its manual baselines from scratch.
+
 `updates.devel` is a strict TOML boolean (`true` / `false`); quoted strings such
 as `"true"` and numeric values are rejected. `--rebuild` and
 `--cleanbuild` are compatibility aliases for the corresponding build modes.

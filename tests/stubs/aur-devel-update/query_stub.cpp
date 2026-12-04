@@ -1,6 +1,36 @@
 #include "aur_devel_update.hpp"
 #include <cstdlib>
 #include <fstream>
+#ifdef MOGUET_ENABLE_REGISTERED_PATCH_PREFLIGHT_TEST_BARRIER
+#include "system_source_upgrade.hpp"
+#include <fcntl.h>
+#include <unistd.h>
+#include <iostream>
+namespace {
+bool g_registered_preparation_complete = false;
+}
+void observe_registered_execution_cache_for_test(const char* operation) {
+    if(g_registered_preparation_complete) std::cout << "Fixture execution cache call: " << operation << '\n';
+}
+void observe_registered_patch_rejection_for_test(const SystemSourceUpgradeIssue& issue) {
+    if(!std::getenv("MOGUET_TEST_REGISTERED_PATCH_PREFLIGHT_BARRIER")) return;
+    if(issue.kind != SystemSourceUpgradeIssueKind::PreparedCorrelationInconsistent ||
+       issue.impact != SystemSourceUpgradeIssueImpact::BlocksExecution || issue.phase != SystemSourceUpgradePhase::Preparation)
+        throw std::logic_error("Unexpected registered patch rejection type.");
+    std::cout << "Fixture observed prepared correlation rejection before execution.\n";
+}
+void await_registered_patch_execution_for_test() {
+    if(!std::getenv("MOGUET_TEST_REGISTERED_PATCH_PREFLIGHT_BARRIER")) return;
+    std::cout << ":: Prepared registered patch ready? [y/N] " << std::flush;
+    std::string answer;
+    if(!std::getline(std::cin, answer) || answer != "y") throw std::runtime_error("Fixture synchronization failed.");
+    g_registered_preparation_complete = true;
+    if(std::string_view(std::getenv("MOGUET_TEST_REGISTERED_PATCH_PREFLIGHT_BARRIER")) == "lose-tty") {
+        const int empty = open("/dev/null", O_RDONLY | O_CLOEXEC);
+        if(empty == -1 || dup2(empty, STDIN_FILENO) == -1 || close(empty) != 0) throw std::runtime_error("Fixture failed to replace stdin.");
+    }
+}
+#endif
 namespace {
 void record_tracking_observation() {
     if(const char* path = std::getenv("MOGUET_TEST_COMMAND_LOG")) std::ofstream(path, std::ios::app) << "tracking observation\n";

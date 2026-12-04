@@ -459,6 +459,11 @@ TrustedGitCommitResolutionResult trusted_git_resolve_remote_commit(
     const std::string& expected_remote_url,
     const std::string& branch);
 
+// Read only the regular root .SRCINFO blob of the given exact tree. Unavailable
+// or unverified syntax cannot exclude an authoritative devel execution.
+std::optional<std::string> trusted_git_review_target_srcinfo(
+    const ValidatedCachePath& checkout, const AurReviewedSourceReviewIdentity& identity);
+
 // Read commit trees only. This API does not update refs, index, working tree,
 // reviewed state, or any production source-build lifecycle.
 TrustedGitReviewedSourceProjectionResult trusted_git_project_reviewed_source(

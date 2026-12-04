@@ -52,6 +52,7 @@ source/provider_installed_state_presentation.cpp
 source/repository_query.cpp
 source/reviewed_source_production_failure.cpp
 source/reviewed_source_production_outcome.cpp
+source/reviewed_source_acceptance.cpp
 source/reviewed_source_presentation.cpp
 source/runtime_diagnostic.cpp
 source/separated_package_base_source_build.cpp

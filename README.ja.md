@@ -698,11 +698,11 @@ target-lessの`list-src`で管理します。`build <pkg> [V=K...]`はremote pac
 
 ### Reviewed AUR source workflow
 
-AUR Git source buildでは、最後に明示acceptしたexact upstream commitをPackageBaseごとの
+AUR Git source buildでは、最後に受諾したexact upstream commitをPackageBaseごとの
 persistent XDG stateとして保持します。fetch / clone後は1つのexact target commitをpinします。
 このworkflowより前から存在するcacheを含め、reviewed stateがなければ、最初に対象となる
 PackageBaseのtracked file全体をfull reviewします。後続targetはprevious reviewed revisionから
-reviewし、同じtargetなら新しいpromptもstate writeも不要です。ただし、上記の明示devel tracking
+reviewし、通常のbuildでは同じtargetなら新しいpromptもstate writeも不要です。ただし、上記の明示devel tracking
 bootstrapでは、同じtargetでもfull reviewを要求します。old commit objectが利用できない
 場合、cache checkoutへfallbackせずfull rebaseline reviewを提示します。invalid、corrupted、
 source-mismatched stateにはexplicitなfull rebind reviewが必要で、future / unsafe stateは
@@ -714,8 +714,27 @@ type changeを扱います。root `PKGBUILD`とtop-level `*.install`にはreview
 tracked contentも表示します。`.SRCINFO`はlower-priorityなgenerated metadataとして残し、
 source reviewの代用にはしません。
 
-`--diff`はreviewed-source prompt policyを選びますが、completeなreview後にinteractive
-`y` / `yes`を明示入力した場合だけ保存revisionを進めます。`--nodiff`、review decline、
+既定では、completeなreview後にinteractive `y` / `yes`を明示入力した場合だけ保存revisionを進めます。
+`--auto-accept-upstream`を使うと、有効なbaselineから別のexact commitへの通常のforward updateに限り、
+canonical AUR recipeを入力なしで受諾できます。全reviewを表示してflushし、対象revisionと受諾元の
+通知もflushした後で、`policy_cli`または`policy_config`を受諾元として記録します。初回/full、
+history divergence、rebaseline/rebind、authoritative develの全経路は手動です。手動必須の経路で同一targetの
+policy由来recordに出会った場合は、full reviewを再表示します。provider/root選択、editor、build mode、
+patchとmetadata、upstream application source、submodule closure、install、removalは各々の確認に従います。
+
+対象はremote `build`、対応するtarget付き`-S` install（Auto・`--aur`・`--select`）、
+登録済みAUR sourceの`upgrade`、`upgrade-aur`、`upgrade-all`、targetなしのexact Auto `-Su` / `-Syu`です。
+対応するcleanup経路を含め、AUR rootと既存のsource planが生成したcanonical AUR依存には各々のreviewが必要です。
+official root単独ではAUR依存の解決を開始しません。
+混在planでは適格なAUR分だけに適用します。単独のremote buildやtarget付きinstallがofficialだけに解決された
+場合、明示した正負いずれのflagも最初のpackage transaction前にエラーになります。複合upgradeに対象が
+ない場合は正常終了できます。`build --local`（そこから派生するAUR依存を含む）、`--repo`、inspection、
+plan、deps、fetch、dry-run、`-Qua`等の情報取得、pacmanへの委譲、help/version、非対応の構文では
+正負ともusage errorです。configによる有効化だけならこれらの操作も従来どおり使えます。
+
+対応invocationで有効にした場合、non-TTY stdin、`--noconfirm`、diff表示のskipは、log作成・clone・
+複合upgradeの先頭を含むpackage transactionの前にexit 1となります。configのskipは`--diff`で
+上書きできます。当回だけpolicyを解除することもできます。policyがOFFなら、`--nodiff`、review decline、
 `--noconfirm`、non-TTY inputでは既存のcompatibility build behaviorを維持し得ますが、reviewed
 stateは進めません。cancellation、EOF、input failure、unsupported review、unsafe / future stateは、
 stateを進めず停止します。
@@ -935,6 +954,9 @@ schema_version = 1
 [review]
 pkgbuild = "prompt"
 diff = "prompt"
+# Accept eligible forward AUR recipe updates after complete interactive display.
+# Remove this key entirely before using an older binary, even when false.
+auto_accept_upstream = false
 
 [build]
 mode = "normal"
@@ -953,7 +975,17 @@ built-in default -> user config -> CLI override
 ```
 
 canonical CLI overrideは`--edit` / `--noedit`、`--diff` / `--nodiff`、
-`--build-mode=normal|rebuild|clean`、`--devel` / `--no-devel`です。
+`--build-mode=normal|rebuild|clean`、`--devel` / `--no-devel`、
+`--auto-accept-upstream` / `--no-auto-accept-upstream`です。最後の2つは当回だけ
+`[review] auto_accept_upstream = false`を上書きします。値はstrict TOML boolean、既定はfalseです。
+負のflagでも不正なconfigはエラーになります。同値反復は可能で、正負の併用（順不同）と値付きflagは
+usage errorです。pacman optionが取る値と`--`以降のoperandはそのまま扱います。正規のflagは
+Moguetが消費し、pacmanやmakepkgへ渡しません。
+
+旧版へ戻す前にconfigから`auto_accept_upstream`を行ごと外してください。`false`でも旧parserには未知keyです。
+旧readerはv2のreviewed-source stateを拒否します。policyを使わなかった場合でも、版不明tipの明示的な
+手動復旧でv2が書かれることがあります。元のstateを保全して対応binaryで使用してください。旧版が必須なら、
+そのinvocationに限り別の私有`XDG_STATE_HOME`を指定し、必要なbaselineを手動で確立し直します。
 `updates.devel`はstrictなTOML boolean（`true` / `false`）で、`"true"`等のstringや
 数値は拒否します。`--rebuild`と`--cleanbuild`は対応する
 build modeのcompatibility aliasです。conflicting overrideはlast-one-winsにせず、

@@ -21,7 +21,7 @@ bool store_read_is_coherent(
            store_read.observation)) {
         return !store_read.observed.has_value();
     }
-    if(!store_read.observed.has_value()) return false;
+    if(!store_read.observed.has_value() || store_read.observed->generation == 0) return false;
 
     const ReviewedSourceStateInterpretation interpreted =
         interpret_reviewed_source_state(
@@ -127,6 +127,29 @@ ReviewedSourceExpectedStateObservation::
     ReviewedSourceExpectedStateObservation(
         ReviewedSourceStateStoreRead store_read) noexcept
     : store_read_(std::move(store_read)) {
+}
+
+ReviewedSourceManualPublicationFormat ReviewedSourceExpectedStateObservation::manual_publication_format() const {
+    using Format = ReviewedSourceManualPublicationFormat;
+    const auto& snapshot = this->store_read_;
+    if(std::holds_alternative<ReviewedSourceStateMissing>(snapshot.observation)) return Format::Version1;
+    std::optional<std::int64_t> version;
+    if(const auto* loaded = std::get_if<ReviewedSourceStateLoaded>(&snapshot.observation))
+        version = loaded->state.schema_version();
+    else if(const auto* mismatch = std::get_if<ReviewedSourceStateSourceMismatch>(&snapshot.observation))
+        version = mismatch->observed.schema_version();
+    else if(const auto* invalid = std::get_if<ReviewedSourceStateInvalid>(&snapshot.observation))
+        version = invalid->schema_version;
+    else if(!std::holds_alternative<ReviewedSourceStateCorrupted>(snapshot.observation))
+        throw std::logic_error("Cannot recover an unsupported reviewed source document.");
+    if(version) return *version == 1 ? Format::Version1 : Format::Version2;
+
+    // The store verified the whole chain. A regular writer can first publish
+    // policy only as a successor. A damaged later tip could itself have been
+    // the first v2 record, even when every ancestor was manual v1.
+    if(!snapshot.observed || snapshot.observed->generation == 0)
+        throw std::logic_error("Missing generation for reviewed source recovery.");
+    return snapshot.observed->generation == 1 ? Format::Version1 : Format::UnknownVersionRecovery;
 }
 
 const ReviewedSourceStateObservation&
@@ -343,6 +366,11 @@ preflight_reviewed_source_fatal_state(
         std::move(package_base), std::move(store_read));
 }
 
+bool ReviewedSourceFatalStatePreflight::has_policy_baseline() const noexcept {
+    const auto* loaded = std::get_if<ReviewedSourceStateLoaded>(&this->store_read_.observation);
+    return loaded && loaded->state.acceptance_origin() != ReviewedSourceAcceptanceOrigin::Manual;
+}
+
 ReviewedSourceLifecyclePlanResult
 plan_reviewed_source_lifecycle_from_preflight(
     AurReviewedSourceReviewIdentity identity,
@@ -370,7 +398,7 @@ plan_reviewed_source_lifecycle_from_preflight(
             std::move(identity), ReviewedSourceReviewRequirementKind::BootstrapFullReview,
             std::nullopt, std::nullopt, std::move(expected));
     }
-    if(purpose != ReviewedSourceReviewPurpose::NormalUpdate) {
+    if(purpose != ReviewedSourceReviewPurpose::NormalUpdate && purpose != ReviewedSourceReviewPurpose::ManualAuthorityRequired) {
         return ReviewedSourceOperationStop::make(ReviewedSourceOperationStopReason::LifecycleMismatch);
     }
     if(std::holds_alternative<ReviewedSourceStateMissing>(observation)) {
@@ -384,6 +412,10 @@ plan_reviewed_source_lifecycle_from_preflight(
         const SourceRevisionIdentity baseline =
             loaded->state.reviewed_revision();
         if(baseline == identity.target_revision()) {
+            if(purpose == ReviewedSourceReviewPurpose::ManualAuthorityRequired && loaded->state.acceptance_origin() != ReviewedSourceAcceptanceOrigin::Manual) {
+                return ReviewedSourceReviewRequirement(std::move(identity), ReviewedSourceReviewRequirementKind::ManualAuthorityFullReview,
+                                                       std::nullopt, std::nullopt, std::move(expected));
+            }
             return ReviewedSourceAlreadyReviewedContinue(
                 std::move(identity), std::move(expected));
         }

@@ -873,7 +873,7 @@ RemoteAurCleanupCollectionResult run_scenario(
         scenario == CollectorScenario::UnattemptedLaterWorkItem;
     AppConfig config;
     return collect_remote_aur_cleanup_candidates(
-        prepared_remote(later), config);
+        bind_cleanup_fixture_for_test(prepared_remote(later)), config);
 }
 
 void test_authoritative_projection_positive_and_uniqueness() {

@@ -946,6 +946,62 @@ assert_command_count 3
 assert_no_source_build_commands
 assert_request_log_empty
 
+for flag in --auto-accept-upstream --no-auto-accept-upstream; do
+    for route in build -S; do
+        setup_case "explicit-recipe-repo-${flag#--}-$route"
+        write_repository_package official-a
+        run_fail "$route" official-a "$flag"
+        assert_contains 'at least one canonical AUR recipe' "$output_file"
+        assert_no_mutation_commands
+        assert_cache_root_absent
+        test ! -e "$XDG_STATE_HOME/moguet/moguet.log"
+        test ! -e "$XDG_STATE_HOME/moguet/reviewed-sources"
+        assert_request_log_empty
+    done
+done
+
+for delimiter in yes no; do
+    setup_case "aur-recipe-conflict-$delimiter"
+    mkdir -p "$XDG_CONFIG_HOME/moguet"
+    printf 'schema_version=1\n[review]\nauto_accept_upstream=true\n' > "$XDG_CONFIG_HOME/moguet/config.toml"
+    set -- -S --aur
+    if [ "$delimiter" = yes ]; then set -- "$@" --; fi
+    run_fail "$@" clean-root </dev/null
+    assert_contains 'requires interactive standard input' "$output_file"
+    assert_request_log_empty
+    assert_no_mutation_commands
+    assert_cache_root_absent
+    test ! -e "$XDG_STATE_HOME/moguet/moguet.log"
+done
+
+# Provider discovery follows successful default log adoption on permitted Auto routes.
+setup_case explicit-off-ambiguous-invalid-log
+mkdir -p "$XDG_STATE_HOME/moguet/moguet.log"
+run_fail -S --no-auto-accept-upstream ambiguous-root
+assert_contains 'default state log is not a regular file' "$output_file"
+assert_not_contains 'Choose a provider' "$output_file"
+assert_request_log_empty
+
+setup_case configured-recipe-repo
+mkdir -p "$XDG_CONFIG_HOME/moguet"
+printf 'schema_version=1\n[review]\nauto_accept_upstream=true\ndiff="skip"\n' > "$XDG_CONFIG_HOME/moguet/config.toml"
+write_repository_package official-a
+run_ok --noconfirm -S official-a
+assert_command "sudo pacman -S --noconfirm official-a"
+assert_no_source_build_commands
+
+setup_case configured-recipe-remote-official
+mkdir -p "$XDG_CONFIG_HOME/moguet"
+printf 'schema_version=1\n[review]\nauto_accept_upstream=true\ndiff="skip"\n' > "$XDG_CONFIG_HOME/moguet/config.toml"
+write_repository_package clean-root
+export MOGUET_TEST_MAKEPKG_EXIT_CODE=0
+run_ok --noedit --noconfirm build clean-root
+assert_command "git clone https://gitlab.archlinux.org/archlinux/packaging/packages/clean-root.git clean-root"
+assert_command_pattern '^sudo pacman -U --noconfirm -- .*/clean-root-1\.0-1-x86_64\.pkg\.tar\.zst$'
+assert_not_contains 'Accepting the displayed recipe' "$output_file"
+test ! -e "$XDG_STATE_HOME/moguet/reviewed-sources"
+assert_request_log_empty
+
 setup_case auto-install-preferred-official
 prepare_preference_store
 cat > "$preference_dir/clean-root" <<'SOURCE_PREFERENCE'

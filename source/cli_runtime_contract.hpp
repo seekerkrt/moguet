@@ -28,6 +28,7 @@ enum class CliInvocationIssueKind {
     InvalidPatchSelection,
     InvalidPatchLifecycle,
     UnsupportedDevelUpdateOption,
+    UnsupportedReviewedSourcePolicyOption,
 };
 
 struct CliInvocationIssue {
@@ -60,6 +61,8 @@ struct ResolvedCliRuntimeContract {
 struct CliInvocationValidation {
     ResolvedCliRuntimeContract contract;
     std::optional<NormalizedDiagnostic<CliInvocationIssue>> diagnostic;
+
+    bool supports_reviewed_source_policy = false;
 
     bool is_valid() const noexcept;
 };

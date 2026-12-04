@@ -38,6 +38,7 @@ struct CliOverrides {
     std::optional<ReviewPolicy> review_diff;
     std::optional<BuildMode> build_mode;
     std::optional<bool> devel;
+    std::optional<bool> auto_accept_upstream;
     bool no_confirm = false;
     bool dry_run = false;
     bool rm_deps = false;

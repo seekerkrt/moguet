@@ -45,7 +45,7 @@ root_candidates=(
     -G -Gp -S -Syu -Su -Ss -Si -Qua
     -h --help -V --version
     --edit --noedit --diff --nodiff --noconfirm --dry-run --build-mode=
-    --rebuild --cleanbuild --rmdeps --select --aur --repo --details --devel --no-devel
+    --rebuild --cleanbuild --rmdeps --select --aur --repo --details --devel --no-devel --auto-accept-upstream --no-auto-accept-upstream
 )
 
 registration=$(complete -p moguet)
@@ -64,7 +64,7 @@ assert_reply "unknown bare operation後はroot候補へ戻らない"
 run_completion moguet upgrade-all --noedit ""
 assert_reply \
     "upgrade-allのoption scopeとconflict" \
-    --noedit --diff --nodiff --noconfirm --dry-run --build-mode= \
+    --auto-accept-upstream --no-auto-accept-upstream --noedit --diff --nodiff --noconfirm --dry-run --build-mode= \
     --rebuild --cleanbuild --details --devel --no-devel
 
 run_completion moguet upgrade-all unexpected-target ""
@@ -107,19 +107,19 @@ assert_reply "diagnostic, dry-run and tracking option prefix" --diff --dry-run -
 run_completion moguet build ""
 assert_reply \
     "build form未選択時はremote/localのunion" \
-    --use-preference --save-preference --edit --noedit --diff --nodiff --noconfirm --dry-run --build-mode= \
+    --auto-accept-upstream --no-auto-accept-upstream --use-preference --save-preference --edit --noedit --diff --nodiff --noconfirm --dry-run --build-mode= \
     --rebuild --cleanbuild --details --local
 
 run_completion moguet build pkg ""
 assert_reply \
     "remote build target後はlocal selectorを提示しない" \
-    --use-preference --save-preference --edit --noedit --diff --nodiff --noconfirm --dry-run --build-mode= \
+    --auto-accept-upstream --no-auto-accept-upstream --use-preference --save-preference --edit --noedit --diff --nodiff --noconfirm --dry-run --build-mode= \
     --rebuild --cleanbuild --details
 
 run_completion moguet build pkg V=1 ""
 assert_reply \
     "remote buildのtrailing assignmentを維持" \
-    --use-preference --save-preference --edit --noedit --diff --nodiff --noconfirm --dry-run --build-mode= \
+    --auto-accept-upstream --no-auto-accept-upstream --use-preference --save-preference --edit --noedit --diff --nodiff --noconfirm --dry-run --build-mode= \
     --rebuild --cleanbuild --details
 
 run_completion moguet build pkg extra ""
@@ -127,7 +127,7 @@ assert_reply "remote buildのsecond bare operand後は候補を提示しない"
 
 run_completion moguet build pkg V=1 --save-preference ""
 assert_reply "save is once and excludes use/dry/local" \
-    --edit --noedit --diff --nodiff --noconfirm --build-mode= --rebuild --cleanbuild --details
+    --auto-accept-upstream --no-auto-accept-upstream --edit --noedit --diff --nodiff --noconfirm --build-mode= --rebuild --cleanbuild --details
 run_completion moguet build pkg --use-preference "--save"
 assert_reply "reuse excludes save"
 run_completion moguet build --save-preference "--local"
@@ -222,13 +222,13 @@ assert_reply "plain -Sはopen grammarとselect入口を維持" --needed --noconf
 run_completion moguet -S --select ""
 assert_reply \
     "source-aware select固有option scope" \
-    --select --needed --edit --noedit --diff --nodiff --noconfirm --dry-run \
+    --auto-accept-upstream --no-auto-accept-upstream --select --needed --edit --noedit --diff --nodiff --noconfirm --dry-run \
     --build-mode= --rebuild --cleanbuild --aur --repo --details
 
 run_completion moguet -S --select query ""
 assert_reply \
     "source-aware select exactly-one queryを維持" \
-    --select --needed --edit --noedit --diff --nodiff --noconfirm --dry-run \
+    --auto-accept-upstream --no-auto-accept-upstream --select --needed --edit --noedit --diff --nodiff --noconfirm --dry-run \
     --build-mode= --rebuild --cleanbuild --aur --repo --details
 
 run_completion moguet -S --select query extra ""
@@ -238,7 +238,7 @@ for sync_operation in -Syu -Su; do
     run_completion moguet $sync_operation ""
     assert_reply \
         "$sync_operation Autoはnormal AUR対応optionとRepoOnly escape hatchを提示" \
-        --edit --noedit --diff --nodiff --noconfirm --dry-run --details --build-mode= \
+        --auto-accept-upstream --no-auto-accept-upstream --edit --noedit --diff --nodiff --noconfirm --dry-run --details --build-mode= \
         --rebuild --cleanbuild --devel --no-devel --needed --repo
 
     run_completion moguet $sync_operation --repo ""
@@ -252,7 +252,7 @@ for sync_operation in -Syu -Su; do
         --needed --noconfirm
 
     run_completion moguet $sync_operation --a
-    assert_reply "$sync_operationはunsupported --aurを提示しない"
+    assert_reply "$sync_operationはrecipe policyだけを提示" --auto-accept-upstream
 done
 
 run_completion moguet -Qua --det
@@ -275,7 +275,7 @@ assert_reply "queryはsnapshotと既存authorityのtoken projectionを使う" "$
 run_completion moguet build --rebuild ""
 assert_reply \
     "repeat可能aliasを維持しconflict候補を除外" \
-    --use-preference --save-preference --edit --noedit --diff --nodiff --noconfirm --dry-run --rebuild --details --local
+    --auto-accept-upstream --no-auto-accept-upstream --use-preference --save-preference --edit --noedit --diff --nodiff --noconfirm --dry-run --rebuild --details --local
 
 zsh_completion="$(dirname -- "${completion_file}")/_moguet"
 fish_completion="$(dirname -- "${completion_file}")/moguet.fish"

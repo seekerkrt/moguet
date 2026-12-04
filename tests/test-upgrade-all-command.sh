@@ -496,7 +496,8 @@ assert_event_count 1 \
 # Issue #455: aggregate Changed remains authoritative while the phase rows
 # identify which phase supplied the change evidence.
 setup_case issue-455-exact issue-455-system-changed-aur-up-to-date
-run_status 0 upgrade-all
+run_status 0 upgrade-all --no-auto-accept-upstream
+grep -F "No canonical AUR recipe updates were selected for execution." "$stdout_file" >/dev/null || fail_case "missing zero AUR target notice"
 assert_event_count 1 "upgrade-all prepare $default_snapshot"
 assert_event_count 1 "upgrade-all execute $default_snapshot"
 assert_exact_line "  operation outcome: Succeeded" "$stdout_file"

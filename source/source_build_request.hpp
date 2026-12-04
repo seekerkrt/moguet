@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 class ReviewedSourceFatalStatePreflightSlot;
+class ReviewedSourcePolicyWorkItem;
 class DevelTrackingBootstrapTrial;
 class AurUpgradePatchCandidate;
 enum class UpgradePatchPolicy { Ignore,
@@ -13,11 +14,13 @@ enum class UpgradePatchPolicy { Ignore,
 // upgrade baselineの有無と、snapshot時点の未installを別状態として保持する。
 struct SourceUpdateBaseline {
     std::optional<std::string> installed_version;
+    bool operator==(const SourceUpdateBaseline&) const = default;
 };
 
 // authoritative snapshotの有無はrequest側のoptionalで表し、観測済みの未installと分ける。
 struct SourceInstalledSnapshot {
     std::optional<std::string> installed_version;
+    bool operator==(const SourceInstalledSnapshot&) const = default;
 };
 
 struct SourceBuildRequest {
@@ -45,4 +48,6 @@ struct SourceBuildRequest {
     // Auto -S remains outside #650 capture. Suppresses only the additional
     // PKGBUILD byte reads; existing review/editor/build behavior is unchanged.
     bool suppress_review_recipe_edit_capture = false;
+    std::shared_ptr<const ReviewedSourcePolicyWorkItem> review_policy_work_item = nullptr;
+    bool operator==(const SourceBuildRequest&) const = default;
 };

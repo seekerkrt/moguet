@@ -35,7 +35,7 @@ class Rpc(http.server.BaseHTTPRequestHandler):
             base = "example-base" if name == PACKAGE or (self.split and name == PACKAGE + "-tools") or (self.relation == "shared-base" and name == "bootstrap-a") else name
             dependency = "virtual-bootstrap<2" if self.relation == "required-provider" else PACKAGE + "<2"
             depends = [dependency] if self.relation and name == "bootstrap-a" else []
-            if self.provider_case and name == "bootstrap-a":
+            if self.provider_case and name == ("bootstrap-a-git" if self.decisions_only else "bootstrap-a"):
                 depends = ["virtual-active"]
             if self.provider_case in ("multi-provider-decline", "multi-provider-failure") and name == PACKAGE:
                 depends = ["virtual-declined"]
@@ -125,6 +125,8 @@ def main():
         "multi-all-decline": b"n\nn\nn\n",
         "multi-decision-cancel": b"y\nq\n",
         "multi-decisions": b"y\nn\ny\n",
+        "multi-before-cache": b"y\nn\ny\n",
+        "multi-before-provider": b"1\ny\nn\ny\n",
         "multi-required-dependency": b"",
         "multi-required-provider": b"",
         "multi-shared-base": b"",
@@ -216,9 +218,9 @@ def main():
             policy_case = case.removeprefix("version-only-").removeprefix("tracking-version-")
             split_mode = policy_case.removeprefix("multi-").removeprefix("split-")
             Rpc.relation = case.removeprefix("multi-") if case in ("multi-required-dependency", "multi-required-provider", "multi-shared-base") else ""
-            Rpc.provider_case = case if case.startswith("multi-provider-") else ""
+            Rpc.provider_case = case if case.startswith("multi-provider-") or case == "multi-before-provider" else ""
             Rpc.version = "3-1" if case in ordinary_version_split_cases and split_mode in ("guard-same", "guard-older") else "3-1" if case in registered_version_cases and case.endswith("rpc-unmet") else "1-1" if case in registered_version_cases else "2-1" if policy_case.endswith("rpc-unmet") else "1-1" if case in ordinary_version_split_cases or (case in version_only_cases and policy_case not in ("same", "older")) else "1-1" if Rpc.relation else "1-1" if case in ("newer", "multi-provider-ordinary") else "0-0" if policy_case == "older" else "0-1"
-            Rpc.decisions_only = case in ("multi-all-decline", "multi-decision-cancel", "multi-decisions")
+            Rpc.decisions_only = case in ("multi-all-decline", "multi-decision-cancel", "multi-decisions", "multi-before-cache", "multi-before-provider")
             suffix = "-git" if Rpc.decisions_only else ""
             Rpc.names = ["bootstrap-a" + suffix, PACKAGE, "zz-bootstrap-c" + suffix] if policy_case.startswith("multi-") else [PACKAGE]
             Rpc.split = "split-" in case

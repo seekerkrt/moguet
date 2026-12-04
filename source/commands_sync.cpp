@@ -299,10 +299,18 @@ std::size_t earliest_root_index_for_source_build_work_item(
 
 int execute_sync_source_build_invocation(
     PreparedProductionSourceBuildInvocation invocation,
-    const AppConfig& config) {
+    const AppConfig& config, bool needed) {
+    // --needed can skip installation after a recipe has already been reviewed.
+    // Count the actual source plan before it is consumed by execution.
+    const bool announce_empty_selection = needed && config.has_explicit_review_policy() &&
+                                          std::none_of(invocation.work_items.begin(), invocation.work_items.end(), [](const auto& item) {
+                                              return item.request.aur_review_identity.has_value();
+                                          });
     try {
         const auto result = execute_prepared_source_build_invocation(
             std::move(invocation), config);
+        if(announce_empty_selection && result.is_success())
+            Logger::info(localization::format_translated_message("No canonical {} recipe updates were selected for execution.", "AUR"));
         return result.command_exit_status();
     } catch(const ProductionSourceBuildInvocationError& error) {
         Logger::error(
@@ -384,53 +392,6 @@ std::optional<std::size_t> build_plan_root_index(
         matched_index = index;
     }
     return matched_index;
-}
-
-void report_sync_install_preparation_failure(
-    const SyncInstallPreparationFailure& failure) {
-    for(const SyncInstallPreparationFailureDetail& detail : failure.details) {
-        std::visit(
-            [](const auto& typed_detail) {
-                using Detail = std::decay_t<decltype(typed_detail)>;
-                if constexpr(std::is_same_v<
-                                 Detail,
-                                 SyncInstallPreparationIssue>) {
-                    const auto diagnostic =
-                        project_sync_install_diagnostic(typed_detail);
-                    if(typed_detail.kind ==
-                       SyncInstallPreparationIssueKind::
-                           UnsupportedSourceOption) {
-                        // The compound diagnostic remains one typed
-                        // projection payload. Actual CLI compatibility
-                        // requires separate error output and log records.
-                        const std::size_t separator =
-                            typed_detail.diagnostic.find('\n');
-                        if(separator != std::string::npos) {
-                            report_runtime_diagnostic(
-                                diagnostic,
-                                typed_detail.diagnostic.substr(
-                                    0, separator));
-                            report_runtime_diagnostic(
-                                diagnostic,
-                                typed_detail.diagnostic.substr(
-                                    separator + 1));
-                            return;
-                        }
-                    }
-                    report_runtime_diagnostic(
-                        diagnostic, typed_detail.diagnostic);
-                } else if constexpr(std::is_same_v<
-                                        Detail,
-                                        SyncRepositoryMetadataReadFailure>) {
-                    report_runtime_diagnostic(
-                        project_sync_install_diagnostic(typed_detail),
-                        typed_detail.failure.diagnostic);
-                } else {
-                    Logger::error(typed_detail.diagnostic);
-                }
-            },
-            detail);
-    }
 }
 
 std::string root_package_presentation_value(
@@ -778,6 +739,64 @@ void require_selected_aur_root_plan_correlation(
 
 } // namespace
 
+void PreparedInstallReviewPolicy::require_match(const AppConfig& config, const std::optional<PreparedProductionSourceBuildInvocation>& invocation,
+                                                const std::vector<std::string>& arguments, bool actual_needed, bool actual_repository_transaction) const {
+    if(config.review_policy_invocation() != this->owner ||
+       (this->owner && (this->repository_arguments != arguments || this->needed != actual_needed ||
+                        this->repository_transaction != actual_repository_transaction ||
+                        this->source.has_value() != invocation.has_value() || (this->source && *this->source != invocation->review_policy)))) {
+        throw std::logic_error(localization::translate_message("Prepared source work belongs to a different review policy invocation."));
+    }
+    if(invocation) invocation->require_matching_review_policy(config);
+}
+
+void report_sync_install_preparation_failure(
+    const SyncInstallPreparationFailure& failure) {
+    for(const SyncInstallPreparationFailureDetail& detail : failure.details) {
+        std::visit(
+            [](const auto& typed_detail) {
+                using Detail = std::decay_t<decltype(typed_detail)>;
+                if constexpr(std::is_same_v<
+                                 Detail,
+                                 SyncInstallPreparationIssue>) {
+                    const auto diagnostic =
+                        project_sync_install_diagnostic(typed_detail);
+                    if(typed_detail.kind ==
+                       SyncInstallPreparationIssueKind::
+                           UnsupportedSourceOption) {
+                        // The compound diagnostic remains one typed
+                        // projection payload. Actual CLI compatibility
+                        // requires separate error output and log records.
+                        const std::size_t separator =
+                            typed_detail.diagnostic.find('\n');
+                        if(separator != std::string::npos) {
+                            report_runtime_diagnostic(
+                                diagnostic,
+                                typed_detail.diagnostic.substr(
+                                    0, separator));
+                            report_runtime_diagnostic(
+                                diagnostic,
+                                typed_detail.diagnostic.substr(
+                                    separator + 1));
+                            return;
+                        }
+                    }
+                    report_runtime_diagnostic(
+                        diagnostic, typed_detail.diagnostic);
+                } else if constexpr(std::is_same_v<
+                                        Detail,
+                                        SyncRepositoryMetadataReadFailure>) {
+                    report_runtime_diagnostic(
+                        project_sync_install_diagnostic(typed_detail),
+                        typed_detail.failure.diagnostic);
+                } else {
+                    Logger::error(typed_detail.diagnostic);
+                }
+            },
+            detail);
+    }
+}
+
 RootPackageInstallPreparation prepare_root_package_install(
     const ParsedCliArguments& parsed,
     RootPackageSelectionInvocation invocation,
@@ -940,11 +959,13 @@ RootPackageInstallPreparation prepare_root_package_install(
     const RootPackageRoutingProjection& projection = *routing.projection();
 
     if(projection.aur_targets().empty() &&
-       has_source_build_cli_override(parsed)) {
-        const std::string diagnostic = localization::format_translated_message(
-            // TRANSLATORS: The placeholder is the AUR project identity.
-            "Source-build review and build-mode options require at least one selected {} package.",
-            "AUR");
+       (has_source_build_cli_override(parsed) || config.has_explicit_review_policy())) {
+        const std::string diagnostic = config.has_explicit_review_policy() ? localization::format_translated_message(
+                                                                                 "The explicit recipe acceptance option requires at least one canonical {} recipe. Remove the option for this repository-only route.", "AUR")
+                                                                           : localization::format_translated_message(
+                                                                                 // TRANSLATORS: The placeholder is the AUR project identity.
+                                                                                 "Source-build review and build-mode options require at least one selected {} package.",
+                                                                                 "AUR");
         Logger::error(diagnostic);
         RootPackageInstallPreparationFailure failure = issue_failure(
             RootPackageInstallPreparationIssue{
@@ -958,6 +979,7 @@ RootPackageInstallPreparation prepare_root_package_install(
     }
 
     PreparedRootPackageInstall prepared;
+
     prepared.needed = invocation.needed;
     prepared.exact_repository_targets.reserve(
         projection.repository_targets().size());
@@ -969,7 +991,10 @@ RootPackageInstallPreparation prepare_root_package_install(
         std::get<RootPackageSearchSnapshot>(std::move(search_result)));
     prepared.routing_projection.emplace(projection);
 
+    prepared.review_policy_ = {config.review_policy_invocation(), std::nullopt, prepared.exact_repository_targets, prepared.needed, !prepared.exact_repository_targets.empty()};
     if(projection.aur_targets().empty()) return prepared;
+    if(config.review_policy_invocation() && !config.review_policy_invocation()->conflict().empty())
+        throw std::invalid_argument(config.review_policy_invocation()->conflict());
 
     // All AUR roots share one plan so same-PackageBase selected children become
     // one ordered work item. This preserves source-local selection order while
@@ -1053,12 +1078,14 @@ RootPackageInstallPreparation prepare_root_package_install(
         return failure;
     }
     prepared.aur_build_plan.emplace(std::move(plan));
+    prepared.review_policy_.source = prepared.source_invocation->review_policy;
     return prepared;
 }
 
 int execute_prepared_root_package_install(
     PreparedRootPackageInstall prepared,
     const AppConfig& config) {
+    prepared.review_policy_.require_match(config, prepared.source_invocation, prepared.exact_repository_targets, prepared.needed, !prepared.exact_repository_targets.empty());
     const bool has_repository_transaction =
         !prepared.exact_repository_targets.empty();
     if(!has_repository_transaction && !prepared.source_invocation.has_value()) {
@@ -1095,7 +1122,7 @@ int execute_prepared_root_package_install(
 
     try {
         const int source_status = execute_sync_source_build_invocation(
-            prepared.source_invocation.value(), config);
+            prepared.source_invocation.value(), config, prepared.needed);
         if(source_status != 0 && has_repository_transaction) {
             Logger::warn(localization::format_translated_message(
                 // TRANSLATORS: The placeholder is the AUR project identity.
@@ -1155,7 +1182,7 @@ SyncInstallPreparation prepare_sync_install(
     const ParsedCliArguments& parsed,
     bool system_update,
     PackageSourceSelection source_selection,
-    const AppConfig& config) {
+    const AppConfig& config, const SourcePolicyRootClassification* roots) {
     const SourceSyncOptions source_sync_options = parse_source_sync_options(parsed);
     std::vector<std::optional<SyncInstallRoot>> root_slots(
         parsed.targets.size());
@@ -1274,7 +1301,7 @@ SyncInstallPreparation prepare_sync_install(
             const RootTargetIdentity root{index, target};
 
             StrictSourcePreferenceResult preference =
-                read_source_preference_strict(target);
+                roots ? roots->sync_preference(index, target) : read_source_preference_strict(target);
             if(const auto* preference_failure =
                    std::get_if<SourcePreferenceFailure>(&preference);
                preference_failure != nullptr) {
@@ -1287,7 +1314,7 @@ SyncInstallPreparation prepare_sync_install(
             }
 
             StrictRepositoryPackageQueryResult repository_result =
-                query_repository_package_strict(target);
+                roots ? roots->repository_observation(index, target) : query_repository_package_strict(target);
             if(const auto* metadata_failure =
                    std::get_if<RepositoryMetadataFailure>(
                        &repository_result);
@@ -1362,6 +1389,15 @@ SyncInstallPreparation prepare_sync_install(
         }
     }
 
+    if(aur_plan_targets.empty() && config.has_explicit_review_policy()) {
+        return fail(make_sync_install_issue(SyncInstallPreparationIssueKind::SourceBuildOptionsUnsupported,
+                                            localization::format_translated_message(
+                                                "The explicit recipe acceptance option requires at least one canonical {} recipe. Remove the option for this repository-only route.", "AUR")));
+    }
+    if(!aur_plan_targets.empty() && config.review_policy_invocation() && !config.review_policy_invocation()->conflict().empty()) {
+        return fail(make_sync_install_issue(SyncInstallPreparationIssueKind::SourceBuildOptionsUnsupported,
+                                            config.review_policy_invocation()->conflict()));
+    }
     if(!pending_source_work.empty()) {
         std::optional<std::string> unsupported_option = unsupported_source_sync_option(parsed);
         if(unsupported_option.has_value()) {
@@ -1588,6 +1624,7 @@ SyncInstallPreparation prepare_sync_install(
     }
 
     PreparedSyncInstall prepared;
+
     prepared.ordered_roots = take_observed_sync_roots(root_slots);
     prepared.source_selection = source_selection;
     prepared.repository_transaction_required =
@@ -1602,6 +1639,8 @@ SyncInstallPreparation prepare_sync_install(
     prepared.needed = source_sync_options.needed;
     prepared.aur_build_plan = std::move(aur_build_plan);
     prepared.source_invocation = std::move(source_invocation);
+    prepared.review_policy_ = {config.review_policy_invocation(), std::nullopt, prepared.repository_pacman_args, prepared.needed, prepared.repository_transaction_required};
+    if(prepared.source_invocation) prepared.review_policy_.source = prepared.source_invocation->review_policy;
 
     if(!prepared.repository_transaction_required &&
        !prepared.source_invocation.has_value()) {
@@ -1624,6 +1663,7 @@ SyncInstallPreparation prepare_sync_install(
 int execute_prepared_sync_install(
     PreparedSyncInstall prepared,
     const AppConfig& config) {
+    prepared.review_policy_.require_match(config, prepared.source_invocation, prepared.repository_pacman_args, prepared.needed, prepared.repository_transaction_required);
     if(prepared.repository_transaction_required &&
        prepared.repository_pacman_args.empty()) {
         throw std::logic_error(localization::format_translated_message(
@@ -1641,6 +1681,7 @@ int execute_prepared_sync_install(
     }
 
     if(prepared.repository_transaction_required) {
+        if(prepared.source_invocation) prepared.source_invocation->require_matching_review_policy(config);
         if(execute_ordered_repository_sync_transaction(
                prepared.repository_pacman_args, config) != 0) {
             throw std::runtime_error(
@@ -1651,7 +1692,7 @@ int execute_prepared_sync_install(
 
     if(prepared.source_invocation.has_value()) {
         return execute_sync_source_build_invocation(
-            std::move(prepared.source_invocation.value()), config);
+            std::move(prepared.source_invocation.value()), config, prepared.needed);
     }
     if(!prepared.repository_transaction_required) {
         throw std::logic_error(localization::translate_message(
@@ -2102,6 +2143,9 @@ int cmd_system_aur_update(
                 }
             });
     const bool is_success = result.is_success();
+    if(config.has_explicit_review_policy() && is_success && result.aur.status == SystemAurUpdateAurPhaseStatus::NoUpdates) {
+        Logger::info(localization::format_translated_message("No canonical {} recipe updates were selected for execution.", "AUR"));
+    }
     present_system_aur_update_operation_result(std::move(result), config.presentation_detail);
     return is_success ? 0 : 1;
 }
@@ -2323,7 +2367,7 @@ int run_system_aur_update_presentation_test(
 
 int cmd_sync_install(
     const ParsedCliArguments& parsed, bool is_sys_upgrade,
-    PackageSourceSelection source_selection, const AppConfig& config) {
+    PackageSourceSelection source_selection, const AppConfig& config, const SourcePolicyRootClassification* roots) {
     if(source_selection == PackageSourceSelection::RepoOnly) {
         // POLICY(#168): RepoOnly is one ordered binary repository transaction; no classification probe.
         return execute_ordered_repository_sync_transaction(
@@ -2338,7 +2382,7 @@ int cmd_sync_install(
     }
 
     SyncInstallPreparation preparation = prepare_sync_install(
-        parsed, system_update, source_selection, config);
+        parsed, system_update, source_selection, config, roots);
     if(const auto* failure =
            std::get_if<SyncInstallPreparationFailure>(&preparation);
        failure != nullptr) {
