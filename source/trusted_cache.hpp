@@ -120,6 +120,7 @@ public:
     std::uintmax_t owner() const noexcept;
 
     void require_unchanged_identity() const;
+    bool operator==(const ValidatedCacheRoot&) const = default;
 };
 
 // artifact workspace等、root descriptorを独立して所有するconsumer用capability。

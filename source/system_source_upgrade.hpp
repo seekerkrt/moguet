@@ -127,6 +127,8 @@ struct SystemSourceUpgradeOptionSnapshot {
     // Registered-source/AUR update artifact installはproductionで常に
     // --neededなし。projectionもこのprepared policyを正本にする。
     bool needed = false;
+    std::shared_ptr<const ReviewedSourcePolicyInvocation> review_policy_invocation{};
+    bool operator==(const SystemSourceUpgradeOptionSnapshot&) const = default;
 };
 
 // system mutation前に確定した利用者intentとsource identity。
@@ -501,6 +503,16 @@ struct SystemSourceUpgradeResult {
     // from preparation and is never reconstructed per root for observation.
     std::optional<BuildPlan> aur_invocation_plan = std::nullopt;
 
+    // A skipped install can still have reviewed the recipe. Use the source
+    // execution evidence independently of transaction or acceptance counts.
+    bool has_selected_aur_recipe() const noexcept {
+        for(const auto& source : registered_source_results) {
+            if(source.devel_execution || source.devel_rebuild_confirmation || (source.production_outcome && source.production_outcome->source_provenance.review_status != ProductionSourceReviewStatus::NotApplicable))
+                return true;
+        }
+        return false;
+    }
+
     bool is_success() const noexcept;
     PackageStateChange package_state_change() const noexcept;
     bool definitely_changed_package_state() const noexcept;
@@ -535,6 +547,8 @@ public:
     ~PreparedSystemSourceUpgrade() noexcept;
 
     bool is_valid() const noexcept;
+    // The enclosing upgrade-all executor also checks this before acquiring its shared cache.
+    std::optional<SystemSourceUpgradeIssue> source_execution_mismatch(const AppConfig& config) const;
     const SystemSourceUpgradePreparedSnapshot* snapshot() const noexcept;
     const BuildPlan* aur_invocation_plan() const noexcept;
     const std::vector<SystemSourceUpgradeIssue>& issues() const noexcept;

@@ -714,6 +714,9 @@ ProductionSourceBuildWorkItem prepare_aur_source_build_work_item_internal(
 void seed_production_source_build_cache(
     PreparedProductionSourceBuildInvocation& invocation,
     const ValidatedCacheRoot& cache_root) {
+#ifdef MOGUET_ENABLE_REGISTERED_PATCH_PREFLIGHT_TEST_BARRIER
+    observe_registered_execution_cache_for_test("seed");
+#endif
     if(invocation.work_items.empty()) {
         throw std::logic_error(
             localization::translate_message(
@@ -756,6 +759,9 @@ void seed_production_source_build_cache(
 
 void activate_production_source_build_cache(
     PreparedProductionSourceBuildInvocation& invocation) {
+#ifdef MOGUET_ENABLE_REGISTERED_PATCH_PREFLIGHT_TEST_BARRIER
+    observe_registered_execution_cache_for_test("activate");
+#endif
     if(invocation.work_items.empty()) {
         if(!invocation.local_source_authority.has_value()) {
             throw std::logic_error(
@@ -985,10 +991,10 @@ std::optional<SelectedRepositoryProviderBindingProjection>
 project_selected_repository_provider_bindings(
     const PreparedRemoteSourceBuild& prepared) {
     if(prepared.source.source_kind() != SourceBuildSourceKind::Aur ||
-       !prepared.aur_build_plan.has_value()) {
+       !prepared.aur_build_plan().has_value()) {
         return std::nullopt;
     }
-    const BuildPlan& plan = prepared.aur_build_plan.value();
+    const BuildPlan& plan = prepared.aur_build_plan().value();
     const PlanStateProjection plan_state = project_build_plan_state(plan);
     if(plan_state.construction != PlanConstruction::Constructed ||
        plan_state.completeness != PlanCompleteness::Complete ||
@@ -1272,8 +1278,7 @@ SelectedRepositoryProviderTransactionResult
 execute_selected_repository_provider_transaction(
     const PreparedProductionSourceBuildInvocation& invocation,
     const AppConfig& config) {
-    for(const auto& item : invocation.work_items)
-        if(item.request.upgrade_patch) item.request.upgrade_patch->require_matches(item);
+    invocation.require_matching_patches();
     PreparedSelectedRepositoryProviderTransaction prepared =
         prepare_selected_repository_provider_transaction(invocation);
     SelectedRepositoryProviderTransactionResult result =
@@ -1459,12 +1464,24 @@ void require_registered_repository_package_base_work_item(
 
 } // namespace
 
-ResolvedSourceBuildIdentity resolve_source_build_identity(
-    const std::string& package_name) {
-    require_valid_package_name(package_name);
+std::optional<std::string> SourcePolicyRootClassification::rejection(const AppConfig& config) const {
+    if(this->repository_only_ == true && config.has_explicit_review_policy())
+        return localization::format_translated_message("The explicit recipe acceptance option requires at least one canonical {} recipe. Remove the option for this repository-only route.", "AUR");
+    if(this->repository_only_ == false && config.review_policy_invocation() && !config.review_policy_invocation()->conflict().empty())
+        return config.review_policy_invocation()->conflict();
+    return std::nullopt;
+}
 
-    StrictRepositoryPackageQueryResult repository_result =
-        query_repository_package_strict(package_name);
+StrictRepositoryPackageQueryResult SourcePolicyRootClassification::repository_observation(std::size_t index, const std::string& name) const {
+    if(index >= this->observations_.size()) return query_repository_package_strict(name);
+    const auto& [observed_name, result] = this->observations_[index];
+    if(name != observed_name) throw std::logic_error("Source classification does not match its requested root.");
+    return result;
+}
+
+namespace {
+ResolvedSourceBuildIdentity resolve_observed_source_build_identity(
+    const std::string& package_name, const StrictRepositoryPackageQueryResult& repository_result) {
     if(const auto* present =
            std::get_if<RepositoryPackagePresent>(&repository_result);
        present != nullptr) {
@@ -1519,6 +1536,13 @@ ResolvedSourceBuildIdentity resolve_source_build_identity(
             info->PackageBase}};
 }
 
+} // namespace
+
+ResolvedSourceBuildIdentity resolve_source_build_identity(const std::string& package_name) {
+    require_valid_package_name(package_name);
+    return resolve_observed_source_build_identity(package_name, query_repository_package_strict(package_name));
+}
+
 ResolvedSourceBuildIdentity make_repository_source_build_identity(
     const RepositoryPackagePresent& package) {
     require_valid_package_name(package.package_name);
@@ -1548,14 +1572,14 @@ int RemoteSourceBuildResult::command_exit_status() const noexcept {
     return 0;
 }
 
-RemoteSourceBuildResult build_source_target(
+PreparedRemoteSourceBuild require_prepared_remote_source_build(
     const std::string& package_name,
     const SourceBuildEnvironment& custom_environment,
     const AppConfig& config,
-    SourceEnvironmentEmptyValuePolicy empty_value_policy) {
+    SourceEnvironmentEmptyValuePolicy empty_value_policy, const SourcePolicyRootClassification* roots) {
     RemoteSourceBuildPreparation preparation = prepare_remote_source_build(
         package_name, custom_environment, config,
-        empty_value_policy);
+        empty_value_policy, roots);
     if(const auto* blocked =
            std::get_if<RemoteSourceBuildPlanFailure>(&preparation);
        blocked != nullptr) {
@@ -1563,8 +1587,11 @@ RemoteSourceBuildResult build_source_target(
         throw std::logic_error(localization::translate_message(
             "Remote source-build plan was rejected without a blocking detail."));
     }
-    PreparedRemoteSourceBuild prepared = std::move(
-        std::get<PreparedRemoteSourceBuild>(preparation));
+    return std::move(std::get<PreparedRemoteSourceBuild>(preparation));
+}
+
+RemoteSourceBuildResult execute_prepared_remote_source_build(PreparedRemoteSourceBuild prepared, const AppConfig& config) {
+    prepared.require_execution_binding(config, false);
     if(!config.rm_deps) {
         return {execute_prepared_source_build_invocation(
                     std::move(prepared.invocation), config),
@@ -1586,18 +1613,29 @@ RemoteSourceBuildResult build_source_target(
     return result;
 }
 
+RemoteSourceBuildResult build_source_target(const std::string& package_name, const SourceBuildEnvironment& custom_environment, const AppConfig& config,
+                                            SourceEnvironmentEmptyValuePolicy empty_value_policy) {
+    return execute_prepared_remote_source_build(require_prepared_remote_source_build(package_name, custom_environment, config, empty_value_policy), config);
+}
+
 RemoteSourceBuildPreparation prepare_remote_source_build(
     const std::string& package_name,
     const SourceBuildEnvironment& custom_environment,
     const AppConfig& config,
-    SourceEnvironmentEmptyValuePolicy empty_value_policy) {
+    SourceEnvironmentEmptyValuePolicy empty_value_policy, const SourcePolicyRootClassification* roots) {
     require_valid_package_name(package_name);
     ResolvedSourceBuildIdentity source =
-        resolve_source_build_identity(package_name);
+        roots ? resolve_observed_source_build_identity(package_name, roots->repository_observation(0, package_name)) : resolve_source_build_identity(package_name);
     // Resolve the exact source before allowing this route-specific request.
     // Repository builds remain unsupported, before any build/install mutation.
     if(source.source_kind() != SourceBuildSourceKind::Aur) {
+        if(config.has_explicit_review_policy()) {
+            throw std::invalid_argument(localization::format_translated_message(
+                "The explicit recipe acceptance option requires at least one canonical {} recipe. Remove the option for this repository-only route.", "AUR"));
+        }
         require_supported_production_source_build_options(config);
+    } else if(config.review_policy_invocation() && !config.review_policy_invocation()->conflict().empty()) {
+        throw std::invalid_argument(config.review_policy_invocation()->conflict());
     }
     AppConfig build_config = config;
     build_config.rm_deps = false;
@@ -1640,9 +1678,9 @@ RemoteSourceBuildPreparation prepare_remote_source_build(
     PreparedProductionSourceBuildInvocation invocation =
         prepare_production_source_build_invocation(
             std::move(work_items), build_config);
-    return PreparedRemoteSourceBuild{
-        std::move(source), std::move(aur_build_plan),
-        std::move(invocation)};
+    PreparedRemoteSourceBuild prepared{std::move(source), std::move(aur_build_plan), std::move(invocation), config.rm_deps};
+    prepared.bind_original_execution();
+    return prepared;
 }
 
 ProductionSourceBuildWorkItem prepare_resolved_source_build_work_item(
@@ -1980,6 +2018,8 @@ execute_prepared_source_build_invocation_impl(
     PreparedProductionSourceBuildInvocation& invocation,
     const AppConfig& config,
     RemoteAurCleanupCandidateCollector* collector) {
+    invocation.require_matching_review_policy(config);
+    invocation.require_matching_patches();
     ProductionSourceBuildInvocationResult aggregate;
     aggregate.work_items.reserve(invocation.work_items.size());
     for(const ProductionSourceBuildWorkItem& work_item :
@@ -1993,6 +2033,7 @@ execute_prepared_source_build_invocation_impl(
     SelectedRepositoryProviderTransactionResult provider_transaction;
 #else
     activate_production_source_build_cache(invocation);
+    invocation.require_matching_review_policy(config);
     SelectedRepositoryProviderTransactionResult provider_transaction =
         collector == nullptr
             ? execute_selected_repository_provider_transaction(
@@ -2036,6 +2077,11 @@ execute_prepared_source_build_invocation_impl(
             throw ProductionSourceBuildInvocationError(
                 std::move(aggregate), index, diagnostic);
         };
+        try {
+            invocation.require_matching_review_policy(config);
+        } catch(const std::logic_error& error) {
+            stop_with_failure(ProductionSourceBuildFailureStage::Review, std::nullopt, error.what());
+        }
         if(work_item.artifact_lifecycle_intent ==
            ArtifactLifecycleIntent::PackageBaseSet) {
             try {

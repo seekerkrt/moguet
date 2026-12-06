@@ -154,7 +154,6 @@ struct AurUpdateExternallySatisfiedBuildUnit {
 // vectorのcount/order/identityをpreparation後に書き換えられないようにする。
 // moveはexecution capabilityを移し、move元を明示的にinvalid化する。
 class AurUpgradePatchSet;
-void attach_aur_upgrade_patch_candidates(AurUpdateSourceBuildPreparation&, const AurUpgradePatchSet&);
 
 class PreparedAurUpdateSourceBuildInvocation final {
     PreparedProductionSourceBuildInvocation production_invocation_;
@@ -174,7 +173,7 @@ class PreparedAurUpdateSourceBuildInvocation final {
         DevelRequiresCheckPolicy devel_requires_check_policy,
         SavedSourcePreferencePolicy saved_source_preference_policy,
         bool needed,
-        const AppConfig& config);
+        const AppConfig& config, const AurUpgradePatchSet* patches);
     friend AurUpdateSourceBuildPreparation
     prepare_aur_update_source_build_invocation(
         const AurUpdateExecutionPreflight& preflight,
@@ -183,7 +182,6 @@ class PreparedAurUpdateSourceBuildInvocation final {
         bool needed,
         const AppConfig& config);
     friend struct AurUpdateSourceBuildPreparation;
-    friend void attach_aur_upgrade_patch_candidates(AurUpdateSourceBuildPreparation&, const AurUpgradePatchSet&);
     friend AurUpdateSourceBuildExecutionResult
     execute_prepared_aur_update_source_build_invocation(
         PreparedAurUpdateSourceBuildInvocation invocation,
@@ -278,7 +276,7 @@ AurUpdateSourceBuildPreparation prepare_aur_update_source_build_invocation(
     DevelRequiresCheckPolicy devel_requires_check_policy,
     SavedSourcePreferencePolicy saved_source_preference_policy,
     bool needed,
-    const AppConfig& config);
+    const AppConfig& config, const AurUpgradePatchSet* patches = nullptr);
 
 // Capability-free counterpart used by read-only route observations. Saved
 // preference policy and every downstream safety preflight remain explicit.

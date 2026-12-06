@@ -17,6 +17,10 @@
 #include <utility>
 #include <variant>
 
+#ifdef MOGUET_ENABLE_COORDINATED_TRANSITION_FENCE_TEST_HOOK
+void observe_coordinated_dispatch_for_test(const CrossSourceTransitionExecutionResult&);
+#endif
+
 namespace {
 
 bool has_reason(
@@ -394,12 +398,12 @@ make_compatible_system_aur_update_request(
 PreparedSystemAurUpdateOperation::PreparedSystemAurUpdateOperation(
     PreparedSystemAurUpdateOperation&& other) noexcept
     : valid_(std::exchange(other.valid_, false)),
-      request_(std::move(other.request_)) {
+      request_(std::move(other.request_)), review_policy_invocation_(std::move(other.review_policy_invocation_)) {
 }
 
 PreparedSystemAurUpdateOperation prepare_system_aur_update_operation(
-    CompatibleSystemAurUpdateRequest request) {
-    return PreparedSystemAurUpdateOperation{std::move(request)};
+    CompatibleSystemAurUpdateRequest request, const AppConfig& config) {
+    return PreparedSystemAurUpdateOperation{std::move(request), config.review_policy_invocation()};
 }
 
 SystemAurUpdateOperationResult reduce_system_aur_update_result(
@@ -603,9 +607,9 @@ SystemAurUpdateOperationResult reduce_system_aur_update_result(
             result.aur.status =
                 SystemAurUpdateAurPhaseStatus::BlockedBeforeExecution;
             result.status =
-                SystemAurUpdateOperationStatus::StoppedBeforeAurExecution;
+                filtered.reduced_operation_result.review_policy_diagnostic ? SystemAurUpdateOperationStatus::StoppedOnAurFailure : SystemAurUpdateOperationStatus::StoppedBeforeAurExecution;
             result.stopped_phase =
-                SystemAurUpdateOperationPhase::AurPreparation;
+                filtered.reduced_operation_result.review_policy_diagnostic ? SystemAurUpdateOperationPhase::AurExecution : SystemAurUpdateOperationPhase::AurPreparation;
             return result;
         case AurUpdateOperationStatus::
             StoppedOnProviderTransactionFailure:
@@ -711,7 +715,8 @@ bool build_plan_matches_replacement(const BuildPlan& plan,
 
 CrossSourceTransitionExecutionResult execute_coordinated_transition(
     const CrossSourceCoordinatedTransitionPlan& plan,
-    const std::vector<std::string>& repository_args, const AppConfig& config) {
+    const std::vector<std::string>& repository_args, const AppConfig& config,
+    const std::shared_ptr<const ReviewedSourcePolicyInvocation>& owner) {
     CrossSourceTransitionExecutionResult result{plan};
     // Mark the active phase failed before entering its throwing boundary. A
     // completed prefix survives exceptions; the untouched tail is NotAttempted.
@@ -721,6 +726,21 @@ CrossSourceTransitionExecutionResult execute_coordinated_transition(
         result.stopped_phase = phase;
         active = &status;
         status = TransitionStatus::Failed;
+    };
+    // Each independently dispatched transaction needs its own live interaction.
+    // A prior explicit transition approval remains a fact if the next fence closes.
+    const auto may_dispatch = [&](TransitionPhase phase) {
+        result.stopped_phase = phase;
+#ifdef MOGUET_ENABLE_COORDINATED_TRANSITION_FENCE_TEST_HOOK
+        observe_coordinated_dispatch_for_test(result);
+#endif
+        if(config.review_policy_invocation() != owner) {
+            result.diagnostic = localization::translate_message("Prepared source work belongs to a different review policy invocation.");
+            return false;
+        }
+        if(!config.reviewed_source_policy() || config.has_interactive_recipe_review()) return true;
+        result.diagnostic = localization::translate_message("Prepared recipe policy work requires interactive review.");
+        return false;
     };
     try {
         auto confirmation = confirm_cross_source_transition(plan, config);
@@ -752,10 +772,12 @@ CrossSourceTransitionExecutionResult execute_coordinated_transition(
         require_valid_package_name(old.name);
         // Only one validated operand, with pacman's ordinary dependency safety.
         // No recursive/cascade options, no bypass, and no fallback after approval.
+        if(!may_dispatch(TransitionPhase::RemoveInstalledForeign)) return result;
         start(TransitionPhase::RemoveInstalledForeign, result.removal);
         result.removal_exit_status = run_command(shell_words::join({"sudo", "pacman", "-R", "--", old.name}));
         if(result.removal_exit_status != 0) return result;
         result.removal = TransitionStatus::Completed;
+        if(!may_dispatch(TransitionPhase::RepositorySystemUpgrade)) return result;
         start(TransitionPhase::RepositorySystemUpgrade, result.repository);
         result.repository_exit_status = execute_ordered_repository_sync_transaction(repository_args, config);
         if(result.repository_exit_status != 0) return result;
@@ -925,7 +947,8 @@ execute_prepared_system_aur_update_operation(
     const AppConfig& config,
     SystemAurUpdatePreflightReporter report_preflight) {
     SystemAurUpdateOperationResult result;
-    if(!prepared.valid_) {
+    if(!prepared.valid_ || !config.matches_review_policy_invocation(prepared.review_policy_invocation_) ||
+       (config.reviewed_source_policy() && !config.has_interactive_recipe_review())) {
         mark_all_not_attempted_for_inconsistency(result);
         return reduce_system_aur_update_result(std::move(result));
     }
@@ -942,9 +965,13 @@ execute_prepared_system_aur_update_operation(
     if(report_preflight != nullptr) {
         report_preflight(*result.preflight_version_lock_correlation);
     }
+    if(config.reviewed_source_policy() && !config.has_interactive_recipe_review()) {
+        mark_all_not_attempted_for_inconsistency(result);
+        return reduce_system_aur_update_result(std::move(result));
+    }
 
     if(const auto* plan = ready_transition(*result.preflight_version_lock_correlation)) {
-        result.coordinated_transition.emplace(execute_coordinated_transition(*plan, result.repository.ordered_pacman_args, config));
+        result.coordinated_transition.emplace(execute_coordinated_transition(*plan, result.repository.ordered_pacman_args, config, prepared.review_policy_invocation_));
         auto& transition = *result.coordinated_transition;
         if(transition.has_partial_completion()) {
             try {

@@ -604,7 +604,7 @@ class SourceArtifactInstallTrustedTransport final {
             binding.work_item.invocation_authority->prepared();
         const std::size_t work_item_index =
             binding.work_item.work_item_index;
-        if(!prepared.aur_build_plan.has_value() ||
+        if(!prepared.aur_build_plan().has_value() ||
            work_item_index >= prepared.invocation.work_items.size()) {
             return false;
         }
@@ -619,7 +619,7 @@ class SourceArtifactInstallTrustedTransport final {
             for(const std::size_t edge_index :
                 selected.build_plan_dependency_edge_indices) {
                 if(edge_index >=
-                       prepared.aur_build_plan->dependency_edges.size() ||
+                       prepared.aur_build_plan()->dependency_edges.size() ||
                    std::find(
                        work_item.build_plan_dependency_edge_indices.begin(),
                        work_item.build_plan_dependency_edge_indices.end(),
@@ -699,11 +699,11 @@ public:
         }
         const PreparedRemoteSourceBuild& prepared = authority.prepared();
         if(prepared.source.source_kind() != SourceBuildSourceKind::Aur ||
-           !prepared.aur_build_plan.has_value() ||
+           !prepared.aur_build_plan().has_value() ||
            work_item_index >= prepared.invocation.work_items.size()) {
             return std::nullopt;
         }
-        const BuildPlan& plan = prepared.aur_build_plan.value();
+        const BuildPlan& plan = prepared.aur_build_plan().value();
         const ProductionSourceBuildWorkItem& work_item =
             prepared.invocation.work_items[work_item_index];
         if(work_item.request.checkout_name != install.package_base_ ||

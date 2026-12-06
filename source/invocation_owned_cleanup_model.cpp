@@ -711,7 +711,7 @@ CleanupInvocationSession::CleanupInvocationSession(
 CleanupInvocationSession CleanupInvocationSession::begin_for_collector(
     PreparedRemoteSourceBuild prepared) {
     if(prepared.source.source_kind() != SourceBuildSourceKind::Aur ||
-       !prepared.aur_build_plan.has_value()) {
+       !prepared.aur_build_plan().has_value()) {
         throw std::invalid_argument(
             "Cleanup invocation session requires a remote AUR preparation.");
     }

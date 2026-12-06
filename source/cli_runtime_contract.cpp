@@ -5,6 +5,7 @@
 #include "localization.hpp"
 #include "source_environment.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <string_view>
 #include <utility>
@@ -422,10 +423,61 @@ ResolvedCliRuntimeContract resolve_cli_runtime_contract(
     return contract;
 }
 
+namespace {
+
+bool supports_reviewed_source_policy(const ParsedCliArguments& parsed, const ResolvedCliRuntimeContract& contract) {
+    if(parsed.cli_overrides.dry_run || parsed.source_selection == PackageSourceSelection::RepoOnly) return false;
+    if(contract.form) {
+        if(parsed.source_selection != PackageSourceSelection::Auto || parsed.root_package_selection_requested ||
+           !contract.form->option_relations.contains(cli_authority::OptionId::AutoAcceptUpstream)) return false;
+        return std::all_of(parsed.tokens.begin(), parsed.tokens.end(), [&](const ParsedCliToken& token) {
+            switch(token.role) {
+                case CliTokenRole::MoguetGlobalOption:
+                case CliTokenRole::Operation:
+                case CliTokenRole::Target:
+                    return true;
+                case CliTokenRole::PacmanOption:
+                    return contract.operation->id == OperationId::Build &&
+                           (token.value == cli_authority::USE_SOURCE_PREFERENCE_OPTION ||
+                            token.value == cli_authority::SAVE_SOURCE_PREFERENCE_OPTION);
+                default:
+                    return false;
+            }
+        });
+    }
+    // Targeted installs intercept only the exact -S grammar; an arbitrary
+    // pacman modifier must never inherit the policy from its first letter.
+    if(parsed.operation == "-S" && !parsed.targets.empty()) {
+        return std::all_of(parsed.tokens.begin(), parsed.tokens.end(), [&](const ParsedCliToken& token) {
+            if(token.role == CliTokenRole::EndOfOptions || token.role == CliTokenRole::OpaqueOperand)
+                return !parsed.root_package_selection_requested;
+            return token.role == CliTokenRole::Operation || token.role == CliTokenRole::Target ||
+                   token.role == CliTokenRole::MoguetGlobalOption ||
+                   (token.role == CliTokenRole::PacmanOption && token.value == cli_authority::PACMAN_NEEDED_OPTION);
+        });
+    }
+    if(parsed.root_package_selection_requested || parsed.source_selection != PackageSourceSelection::Auto) return false;
+    return contract.special_operation &&
+           contract.special_operation->option_relations.contains(cli_authority::OptionId::AutoAcceptUpstream) &&
+           (contract.special_operation->id == SpecialOperationId::SystemAurUpdate ||
+            contract.special_operation->id == SpecialOperationId::SystemAurUpdateNoRefresh);
+}
+
+} // namespace
+
 CliInvocationValidation validate_cli_invocation_contract(
     const ParsedCliArguments& parsed) {
     ResolvedCliRuntimeContract contract =
         resolve_cli_runtime_contract(parsed);
+
+    const bool supports_policy = supports_reviewed_source_policy(parsed, contract);
+    if(parsed.cli_overrides.auto_accept_upstream.has_value() && !supports_policy) {
+        return invalid_invocation(contract,
+                                  {CliInvocationIssueKind::UnsupportedReviewedSourcePolicyOption, parsed.operation,
+                                   *parsed.cli_overrides.auto_accept_upstream ? "--auto-accept-upstream" : "--no-auto-accept-upstream",
+                                   TargetPolicy::None, OperandKind::None},
+                                  DiagnosticClass::Unsupported, DiagnosticOperation::CliParsing);
+    }
 
     // An explicit OFF is still a request for this update contract. Reject it
     // before delegated or information routes can return early.
@@ -665,7 +717,7 @@ CliInvocationValidation validate_cli_invocation_contract(
                 DiagnosticOperation::PacmanDelegation);
         }
     }
-    if(contract.is_delegated()) return CliInvocationValidation{contract, {}};
+    if(contract.is_delegated()) return CliInvocationValidation{contract, {}, supports_policy};
 
     std::optional<CliInvocationIssue> issue;
     DiagnosticOperation operation = DiagnosticOperation::CliParsing;
@@ -676,7 +728,7 @@ CliInvocationValidation validate_cli_invocation_contract(
         issue = validate_operand_contract(parsed, *contract.special_operation);
         operation = diagnostic_operation(contract.special_operation->id);
     }
-    if(!issue.has_value()) return CliInvocationValidation{contract, {}};
+    if(!issue.has_value()) return CliInvocationValidation{contract, {}, supports_policy};
     return invalid_invocation(
         contract, std::move(*issue), DiagnosticClass::Invalid,
         operation);
@@ -685,6 +737,7 @@ CliInvocationValidation validate_cli_invocation_contract(
 std::string cli_invocation_issue_message(
     const CliInvocationIssue& issue) {
     switch(issue.kind) {
+        case CliInvocationIssueKind::UnsupportedReviewedSourcePolicyOption:
         case CliInvocationIssueKind::UnsupportedDevelUpdateOption:
             return localization::format_translated_message(
                 "Option {} is not supported for operation {}.",

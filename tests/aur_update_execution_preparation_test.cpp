@@ -39,7 +39,8 @@ using FilteredPreparationFunction = AurUpdateSourceBuildPreparation (*)(
     DevelRequiresCheckPolicy,
     SavedSourcePreferencePolicy,
     bool,
-    const AppConfig&);
+    const AppConfig&,
+    const AurUpgradePatchSet*);
 static_assert(std::is_same_v<
               decltype(static_cast<FilteredPreparationFunction>(
                   &prepare_aur_update_source_build_invocation)),

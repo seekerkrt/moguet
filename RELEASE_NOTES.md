@@ -1,3 +1,186 @@
+# Moguet v2.13.0
+
+## English
+
+Moguet v2.13.0 adds opt-in acceptance of eligible AUR recipe updates and a
+select-all shortcut for interactive dependency provider selection. It also resolves
+a CMake configure warning.
+
+### Opt-in upstream review acceptance
+
+* [Issue #698](https://github.com/seekerkrt/moguet/issues/698) adds
+  `--auto-accept-upstream` and `--no-auto-accept-upstream`. The
+  `auto_accept_upstream` key under `[review]` accepts only TOML booleans and
+  defaults to `false`. Explicit CLI flags override configuration for one
+  invocation. Combining the two flags or attaching a value is a usage error.
+* The policy applies to ordinary forward updates of canonical AUR Git recipes
+  from a validated baseline to a different exact descendant commit. Moguet
+  displays the complete review and all applicable warnings, checks that the
+  output was flushed, then displays and flushes a notice identifying the
+  policy origin, PackageBase, and exact revision. Only then can Moguet issue
+  a one-time acceptance receipt bound to that work item and revision without
+  reading an answer. The reviewed-state write checks the exact predecessor,
+  and the build uses the exact reviewed commit.
+* Initial and full reviews, divergent history, abnormal recovery including
+  rebaseline or rebind, and all authoritative devel reviews require manual
+  acceptance. Provider and root selection, editing, build mode, patch and
+  metadata decisions, upstream application sources and submodules, and
+  install or removal keep their own confirmations. Policy acceptance records
+  how the recipe was accepted and provides no guarantee about upstream source safety.
+* Eligible routes include remote `build`, supported targeted `-S` installs
+  (Auto, `--aur`, or `--select`), `upgrade` for registered AUR sources,
+  `upgrade-aur`, `upgrade-all`, and exact target-less Auto `-Su` and `-Syu`.
+  In mixed plans the policy applies only to eligible AUR work, including
+  eligible recipes for dependencies. A supported composite upgrade can
+  succeed with no eligible work. An official-only standalone remote build or
+  targeted install rejects either explicit flag before the first package
+  transaction. Either flag is a usage error for official source builds,
+  `build --local` and its AUR dependencies, repository-only `--repo`,
+  inspection or delegated pacman operations, and other unsupported routes.
+  Enabling the setting in config alone keeps those routes usable.
+* With the policy enabled on a supported invocation, non-TTY input,
+  `--noconfirm`, and effective diff skip (`--nodiff` or `review.diff = "skip"`)
+  exit with status 1 before logging, cloning, or starting a package
+  transaction. Use `--diff` to override configured diff skip.
+  With the policy off, existing compatibility builds can still proceed
+  in applicable noninteractive or diff-skip cases and leave reviewed state unchanged.
+
+### Interactive provider selection
+
+* [Issue #697](https://github.com/seekerkrt/moguet/issues/697) adds `a` and
+  `all` as independent tokens in the provider-only grammar, with ASCII
+  case-insensitive matching. They select every displayed candidate from
+  the same source, including uninstalled candidates. Existing numbers, ranges,
+  commas, ASCII whitespace, and exclusions can be combined with the shortcut.
+  For example, `a ^2` selects every candidate except number 2. Exclusions take
+  precedence, duplicates are removed, and the result follows the displayed
+  candidate order.
+* Invalid expressions, including `^all`, `a-3`, and selections made empty by
+  exclusions, discard the entire input and prompt again. A blank line, EOF,
+  or a case-insensitive `q`, `quit`, or `cancel` still cancels. Non-TTY input and
+  `--noconfirm` still stop on an ambiguous provider. The existing preflight,
+  identity, dependency constraint, and conflict or replacement checks still
+  govern the selection before any package transaction. Root-package
+  selection keeps its numeric and `@group` syntax.
+
+### CMake compatibility
+
+* [Issue #696](https://github.com/seekerkrt/moguet/issues/696) sets CMP0156 to
+  `NEW` when available. The policy setting itself resolves the deprecation
+  warning caused by explicit `OLD`. CMake 3.18 remains the minimum. The guard
+  skips the setting before CMake 3.29. The existing link authority and build
+  frontends remain in place. On Arch with CMake 4.5.1, the generated link
+  commands and representative ELF dependencies and dynamic undefined symbols
+  matched across the two policy settings for GNU ld and mold. Execution on
+  CMake 3.18–3.28 was outside the measured range.
+
+### Compatibility and downgrade
+
+* This MINOR release keeps the normal manual v1 reviewed-source lineage and
+  requires no bulk migration of existing healthy state. The first policy
+  acceptance advances only the affected PackageBase's reviewed-source record
+  to v2, which distinguishes `manual`, `policy_cli`, and `policy_config`.
+  Later manual updates in that lineage remain v2. Explicit manual recovery
+  after a warning can produce v2/`manual` when the version of a damaged
+  successor tip is unknown, even if the policy has never been used.
+* Older readers reject v2. Before downgrading, remove the entire
+  `auto_accept_upstream` line from the configuration, even if it is set to
+  `false`. Preserve the existing generation chain and use a compatible
+  binary with it. If you need an older binary, use a separate, private
+  `XDG_STATE_HOME` for that invocation and establish fresh manual baselines.
+  Turning the policy off leaves the stored schema and history intact. State
+  is never automatically deleted, downgraded, or rewritten to accommodate
+  an older reader. VCS/devel Git revision tracking remains off by default.
+
+### Validation
+
+The issue integration checks passed the Owner's Arch host suite (A–D and G)
+for #696 and #697 with 171/171 CTest tests each and for #698 with 172/172.
+The #696 checks also compared generated link commands and representative
+ELF metadata. Final release-candidate validation, including the current Arch
+offline container and actual live provider, AUR, and local lanes, is a
+separate validation run.
+
+## 日本語
+
+Moguet v2.13.0では、条件を満たすAUR recipeの更新を明示的な設定で自動受諾できるようにし、
+対話的な依存provider選択に全選択のショートカットを追加しました。
+CMakeのconfigure時の警告も解消します。
+
+### Upstream reviewの明示的な自動受諾
+
+* [Issue #698](https://github.com/seekerkrt/moguet/issues/698)で
+  `--auto-accept-upstream` と `--no-auto-accept-upstream` を追加しました。
+  `[review]` の `auto_accept_upstream` はTOMLの真偽値だけを受け付け、既定は
+  `false` です。明示したCLIフラグが当回の設定に優先します。正負の併用や値付きの指定はusage errorです。
+* 対象は、検証済みの基準コミットから、それとは異なる正確な子孫コミットへの、
+  正規のAUR Git recipeの通常更新です。review全体と該当する警告を表示してflushの成功を確認し、
+  続けてポリシーの由来、PackageBase、正確なリビジョンの通知も表示し、flushを確認します。
+  この両方が成功したときだけ、受諾の入力を読まずに、処理対象とリビジョンに結び付いた
+  一回限りの受諾証跡を発行します。
+  review済み状態の書き込みでは直前の記録を厳密に照合し、ビルドにはreviewした正確なコミットを使います。
+* 初回・完全review、履歴の分岐、rebaselineやrebindを含む異常復旧、
+  authoritative develのreviewは手動受諾が必要です。provider・root選択、編集、ビルドモード、
+  パッチやメタデータの判断、upstreamアプリケーションのソースやsubmodule、
+  インストール・削除にはそれぞれの確認が適用されます。ポリシー受諾はrecipeの受諾経路を記録するもので、
+  upstreamソースの安全性を保証しません。
+* 対応するのはリモートの `build`、対象付き `-S` の対応インストール（Auto、`--aur`、`--select`）、
+  登録済みAURソースの `upgrade`、`upgrade-aur`、`upgrade-all`、対象なしのexact Auto
+  `-Su`・`-Syu` です。混在する計画では、依存recipeも含め適格なAUR項目だけに適用します。
+  対応する複合更新は適格な項目がなくても成功し得ます。単独のリモートビルドや対象付きインストールが
+  公式パッケージだけに解決された場合、最初のパッケージトランザクション前に明示した正負のフラグを拒否します。
+  公式ソースビルド、`build --local` とそのAUR依存、repository専用の `--repo`、
+  調査やpacman委譲などの対象外経路に明示したフラグは、正負ともusage errorです。
+  設定で有効にしているだけなら、これらの経路も利用できます。
+* 対応する呼び出しでポリシーが有効な場合、非TTY入力、`--noconfirm`、有効なdiffスキップ
+  （`--nodiff` または `review.diff = "skip"`）は、ログ作成、clone、パッケージトランザクションの
+  開始前に終了コード1で止まります。設定によるdiffスキップは `--diff` で上書きできます。
+  ポリシーが無効の場合、該当する非対話経路やdiffスキップでは従来の互換ビルドを継続できる場合があり、
+  review済み状態は進みません。
+
+### 対話的なprovider選択
+
+* [Issue #697](https://github.com/seekerkrt/moguet/issues/697)でprovider専用の文法に
+  `a` と `all` を独立したトークンとして追加しました。ASCIIの大文字小文字を区別せず、
+  未インストールの候補も含め、表示中の同一sourceの全候補を選べます。既存の番号、範囲、
+  カンマ、ASCII空白、除外と組み合わせられます。たとえば `a ^2` は2番以外を選びます。
+  除外が優先され、重複を取り除き、表示された候補順で結果を保持します。
+* `^all`、`a-3`、除外後に空になる選択などの無効な入力は、行全体を破棄して再入力を求めます。
+  空行、EOF、大文字小文字を区別しない `q`、`quit`、`cancel` による取消は従来どおりです。
+  非TTY入力や `--noconfirm` でproviderが曖昧な場合も従来どおり停止します。
+  事前検証、候補の同一性、依存制約、競合・置換の確認はパッケージトランザクション前に引き続き適用します。
+  rootパッケージ選択は既存の数値と `@group` の構文を維持します。
+
+### CMake互換性
+
+* [Issue #696](https://github.com/seekerkrt/moguet/issues/696)で、利用できる場合は
+  CMP0156を `NEW` に設定します。このポリシー設定の変更で、明示 `OLD` に由来する非推奨警告を解消しました。
+  最小バージョンはCMake 3.18のままです。CMake 3.29未満ではガードにより設定をスキップします。
+  リンク設定の既存の責務とビルドの入口は維持します。Arch上のCMake 4.5.1ではGNU ldとmoldのそれぞれで、
+  両ポリシーの生成リンクコマンド、代表ELFの依存ライブラリと動的未定義シンボルが一致しました。
+  CMake 3.18–3.28での実行は未検証です。
+
+### 互換性とダウングレード
+
+* 今回のMINORリリースは通常の手動受諾によるv1履歴を維持し、正常な既存状態の一括移行は不要です。
+  最初のポリシー受諾で、対象PackageBaseのreview済み記録だけがv2へ進み、`manual`、
+  `policy_cli`、`policy_config` を区別します。その後の手動更新も同じ系譜ではv2です。
+  壊れた後続tipの版が判別不能な場合は、ポリシー受諾を使っていなくても、警告後の明示的な
+  手動復旧でv2/`manual` になることがあります。
+* 旧版はv2を拒否します。旧版へ戻す前に、`false` を設定している場合も
+  `auto_accept_upstream` の行を設定ファイルから取り除いてください。
+  既存の世代チェーンを保全し、その状態に対応したバイナリで利用してください。旧版が必要な場合は、
+  その呼び出し専用の私有 `XDG_STATE_HOME` を使い、手動reviewの基準を新しく確立してください。
+  ポリシーを無効にしても保存済みの版と履歴は保持します。旧版に合わせた状態の自動削除・
+  ダウングレード・履歴改変は行いません。VCS/develのGitリビジョン追跡は引き続き既定で無効です。
+
+### 検証
+
+Issue統合時にOwnerがArchホストで実行したA–DとGはPASSしました。CTestの結果は
+Issue #696と#697でそれぞれ171/171、Issue #698で172/172です。
+Issue #696では生成リンクコマンドと代表ELFのメタデータも比較しました。
+現行Archのオフラインコンテナと、実際のprovider・AUR・localを含む最終リリース候補の検証は別の実行です。
+
 # Moguet v2.12.2
 
 ## English

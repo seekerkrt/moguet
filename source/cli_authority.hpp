@@ -86,6 +86,8 @@ enum class GlobalOptionId {
     Details,
     Devel,
     NoDevel,
+    AutoAcceptUpstream,
+    NoAutoAcceptUpstream,
     Count,
 };
 
@@ -113,6 +115,8 @@ inline constexpr std::array<GlobalOptionSpec, static_cast<std::size_t>(GlobalOpt
         {GlobalOptionId::Details, "--details", false},
         {GlobalOptionId::Devel, "--devel", false},
         {GlobalOptionId::NoDevel, "--no-devel", false},
+        {GlobalOptionId::AutoAcceptUpstream, "--auto-accept-upstream", false},
+        {GlobalOptionId::NoAutoAcceptUpstream, "--no-auto-accept-upstream", false},
     }};
 
 constexpr const GlobalOptionSpec& global_option_spec(
@@ -138,6 +142,12 @@ constexpr bool is_devel_update_option_spelling(std::string_view argument) noexce
     const auto token = argument.substr(0, argument.find('='));
     return token == global_option_spec(GlobalOptionId::Devel).token ||
            token == global_option_spec(GlobalOptionId::NoDevel).token;
+}
+
+constexpr bool is_review_policy_option_spelling(std::string_view argument) noexcept {
+    const auto token = argument.substr(0, argument.find('='));
+    return token == global_option_spec(GlobalOptionId::AutoAcceptUpstream).token ||
+           token == global_option_spec(GlobalOptionId::NoAutoAcceptUpstream).token;
 }
 
 inline constexpr std::string_view BUILD_MODE_NORMAL = "normal";
@@ -365,6 +375,8 @@ enum class OptionId {
     SaveSourcePreference,
     Devel,
     NoDevel,
+    AutoAcceptUpstream,
+    NoAutoAcceptUpstream,
     Count,
 };
 
@@ -404,6 +416,8 @@ constexpr OptionId option_id(GlobalOptionId id) noexcept {
     if(id == GlobalOptionId::Details) return OptionId::Details;
     if(id == GlobalOptionId::Devel) return OptionId::Devel;
     if(id == GlobalOptionId::NoDevel) return OptionId::NoDevel;
+    if(id == GlobalOptionId::AutoAcceptUpstream) return OptionId::AutoAcceptUpstream;
+    if(id == GlobalOptionId::NoAutoAcceptUpstream) return OptionId::NoAutoAcceptUpstream;
     return static_cast<OptionId>(id);
 }
 
@@ -547,6 +561,7 @@ enum class OptionSemanticScope : std::uint32_t {
     PackageExport = 1U << 13,
     PresentationDetail = 1U << 14,
     DevelUpdateQuery = 1U << 15,
+    ReviewedSourceAcceptance = 1U << 16,
 };
 
 using OptionSemanticScopeMask = std::uint32_t;
@@ -915,6 +930,24 @@ inline constexpr std::array<OptionContract,
          GrammarOwnership::MoguetOwned, OptionPublicDefinitionRole::Definition,
          OptionCompletionVisibility::SuggestedAndDescribed,
          "cli.updates.devel"},
+        {OptionId::AutoAcceptUpstream,
+         global_option_spec(GlobalOptionId::AutoAcceptUpstream).token,
+         no_token_aliases(), no_option_value(), OptionOccurrence::RepeatIdempotent,
+         final_value_conflicts("review.auto_accept_upstream", OptionId::NoAutoAcceptUpstream),
+         OptionLexicalPlacement::ParserGlobalNormalPosition,
+         option_scope(OptionSemanticScope::ReviewedSourceAcceptance),
+         GrammarOwnership::MoguetOwned, OptionPublicDefinitionRole::Definition,
+         OptionCompletionVisibility::SuggestedAndDescribed,
+         "cli.review.auto-accept-upstream"},
+        {OptionId::NoAutoAcceptUpstream,
+         global_option_spec(GlobalOptionId::NoAutoAcceptUpstream).token,
+         no_token_aliases(), no_option_value(), OptionOccurrence::RepeatIdempotent,
+         final_value_conflicts("review.auto_accept_upstream", OptionId::AutoAcceptUpstream),
+         OptionLexicalPlacement::ParserGlobalNormalPosition,
+         option_scope(OptionSemanticScope::ReviewedSourceAcceptance),
+         GrammarOwnership::MoguetOwned, OptionPublicDefinitionRole::Definition,
+         OptionCompletionVisibility::SuggestedAndDescribed,
+         "cli.review.auto-accept-upstream"},
     }};
 
 constexpr const OptionContract& option_contract(OptionId id) noexcept {
@@ -1157,7 +1190,7 @@ constexpr OptionRelationContract public_syntax_option_relation(
 }
 
 struct OperationOptionRelationSet {
-    std::array<OptionRelationContract, 14> values{};
+    std::array<OptionRelationContract, 16> values{};
     std::size_t count = 0;
 
     constexpr bool contains(OptionId id) const noexcept {
@@ -1183,7 +1216,7 @@ constexpr OperationOptionRelationSet no_operation_option_relations() noexcept {
 template <typename... Ids>
 constexpr OperationOptionRelationSet operation_option_relations(
     Ids... ids) noexcept {
-    static_assert(sizeof...(Ids) <= 14);
+    static_assert(sizeof...(Ids) <= std::tuple_size_v<decltype(OperationOptionRelationSet::values)>);
     OperationOptionRelationSet relations;
     ((relations.values[relations.count++] = relation_contract(ids)), ...);
     return relations;
@@ -1229,6 +1262,7 @@ inline constexpr std::array<OperationFormSpec, 18> MOGUET_OPERATION_FORMS = {{
      operand_with_trailing_assignments(OperandKind::Package),
      TargetPolicy::ExactlyOne,
      operation_option_relations(
+         OptionId::AutoAcceptUpstream, OptionId::NoAutoAcceptUpstream,
          public_syntax_option_relation(
              OptionId::UseSourcePreference,
              OptionPublicSyntax::Optional),
@@ -1258,6 +1292,7 @@ inline constexpr std::array<OperationFormSpec, 18> MOGUET_OPERATION_FORMS = {{
      no_operands(),
      TargetPolicy::None,
      operation_option_relations(
+         OptionId::AutoAcceptUpstream, OptionId::NoAutoAcceptUpstream,
          OptionId::Edit, OptionId::NoEdit,
          OptionId::Diff, OptionId::NoDiff,
          source_no_confirm_option_relation(), OptionId::DryRun,
@@ -1268,6 +1303,7 @@ inline constexpr std::array<OperationFormSpec, 18> MOGUET_OPERATION_FORMS = {{
      no_operands(),
      TargetPolicy::None,
      operation_option_relations(
+         OptionId::AutoAcceptUpstream, OptionId::NoAutoAcceptUpstream,
          OptionId::Edit, OptionId::NoEdit,
          OptionId::Diff, OptionId::NoDiff,
          source_no_confirm_option_relation(), OptionId::DryRun,
@@ -1278,6 +1314,7 @@ inline constexpr std::array<OperationFormSpec, 18> MOGUET_OPERATION_FORMS = {{
      no_operands(),
      TargetPolicy::None,
      operation_option_relations(
+         OptionId::AutoAcceptUpstream, OptionId::NoAutoAcceptUpstream,
          OptionId::Edit, OptionId::NoEdit,
          OptionId::Diff, OptionId::NoDiff,
          source_no_confirm_option_relation(), OptionId::DryRun,
@@ -1564,6 +1601,7 @@ inline constexpr std::array<SpecialOperationSpec,
                           OperandOrderingRule::PreserveInputOrder),
          TargetPolicy::ExactlyOne,
          operation_option_relations(
+             OptionId::AutoAcceptUpstream, OptionId::NoAutoAcceptUpstream,
              public_syntax_option_relation(
                  consumed_option_relation(
                      OptionId::Select,
@@ -1606,6 +1644,7 @@ inline constexpr std::array<SpecialOperationSpec,
          DryRunSupport::Supported, no_operands(),
          TargetPolicy::None,
          operation_option_relations(
+             OptionId::AutoAcceptUpstream, OptionId::NoAutoAcceptUpstream,
              OptionId::Edit, OptionId::NoEdit,
              OptionId::Diff, OptionId::NoDiff,
              source_no_confirm_option_relation(), OptionId::DryRun, OptionId::Details,
@@ -1641,6 +1680,7 @@ inline constexpr std::array<SpecialOperationSpec,
          DryRunSupport::Supported, no_operands(),
          TargetPolicy::None,
          operation_option_relations(
+             OptionId::AutoAcceptUpstream, OptionId::NoAutoAcceptUpstream,
              OptionId::Edit, OptionId::NoEdit,
              OptionId::Diff, OptionId::NoDiff,
              source_no_confirm_option_relation(), OptionId::DryRun, OptionId::Details,

@@ -123,6 +123,10 @@ int run_test_driver(int argc, char* argv[]) {
             "--noconfirm AppConfig has an interactive provider session");
         expect(config.presentation_detail == PresentationDetail::Normal,
                "default snapshot detail is not Normal");
+        UserConfig unchecked;
+        unchecked.review.auto_accept_upstream = true;
+        expect(!make_app_config(unchecked, false, false).reviewed_source_policy(),
+               "An unchecked config aggregate issued a policy capability");
         const AppConfig details_config = make_app_config(
             config.user_config, config.no_confirm, config.rm_deps, PresentationDetail::Detailed);
         expect(details_config.presentation_detail == PresentationDetail::Detailed,

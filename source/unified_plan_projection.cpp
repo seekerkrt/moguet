@@ -1464,12 +1464,7 @@ bool same_registered_source_identity(
 bool same_system_source_options(
     const SystemSourceUpgradeOptionSnapshot& lhs,
     const SystemSourceUpgradeOptionSnapshot& rhs) noexcept {
-    return lhs.no_edit == rhs.no_edit && lhs.no_diff == rhs.no_diff &&
-           lhs.no_confirm == rhs.no_confirm &&
-           lhs.rebuild == rhs.rebuild &&
-           lhs.clean_build == rhs.clean_build &&
-           lhs.rm_deps == rhs.rm_deps && lhs.editor == rhs.editor &&
-           lhs.needed == rhs.needed;
+    return lhs == rhs;
 }
 
 void validate_upgrade_all_snapshot_identity(
@@ -3178,8 +3173,8 @@ project_remote_source_build_unified_plan(
             ResolvedSourceBuildIdentity>(prepared.source));
 
     std::vector<BuildPlanArtifactTargetProjectionResult> projections;
-    const BuildPlan* plan = prepared.aur_build_plan.has_value()
-                                ? &prepared.aur_build_plan.value()
+    const BuildPlan* plan = prepared.aur_build_plan().has_value()
+                                ? &prepared.aur_build_plan().value()
                                 : nullptr;
     RepositoryPackageTransactionIntent repository_transaction;
     bool has_repository_metadata = false;

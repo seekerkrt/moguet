@@ -39,17 +39,7 @@ bool selects_reviewed_devel_recipe(const std::string& contents,
            std::count_if(package.metadata()->children.begin(), package.metadata()->children.end(),
                          [&](const auto& child) { return child.name == target.package_name; }) != 1) return false;
     }
-    unsigned git_count = 0;
-    for(const auto& entry : parsed.metadata()->source_entries) {
-        if(entry.architecture_qualifier) return false;
-        const auto& source = entry.parsed_source;
-        if(source.kind == ParsedSourceEntryKind::Local) continue;
-        if(source.kind != ParsedSourceEntryKind::Vcs || !source.vcs ||
-           source.vcs->recognized_kind != ParsedSourceVcsKind::Git || source.transport_scheme != std::optional<std::string>("https") ||
-           source.vcs->query || (source.vcs->selector && source.vcs->selector->recognized_role != ParsedSourceSelectorRole::Branch)) return false;
-        ++git_count;
-    }
-    if(git_count != 1) return false;
+    if(!has_reviewed_devel_git_source_shape(*parsed.metadata())) return false;
     // Keep intents that need AsDeps/AsExplicit on the existing legacy path.
     // The authoritative path still performs its own fresh policy recheck.
     auto session = PackageMetadataSession::open(intent->database_paths);

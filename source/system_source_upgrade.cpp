@@ -123,7 +123,7 @@ SystemSourceUpgradeOptionSnapshot snapshot_options(const AppConfig& config) {
         config.user_config.build.mode == BuildMode::Rebuild,
         config.user_config.build.mode == BuildMode::Clean,
         config.rm_deps,
-        config.editor, false};
+        config.editor, false, config.review_policy_invocation()};
 }
 
 bool options_match(
@@ -139,7 +139,7 @@ bool options_match(
            snapshot.clean_build ==
                (config.user_config.build.mode == BuildMode::Clean) &&
            snapshot.rm_deps == config.rm_deps &&
-           snapshot.editor == config.editor && !snapshot.needed;
+           snapshot.editor == config.editor && !snapshot.needed && snapshot.review_policy_invocation == config.review_policy_invocation();
 }
 
 std::string system_upgrade_command(const AppConfig& config) {
@@ -1351,6 +1351,29 @@ bool PreparedSystemSourceUpgrade::is_valid() const noexcept {
     return impl_ != nullptr;
 }
 
+#ifdef MOGUET_ENABLE_REGISTERED_PATCH_PREFLIGHT_TEST_BARRIER
+void await_registered_patch_execution_for_test();
+void observe_registered_patch_rejection_for_test(const SystemSourceUpgradeIssue&);
+#endif
+std::optional<SystemSourceUpgradeIssue> PreparedSystemSourceUpgrade::source_execution_mismatch(const AppConfig& config) const {
+    if(!this->impl_) throw std::logic_error("Consumed system source upgrade.");
+    const auto& invocation = this->impl_->state.source_invocation;
+    if(invocation) {
+        try {
+            invocation->require_matching_review_policy(config);
+            invocation->require_matching_patches();
+        } catch(const std::exception& error) {
+            auto issue = make_issue(SystemSourceUpgradeIssueKind::PreparedCorrelationInconsistent,
+                                    SystemSourceUpgradeIssueImpact::BlocksExecution, SystemSourceUpgradePhase::Preparation, error.what());
+#ifdef MOGUET_ENABLE_REGISTERED_PATCH_PREFLIGHT_TEST_BARRIER
+            observe_registered_patch_rejection_for_test(issue);
+#endif
+            return issue;
+        }
+    }
+    return std::nullopt;
+}
+
 const SystemSourceUpgradePreparedSnapshot*
 PreparedSystemSourceUpgrade::snapshot() const noexcept {
     return impl_ == nullptr ? nullptr : &impl_->state.snapshot;
@@ -1881,7 +1904,11 @@ SystemSourceUpgradePreparation prepare_system_source_upgrade(
         prepare_system_only_package_observation(state);
     }
 
-    return SystemSourceUpgradePreparationAccess::make(std::move(state));
+    auto prepared = SystemSourceUpgradePreparationAccess::make(std::move(state));
+#ifdef MOGUET_ENABLE_REGISTERED_PATCH_PREFLIGHT_TEST_BARRIER
+    await_registered_patch_execution_for_test();
+#endif
+    return prepared;
 }
 
 SystemSourceUpgradeResult execute_prepared_system_source_upgrade(
@@ -1933,6 +1960,9 @@ SystemSourceUpgradeResult execute_prepared_system_source_upgrade(
         return result;
     }
 
+    if(auto issue = prepared.source_execution_mismatch(config)) {
+        return block_preparation(std::move(state), std::move(*issue), std::nullopt, RegisteredSourceUpgradeFailureKind::BuildOrInstallFailed);
+    }
     // Read-only preflightはcache capabilityを保持しない。actual executionだけが
     // current XDG stateからrootを取得し、system pacman前にseed/activateする。
     if(state.source_invocation.has_value()) {
@@ -1989,6 +2019,12 @@ SystemSourceUpgradeResult execute_prepared_system_source_upgrade(
             SystemSourceUpgradeUnexpectedExceptionPoint::
                 SystemPhaseStarted);
 #endif
+        if(auto issue = prepared.source_execution_mismatch(config)) {
+            // An observer may have changed the interaction after cache activation.
+            // No system command has started, so its outcome is still NotAttempted.
+            add_inconsistent_issue(result, issue->kind, SystemSourceUpgradePhase::System, std::move(issue->diagnostic));
+            return result;
+        }
         int system_exit_status = 1;
         try {
             system_exit_status = run_command(system_upgrade_command(config));
@@ -2212,6 +2248,7 @@ SystemSourceUpgradeResult execute_prepared_system_source_upgrade(
             try {
                 // POLICY(#272): system phaseと全post-system metadata guardの後、
                 // registered-source checkout/buildより前にphase全体で1回行う。
+                state.source_invocation->require_matching_review_policy(config);
                 result.selected_repository_provider_transaction =
                     execute_selected_repository_provider_transaction(
                         state.source_invocation.value(), config);

@@ -385,7 +385,7 @@ void test_soname_annotations_preserve_selection_and_installed_state() {
 }
 
 void test_noninteractive_session_does_not_read_or_write() {
-    std::istringstream input("2\n");
+    std::istringstream input("a\n");
     std::ostringstream output;
     ProviderSelectionSession session(input, output, false);
 
@@ -432,7 +432,7 @@ void test_candidate_metadata_and_exact_number_selection() {
         "AUR candidate metadata was not presented");
     expect(
         presentation.find(
-            ":: Select providers from [1-2] (1 2, 1,2, 1-2; exclude ^2):") != std::string::npos,
+            ":: Select providers from [1-2] (1 2, 1,2, 1-2; a or all for every candidate; exclude ^2):") != std::string::npos,
         "translated provider prompt sentence was not presented");
 }
 
@@ -576,13 +576,17 @@ void test_lookup_is_not_started_for_noninteractive_small_reuse_or_cancelled_path
             "virtual-dependency", installed_state_candidates(), presenter));
     }
     {
-        std::istringstream input;
-        std::ostringstream output;
-        ProviderSelectionSession session(input, output, true);
-        const std::vector<ProvidedDependency> single_candidate{
-            installed_state_candidates().front()};
-        static_cast<void>(session.select_provider(
-            "virtual-dependency", single_candidate, presenter));
+        for(const auto& offered : {std::vector<ProvidedDependency>{},
+                                   std::vector<ProvidedDependency>{installed_state_candidates().front()}}) {
+            std::istringstream input("a\n");
+            std::ostringstream output;
+            ProviderSelectionSession session(input, output, true);
+            const auto selected = session.select_provider_set(
+                "virtual-dependency", offered, presenter);
+            expect(!selected.has_value() && output.str().empty() &&
+                       input.tellg() == std::streampos(0),
+                   "fresh provider session with fewer than two candidates prompted or read stdin");
+        }
     }
     expect(stub::capture_command_call_count() == 0, "noninteractive or single candidate started lookup");
     expect(stub::initialize_call_count() == 0, "noninteractive or single candidate initialized libalpm");
@@ -892,7 +896,7 @@ void test_selection_set_retains_multiple_members_in_candidate_order() {
 
 void test_public_selection_expression_for_each_source() {
     const std::vector<std::pair<std::string, std::vector<std::size_t>>> cases{
-        {"1", {1}}, {"2", {2}}, {"1 3", {1, 3}}, {"1,3", {1, 3}}, {"1-3", {1, 2, 3}}, {"1-2,4", {1, 2, 4}}, {"1-3 5", {1, 2, 3, 5}}, {"1-3,5", {1, 2, 3, 5}}, {"1 3-5", {1, 3, 4, 5}}, {"1 2,4-6", {1, 2, 4, 5, 6}}, {"^4", {1, 2, 3, 5, 6}}, {"^2-4", {1, 5, 6}}, {"1-5,^3", {1, 2, 4, 5}}, {"1-3 5 ^2", {1, 3, 5}}, {"^2 1-3", {1, 3}}, {"1-3 ^2", {1, 3}}, {"1,1,2", {1, 2}}, {"3,1,2", {1, 2, 3}}};
+        {"1", {1}}, {"2", {2}}, {"1 3", {1, 3}}, {"1,3", {1, 3}}, {"1-3", {1, 2, 3}}, {"1-2,4", {1, 2, 4}}, {"1-3 5", {1, 2, 3, 5}}, {"1-3,5", {1, 2, 3, 5}}, {"1 3-5", {1, 3, 4, 5}}, {"1 2,4-6", {1, 2, 4, 5, 6}}, {"^4", {1, 2, 3, 5, 6}}, {"^2-4", {1, 5, 6}}, {"1-5,^3", {1, 2, 4, 5}}, {"1-3 5 ^2", {1, 3, 5}}, {"^2 1-3", {1, 3}}, {"1-3 ^2", {1, 3}}, {"1,1,2", {1, 2}}, {"3,1,2", {1, 2, 3}}, {"1-6", {1, 2, 3, 4, 5, 6}}, {"a", {1, 2, 3, 4, 5, 6}}, {"A", {1, 2, 3, 4, 5, 6}}, {"all", {1, 2, 3, 4, 5, 6}}, {"all,^2-4", {1, 5, 6}}};
 
     for(const bool is_aur : {false, true}) {
         std::vector<ProvidedDependency> offered;
@@ -953,11 +957,39 @@ void test_public_multiple_presentation_modes_preserve_selection() {
     }
 }
 
+void test_all_selects_installed_and_uninstalled_candidates_in_both_modes() {
+    const std::vector<ProvidedDependency> offered{
+        named_repository_candidate("installed-provider", "virtual"),
+        named_repository_candidate("uninstalled-provider", "virtual")};
+    for(const PresentationDetail detail : {PresentationDetail::Normal, PresentationDetail::Detailed}) {
+        reset_metadata_stubs();
+        enqueue_valid_database_paths();
+        stub::enqueue_local_package_query_present(
+            "installed-provider", "installed-provider", "1.0-1",
+            ALPM_PKG_REASON_EXPLICIT);
+        stub::enqueue_local_package_query_absent("uninstalled-provider");
+
+        std::istringstream input("All\n");
+        std::ostringstream output;
+        ProviderSelectionSession session(input, output, true);
+        ProviderInstalledStateLookup lookup;
+        const auto selected = session.select_provider_set(
+            "virtual", offered,
+            make_provider_installed_state_candidate_presenter(lookup, detail));
+        expect(selected.has_value() && selected->members() == offered,
+               "all selection filtered or reordered candidates by installed state");
+        expect(occurrence_count(output.str(), "[installed]") == 1,
+               "all selection did not show the mixed installed states");
+        stub::require_local_package_query_expectations_consumed();
+    }
+}
+
 void test_public_invalid_expression_retries_atomically() {
     const std::vector<std::string> invalid{
         "0", "7", "3-1", "^4-2", "1-", "-3", "^", "^^3",
         "^ 3", "foo", "1,,3", ",1", "1,", "1 - 3",
-        "1 3 foo", "1,3,99", "^1-6", "1,^1"};
+        "1 3 foo", "1,3,99", "^1-6", "1,^1",
+        "a foo", "a,,2", "a 99", "a 3-1", "a q", "q,a", "a ^1-6"};
     std::vector<ProvidedDependency> offered;
     for(std::size_t index = 1; index <= 6; ++index) {
         offered.push_back(named_repository_candidate(
@@ -974,12 +1006,52 @@ void test_public_invalid_expression_retries_atomically() {
                "invalid line was partially accepted or failed to retry: " + expression);
         expect(occurrence_count(output.str(), ":: Select providers from [1-6]") == 2,
                "invalid line did not retry exactly once: " + expression);
-        if(expression == "^1-6" || expression == "1,^1") {
+        expect(!session.was_cancelled("virtual"), "invalid line cancelled selection: " + expression);
+        if(expression == "^1-6" || expression == "1,^1" || expression == "a ^1-6") {
             expect(output.str().find("Provider selection is empty after exclusions.") !=
                        std::string::npos,
                    "empty result was not a typed invalid selection: " + expression);
         }
     }
+}
+
+void test_all_reuses_only_original_identities() {
+    std::istringstream input("a\n2\n");
+    std::ostringstream output;
+    ProviderSelectionSession session(input, output, true);
+    const auto presenter = make_default_provider_candidate_presenter();
+    const std::vector<ProvidedDependency> offered{
+        named_repository_candidate("a", "virtual"),
+        named_repository_candidate("b", "virtual")};
+    const auto first = session.select_provider_set("virtual>=1", offered, presenter);
+    expect(first.has_value() && first->members() == offered, "all lost an offered identity");
+
+    const auto current_b = named_repository_candidate("b", "virtual", "2.0-1");
+    const auto extra = named_repository_candidate("new", "virtual");
+    const auto current_a = named_repository_candidate("a", "virtual", "3.0-1");
+    const auto reused = session.select_provider_set(
+        "virtual<9", {current_b, extra, current_a}, presenter);
+    expect(reused.has_value() &&
+               reused->members() == std::vector<ProvidedDependency>{current_b, current_a},
+           "all reuse ignored the original identities or current metadata and order");
+
+    const auto incompatible = ProvidedDependency::from_repository(
+        "core", "a", "virtual", "virtual=1", "3.0-1");
+    for(const auto& changed : {std::vector<ProvidedDependency>{current_b, extra},
+                               std::vector<ProvidedDependency>{current_b, extra, incompatible}}) {
+        bool rejected = false;
+        try {
+            static_cast<void>(session.select_provider_set("virtual", changed, presenter));
+        } catch(const ProviderSelectionConflict& error) {
+            rejected = error.dependency_name() == "virtual";
+        }
+        expect(rejected, "all reuse accepted a missing or replaced identity");
+    }
+    expect(occurrence_count(output.str(), ":: Choose a provider for virtual:") == 1,
+           "all reuse prompted again");
+    std::string unread;
+    expect(static_cast<bool>(std::getline(input, unread)) && unread == "2",
+           "all reuse consumed a new choice");
 }
 
 void test_public_multiple_reuse_refresh_and_cancel() {
@@ -1169,13 +1241,20 @@ void test_no_confirm_production_session_is_noninteractive() {
         !session->is_interactive(),
         "--noconfirm production session remained interactive");
     std::ostringstream output;
+    std::istringstream input("a\n");
+    const auto restore_stdin = [](std::streambuf* original) {
+        std::cin.rdbuf(original);
+    };
+    const std::unique_ptr<std::streambuf, decltype(restore_stdin)> stdin_buffer(
+        std::cin.rdbuf(input.rdbuf()), restore_stdin);
     const auto selected = session->select_provider_set(
         "virtual", {named_repository_candidate("a", "virtual"), named_repository_candidate("b", "virtual")},
         [&output](std::ostream&, std::size_t, const ProvidedDependency&) {
             output << "presented";
         });
-    expect(!selected.has_value() && output.str().empty(),
-           "--noconfirm public set path presented or selected a candidate");
+    expect(!selected.has_value() && output.str().empty() &&
+               input.tellg() == std::streampos(0),
+           "--noconfirm public set path read stdin, presented or selected a candidate");
 }
 
 } // namespace
@@ -1205,8 +1284,10 @@ int main() {
         test_selection_set_retains_multiple_members_in_candidate_order();
         test_public_selection_expression_for_each_source();
         test_public_multiple_presentation_modes_preserve_selection();
+        test_all_selects_installed_and_uninstalled_candidates_in_both_modes();
         test_public_invalid_expression_retries_atomically();
         test_public_multiple_reuse_refresh_and_cancel();
+        test_all_reuses_only_original_identities();
         test_selection_set_deduplicates_identity_and_rejects_empty();
         test_selection_set_reuse_refreshes_all_members_and_fails_on_partial_loss();
         test_selection_set_rejects_within_and_cross_dependency_identity_conflicts();

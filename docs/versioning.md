@@ -82,6 +82,18 @@ precedentではない。上記の一般MAJOR/MINOR/PATCH方針を変更しない
 default変更、opt-in手順、古いbinaryの未知`[updates]`拒否可能性とdowngrade時の手動config確認を
 release/migration案内へ明示する。version番号や正式release notesの更新は別のrelease作業で行う。
 
+### v2.13.0の限定的なMINOR判断
+
+[#698](https://github.com/seekerkrt/moguet/issues/698)のAUR recipe受諾policyをv2.13.0の
+MINOR変更とする。built-inはOFFで、通常の手動受諾とそのv1履歴を維持する。新しい正負のCLI optionと
+schema version 1の任意boolean keyで、完全表示した通常のforward updateだけを対象にする。
+人手による明示reviewとpolicy受諾を区別するため、該当PackageBaseを最初のpolicy受諾でv2へ進める。
+版不明の壊れた後続tipは、policy未使用でも警告後の明示手動復旧でv2/manualになり得る。
+
+この判断は、旧readerがv2を拒否する範囲と、旧版へ戻す際はfalseでも新config keyを行ごと外す必要が
+あることを含む。既存の正常な手動利用に一括移行を要求しないことが条件である。
+[旧版での取り扱い](compatibility.md#compat-reviewed-source-state)に従い、一般のversion policyは維持する。
+
 ## PATCH
 
 `PATCH` は、bug fix、docs、build / packaging fix、表示改善、エラー文改善、既存機能の小さな補正で上げる。

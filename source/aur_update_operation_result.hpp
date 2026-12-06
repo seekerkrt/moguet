@@ -140,6 +140,7 @@ struct AurUpdateOperationResult {
     // partial outcome自体はoperation-level snapshotとして失わない。
     std::optional<AurUpdateInvocationExecutionStatus> execution_status;
     std::vector<AurUpdateWorkItemExecutionResult> execution_work_items;
+    std::optional<std::string> review_policy_diagnostic = std::nullopt;
     SelectedRepositoryProviderTransactionResult
         selected_repository_provider_transaction;
 

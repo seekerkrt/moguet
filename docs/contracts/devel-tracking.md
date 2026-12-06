@@ -140,6 +140,12 @@ Slice 8でschema変更もmigration commandも追加しない。
 ${XDG_STATE_HOME:-$HOME/.local/state}/moguet/devel-build-provenance/aur/<PackageBase>/
 ```
 
+canonical AUR recipeのpolicy受諾とGit revisionのtrackingは別設定である。
+`--auto-accept-upstream`でもauthoritative develとbootstrapは手動限定である。policy由来の同一recipe
+recordがあればfull reviewを再提示し、今回の手動receiptを要求する。保存済みoriginの書換えは行わない。
+Pはschema v1（27 keys）を維持し、実際のR generation/digest、選択child、対応するIとのbindingを照合する。
+upstream application sourceの選択とclosureの確認は独立している。[Reviewed-source契約](reviewed-source-state.md)
+
 Issue #411 reviewed-source stateとはnamespace、schema、CAS、publication timingが異なる。
 serialized dataはhistorical evidenceであり、parser resultからlive proofをmintできない。
 transaction token、FD、Post anchor、ALPM session、build-context lifetimeは永続化しない。

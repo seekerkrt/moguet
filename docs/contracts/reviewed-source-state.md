@@ -2,7 +2,7 @@
 
 ## 文書の位置づけ
 
-この文書は、AUR Git sourceについて、最後に利用者が明示的に確認したexact revisionを
+この文書は、AUR Git sourceについて、最後に受諾したexact revisionとその受諾元を
 PackageBase単位で保持し、そのrevisionから次のbuild targetまでをreviewするproduction
 contractである。規範上の正本は日本語本文である。
 
@@ -60,14 +60,14 @@ exact target commitをpinした後、persistent observationとGit object availab
 | Observation | Review lifecycle | State publication |
 | --- | --- | --- |
 | stateなし（`Missing`） | empty treeからexact targetまでのinitial full review | explicit acceptance後に最初のrecordを作る |
-| valid reviewed revision == exact target | already reviewed | promptもstate rewriteも行わない |
-| valid reviewed revision != exact target | previous reviewed revisionからexact targetまでのupdate review | explicit acceptance後だけtargetへ進める |
+| valid reviewed revision == exact target | 通常はalready reviewed。手動必須でpolicy由来ならfull reviewを再提示する | fresh readで既存recordを維持する |
+| valid reviewed revision != exact target | previous reviewed revisionからexact targetまでのupdate review | 手動受諾、または適格なforward updateに対するpolicy受諾後にtargetへ進める |
 | valid baseline objectがmissingまたはcommitではない | cache HEADへfallbackせず、empty treeからexact targetまでをfull rebaseline review | explicit rebaseline acceptance後だけ置換する |
 | current-schema stateがinvalid / corrupted / source-mismatched | reviewed済みと推測せず、empty treeからexact targetまでをfull rebind / rebaseline review | reasonを保持したexplicit acceptance後だけ置換する |
 | unsupported future schema、unsafe history、store failure、inconsistent observation | fail closed | overwriteしない |
 
 update baselineがtargetのancestorでない場合も、cache HEADへfallbackしない。exact baseline treeと
-exact target treeの差分を示し、history divergenceを明示する。baseline unavailableのfallbackは
+exact target treeの差分を示し、history divergenceを明示して手動受諾を要求する。baseline unavailableのfallbackは
 empty-tree full reviewであり、mutable checkoutの状態ではない。
 
 `Invalid`、`Corrupted`、`SourceMismatch`、`UnsupportedFuture`を`Missing`へ丸めない。
@@ -93,12 +93,50 @@ review対象にしない。patch、service unit、sysusers / tmpfiles、helper s
 その他のtracked fileもinventoryから除外しない。`.SRCINFO`はgenerated metadataとしてinventoryに
 残すが、lower-priority表示とし、PKGBUILDやtracked sourceのreview authorityにはしない。
 
-### Explicit acceptance
+### 手動受諾と通常forward updateのpolicy受諾
 
 reviewのmaterialize / 表示成功とacceptanceは別eventである。表示しただけではstateを進めない。
 reviewed-source acceptance promptはdefaultを持たず、interactive TTYで利用者が明示的に入力した
-`y` / `yes`だけがacceptance authorityになる。generic confirmation result、default Yes、
+`y` / `yes`だけが手動受諾のauthorityになる。generic confirmation result、default Yes、
 `--noconfirm`、non-TTY inputをacceptanceへ昇格させない。
+
+#### Policyの入力と対象
+
+`--auto-accept-upstream` / `--no-auto-accept-upstream`は当回限定の値なしflagである。
+優先順位は明示CLI > user configの`[review] auto_accept_upstream` > built-in false。
+schema version 1でstrict TOML booleanだけを受理する。負のoverrideでもconfig全体を検証する。
+同じflagの反復は可能。正負の併用は順不同でusage error、空値を含む値付きflagもusage errorとなる。
+pacman required optionの値と`--`後のoperandはopaqueなデータとして扱う。認識したflagはpacman / makepkgへ転送しない。
+
+| Invocation | Policy対象 |
+| --- | --- |
+| remote `build <pkg>`、対応するtarget付き`-S` Auto / `--aur` / `--select` install | AUR rootと既存のsource planが生成したcanonical AUR依存について、work itemごとに適格性を判定。official root単独ではAUR依存を探索しない。混在planも生成済みのAUR分だけが対象。単独invocationがofficialのみなら明示した正負flagを最初のpackage transaction前に拒否する |
+| 登録済みsourceの`upgrade`、`upgrade-aur`、`upgrade-all`、targetなしのexact Auto `-Su` / `-Syu` | AUR分だけ。対象なしの合法な複合upgradeは受諾を生成せず成功できる |
+| 対応invocationのcanonical AUR dependencyと既存cleanup経路 | 各AUR recipe自身のreviewに適用。依存選択やcleanupの実行承認は別 |
+| official source-build、`build --local`とそのAUR依存、`--repo`、inspection、plan / deps / fetch / dry-run、`-Qua`等の情報取得、pacmanへの委譲、help/version、非対応構文 | 対象外。静的に非対応のinvocationへの明示flagは正負ともusage error。config ONだけなら既存の操作を続ける |
+
+対応invocationのeffective ONにはinteractive stdin、diff表示、通常の確認が必要である。
+non-TTY、`--noconfirm`、`--nodiff`またはeffective `review.diff = "skip"`は、log作成、clone、
+複合upgradeのrepo phaseを含む最初のtransactionより前にexit 1とする。configのskipは`--diff`で上書きできる。
+configによるONは`--no-auto-accept-upstream`で当回解除できる。CLIでONにした場合は正のflagを外す。
+
+#### 受諾からpublicationまで
+
+通常forward updateだけが対象である。検証済みbaselineはexact targetと異なり、targetのancestorであることを
+Gitで確認する。exact targetのinventory・diff・review-sensitive content・警告の完全表示とflushが成功した後、
+受諾元・PackageBase・exact revisionを通知してflushする。両方のflushに成功したときだけ、一回限りのpolicy
+receiptを発行する。受諾の入力は読み取らない。publicationには同じinvocationとwork item、提示したexact target、
+readiness、開始時のCAS predecessorを要求する。configのコピー、prepare/executeをまたぐ場合もidentityと由来を
+維持し、別invocation、由来やrouteの差し替えを実行前に拒否する。
+
+Initial/full、divergence、rebaseline/rebind、すべてのauthoritative develは手動受諾を要する。
+manual-only経路で同一targetのpolicy由来recordに遭遇した場合は、full reviewを再提示し、今回の
+手動receiptを要求する。同じtargetに対する既存recordのbytes、generation、digest、originは保持する。
+通常のAlreadyは新規受諾や書込みを伴わない。保存済みoriginは過去の受諾元を表し、今回のreceiptを作らない。
+
+Policy受諾は人間による明示reviewを証明しない。provider / root選択、editor、build-mode、patch適用・保存、
+metadata評価、upstream application sourceとsubmodule closure、install / removalは各ownerの既存確認に従う。
+ManualInspectionRequiredなど次の停止条件を維持する。
 
 次の経路はreviewed stateをadvanceしない。
 
@@ -112,10 +150,19 @@ reviewed-source acceptance promptはdefaultを持たず、interactive TTYで利�
 - manual inspection requiredまたはreview-sensitive source unrenderable
 - lifecycle / Git / checkout / state-store failure
 
-current compatibilityを維持できる明示skip、decline、safe No、`--noconfirm`、non-TTY経路は、
+policyがOFFでcurrent compatibilityを維持できる明示skip、decline、safe No、`--noconfirm`、non-TTY経路は、
 reviewed authorityを持たないcompatibility-only buildとして継続し得る。ただしstateは据え置く。
 q-family、EOF、input failure、unsupported review、unsafe / future / inconsistent state等、operation
 stopに分類された経路はbuildへ進まない。
+
+#### Recordの版と旧reader
+
+通常の手動受諾だけなら既存のv1形式で保存し、最初のpolicy受諾で該当PackageBaseだけv2へ進む。
+v1のoriginはmanual。v2の `acceptance_origin` は `manual`、`policy_cli`、`policy_config` のいずれかで、
+後続の手動更新もv2を維持する。検証済みchainで壊れた後続tipの版が判別不能な場合には、警告後の明示full
+手動復旧でv2/manualを発行し得る。future / unsafe historyは復旧の対象外。旧readerはv2を拒否する。
+既存のv1を一括移行せず、OFFへの変更でもrecordを書き戻さない。旧版でのconfigとstateの取り扱いは
+[互換性契約](../compatibility.md#compat-reviewed-source-state)に従う。
 
 ### Initial devel tracking bootstrapのfull review
 
@@ -129,7 +176,7 @@ Missingへの偽装・削除・修復は行わない。bootstrapの開始確認�
 
 publicationはreview開始時に読んだexact record identityとraw contentsをguardにするCAS semanticsを
 持つ。別processが先に新しいstateをpublishした場合、stale writerはlast-writer-winsで上書きしない。
-current stateが同じexact targetへ既に進んでいる場合だけidempotent same-target successとして扱い、
+current stateが同じexact targetへ既に進んでいる場合だけ、先行writerのbytes・generation・digest・originを保持してidempotent same-target successとして扱い、
 別target、future schema、unsafe history、観測不能なconflictをretry writeへ変えない。
 
 acceptance tokenを得た直後にはpublishしない。exact targetのdetached checkout materialization、

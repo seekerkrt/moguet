@@ -170,6 +170,25 @@
       "Version": "1.0-1",
       "Provides": ["virtual-dep-150"]
     },
+    "planned-provider-conflict-root": {
+      "Name": "planned-provider-conflict-root",
+      "PackageBase": "planned-provider-conflict-root",
+      "Version": "1.0-1",
+      "Depends": ["planned-provider-conflict-virtual"]
+    },
+    "planned-provider-conflict-first": {
+      "Name": "planned-provider-conflict-first",
+      "PackageBase": "planned-provider-conflict-first",
+      "Version": "1.0-1",
+      "Provides": ["planned-provider-conflict-virtual"],
+      "Conflicts": ["planned-provider-conflict-second"]
+    },
+    "planned-provider-conflict-second": {
+      "Name": "planned-provider-conflict-second",
+      "PackageBase": "planned-provider-conflict-second",
+      "Version": "1.0-1",
+      "Provides": ["planned-provider-conflict-virtual"]
+    },
     "split-child": {
       "Name": "split-child",
       "PackageBase": "split-base",
@@ -206,6 +225,7 @@
     }
   },
   "providers": {
-    "virtual-dep-150": ["provider-a", "provider-b"]
+    "virtual-dep-150": ["provider-a", "provider-b"],
+    "planned-provider-conflict-virtual": ["planned-provider-conflict-first", "planned-provider-conflict-second"]
   }
 }

@@ -94,6 +94,12 @@ function __moguet_option_id --argument-names word
         case '--no-devel'
             echo 25
             return 0
+        case '--auto-accept-upstream'
+            echo 26
+            return 0
+        case '--no-auto-accept-upstream'
+            echo 27
+            return 0
         case '--use-patches'
             echo 22
             return 0
@@ -262,17 +268,17 @@ function __moguet_tracking_context --argument-names operation
         case '-Qua'
             set allowed 0 1 2 3 4 6 7 8 9 20 24 25
         case 'upgrade'
-            set allowed 0 1 2 3 4 5 6 7 8 24 25
+            set allowed 26 27 0 1 2 3 4 5 6 7 8 24 25
         case 'upgrade-aur'
-            set allowed 0 1 2 3 4 5 6 7 8 20 24 25
+            set allowed 26 27 0 1 2 3 4 5 6 7 8 20 24 25
         case 'upgrade-all'
-            set allowed 0 1 2 3 4 5 6 7 8 20 24 25
+            set allowed 26 27 0 1 2 3 4 5 6 7 8 20 24 25
         case '-Syu'
-            set allowed 0 1 2 3 4 5 20 6 7 8 24 25 18
+            set allowed 26 27 0 1 2 3 4 5 20 6 7 8 24 25 18
         case '-Su'
-            set allowed 0 1 2 3 4 5 20 6 7 8 24 25 18
+            set allowed 26 27 0 1 2 3 4 5 20 6 7 8 24 25 18
         case ''
-            set allowed 0 1 2 3 4 6 7 8 9 20 24 25 5 18
+            set allowed 0 1 2 3 4 6 7 8 9 20 24 25 26 27 5 18
         case '*'
             return 1
     end
@@ -289,16 +295,63 @@ function __moguet_tracking_context --argument-names operation
     return 0
 end
 
+function __moguet_reviewed_policy_context --argument-names operation candidate
+    set -l allowed
+    switch "$operation"
+        case 'build'
+            set allowed 26 27 21 23 0 1 2 3 4 6 7 8 20 9
+        case 'upgrade'
+            set allowed 26 27 0 1 2 3 4 6 7 8 24 25
+        case 'upgrade-aur'
+            set allowed 26 27 0 1 2 3 4 6 7 8 20 24 25
+        case 'upgrade-all'
+            set allowed 26 27 0 1 2 3 4 6 7 8 20 24 25
+        case '-S'
+            set allowed 26 27 10 18 0 1 2 3 4 6 7 8 11 20
+        case '-Syu'
+            set allowed 26 27 0 1 2 3 4 20 6 7 8 24 25 18
+        case '-Su'
+            set allowed 26 27 0 1 2 3 4 20 6 7 8 24 25 18
+        case ''
+            set allowed 26 27 21 23 0 1 2 3 4 6 7 8 20 9 24 25 10 18 11
+        case '*'
+            return 1
+    end
+    set -l seen_operation false
+    set -l operand false
+    set -l selected false
+    for word in (commandline -opc)[2..-1]
+        set word (string unescape -- "$word"); or return 1
+        if test -n "$operation"; and test "$operation" = "$word"; and test $seen_operation = false
+            set seen_operation true
+            continue
+        end
+        set -l actual (__moguet_option_id "$word")
+        if test (count $actual) -eq 1
+            contains -- $actual $allowed; or return 1
+            contains -- "$word" --nodiff --noconfirm; and test "$candidate" = 26; and return 1
+            test "$word" = --select; and set selected true
+        else
+            test $seen_operation = true; and not string match -q -- '-*' "$word"; or return 1
+            set operand true
+        end
+    end
+    test "$operation" != -S; or test $selected = true; or test $operand = true
+end
+
 function __moguet_operation_allows --argument-names option_id
     __moguet_option_context; or return 1
     set -l operation (__moguet_operation)
+    if contains -- $option_id 26 27
+        __moguet_reviewed_policy_context "$operation" "$option_id"; or return 1
+    end
     if contains -- $option_id 24 25
         __moguet_tracking_context "$operation"; and return 0; or return 1
     end
     if test "$operation" = '-Qua'; and test "$option_id" = 20; return 0; end
     if test "$operation" = '-S'; and test "$option_id" = 20; and __moguet_has_option_id 5; return 0; end
     if test -z "$operation"
-        contains -- $option_id 13 14 0 1 2 3 4 5 6 7 8 9 10 11 12 20 24 25; and return 0; or return 1
+        contains -- $option_id 13 14 0 1 2 3 4 5 6 7 8 9 10 11 12 20 24 25 26 27; and return 0; or return 1
     end
     switch $operation
         case '-Q'
@@ -312,19 +365,19 @@ function __moguet_operation_allows --argument-names option_id
                 contains -- $option_id 0 1 4 5 6 7 8 15 22; and return 0; or return 1
             else if __moguet_has_operand 'build'
                 __moguet_form_prefix_valid 'build' 0; or return 1
-                contains -- $option_id 21 23 0 1 2 3 4 5 6 7 8 20; and return 0; or return 1
+                contains -- $option_id 26 27 21 23 0 1 2 3 4 5 6 7 8 20; and return 0; or return 1
             else
-                contains -- $option_id 21 23 0 1 2 3 4 5 6 7 8 20 15; and return 0; or return 1
+                contains -- $option_id 26 27 21 23 0 1 2 3 4 5 6 7 8 20 15; and return 0; or return 1
             end
         case 'upgrade'
             __moguet_form_prefix_valid 'upgrade' 0; or return 1
-            contains -- $option_id 0 1 2 3 4 5 6 7 8 24 25; and return 0; or return 1
+            contains -- $option_id 26 27 0 1 2 3 4 5 6 7 8 24 25; and return 0; or return 1
         case 'upgrade-aur'
             __moguet_form_prefix_valid 'upgrade-aur' 0; or return 1
-            contains -- $option_id 0 1 2 3 4 5 6 7 8 20 24 25; and return 0; or return 1
+            contains -- $option_id 26 27 0 1 2 3 4 5 6 7 8 20 24 25; and return 0; or return 1
         case 'upgrade-all'
             __moguet_form_prefix_valid 'upgrade-all' 0; or return 1
-            contains -- $option_id 0 1 2 3 4 5 6 7 8 20 24 25; and return 0; or return 1
+            contains -- $option_id 26 27 0 1 2 3 4 5 6 7 8 20 24 25; and return 0; or return 1
         case 'clean'
             __moguet_form_prefix_valid 'clean' 0; or return 1
             contains -- $option_id 4; and return 0; or return 1
@@ -375,9 +428,9 @@ function __moguet_operation_allows --argument-names option_id
             __moguet_has_option_id 10; and set selected true
             if test $selected = true
                 __moguet_form_prefix_valid '-S' 0; or return 1
-                contains -- $option_id 10 18 0 1 2 3 4 5 6 7 8 11 12 20; and return 0; or return 1
+                contains -- $option_id 26 27 10 18 0 1 2 3 4 5 6 7 8 11 12 20; and return 0; or return 1
             else
-                contains -- $option_id 18 4 10; and return 0; or return 1
+                contains -- $option_id 18 4 10 26 27; and return 0; or return 1
             end
         case '-Syu'
             set -l selected false
@@ -388,7 +441,7 @@ function __moguet_operation_allows --argument-names option_id
             else if __moguet_has_operand '-Syu'
                 contains -- $option_id 18 4; and return 0; or return 1
             else
-                contains -- $option_id 0 1 2 3 4 5 20 6 7 8 24 25 18 12 19; and return 0; or return 1
+                contains -- $option_id 26 27 0 1 2 3 4 5 20 6 7 8 24 25 18 12 19; and return 0; or return 1
             end
         case '-Su'
             set -l selected false
@@ -399,7 +452,7 @@ function __moguet_operation_allows --argument-names option_id
             else if __moguet_has_operand '-Su'
                 contains -- $option_id 18 4; and return 0; or return 1
             else
-                contains -- $option_id 0 1 2 3 4 5 20 6 7 8 24 25 18 12 19; and return 0; or return 1
+                contains -- $option_id 26 27 0 1 2 3 4 5 20 6 7 8 24 25 18 12 19; and return 0; or return 1
             end
         case '-Ss'
             contains -- $option_id 18 4; and return 0; or return 1
@@ -465,6 +518,10 @@ function __moguet_candidate_available --argument-names option_id
             __moguet_has_option_id 25; and return 1
         case 25
             __moguet_has_option_id 24; and return 1
+        case 26
+            __moguet_has_option_id 27; and return 1
+        case 27
+            __moguet_has_option_id 26; and return 1
         case 22
             __moguet_has_option_id 0; and return 1
             __moguet_has_option_id 5; and return 1
@@ -526,6 +583,8 @@ complete -c moguet -f -n '__moguet_candidate_available 21' -a '--use-preference'
 complete -c moguet -f -n '__moguet_candidate_available 23' -a '--save-preference' -d 'Moguet options: Save explicit V=K after remote build/install success as a new preference; conflicts with --use-preference and --dry-run'
 complete -c moguet -f -n '__moguet_candidate_available 24' -a '--devel' -d 'Moguet options: Request Git revision tracking in addition to AUR package-version updates; explicit CLI overrides config, default OFF'
 complete -c moguet -f -n '__moguet_candidate_available 25' -a '--no-devel' -d 'Moguet options: Disable Git revision tracking for this invocation, overriding config'
+complete -c moguet -f -n '__moguet_candidate_available 26' -a '--auto-accept-upstream' -d 'Moguet options: Accept eligible canonical AUR recipe forward updates after complete review display for this invocation'
+complete -c moguet -f -n '__moguet_candidate_available 27' -a '--no-auto-accept-upstream' -d 'Moguet options: Disable policy acceptance of canonical AUR recipe updates for this invocation, overriding config'
 complete -c moguet -f -n '__moguet_candidate_available 22' -a '--use-patches' -d 'Moguet options: Explicitly select saved recipe patches for build --local; requires metadata evaluation consent'
 complete -c moguet -f -n '__moguet_candidate_available 16' -a '--output-dir=' -d 'Moguet options: Select an existing export parent for -G'
 complete -c moguet -f -n '__moguet_candidate_available 17' -a '--recursive' -d 'Moguet options: Resolve dependencies recursively'

@@ -1329,12 +1329,12 @@ int cmd_build(
     RemoteSourceBuildInvocation invocation,
     const AppConfig& config) {
     try {
-        const RemoteSourceBuildResult result = build_source_target(
-            invocation.package_name,
-            invocation.source_environment, config,
-            invocation.use_source_preference
-                ? SourceEnvironmentEmptyValuePolicy::Omit
-                : SourceEnvironmentEmptyValuePolicy::Forward);
+        const auto environment_policy = invocation.use_source_preference
+                                            ? SourceEnvironmentEmptyValuePolicy::Omit
+                                            : SourceEnvironmentEmptyValuePolicy::Forward;
+        const RemoteSourceBuildResult result = invocation.classified_source_
+                                                   ? execute_prepared_remote_source_build(require_prepared_remote_source_build(invocation.package_name, invocation.source_environment, config, environment_policy, &*invocation.classified_source_), config)
+                                                   : build_source_target(invocation.package_name, invocation.source_environment, config, environment_policy);
         // Optional rmdeps has its own outcome. A command failure there must
         // not erase the successful build/install environment being promoted.
         if(invocation.source_preference_to_save && result.build_install.is_success()) {
@@ -1894,6 +1894,9 @@ int cmd_upgrade(const AppConfig& config) try {
                    RegisteredSourceUpgradeFailureKind::
                        InvalidPreferenceName;
         });
+    if(config.has_explicit_review_policy() && !has_invalid_preference && !result.has_selected_aur_recipe()) {
+        Logger::info(localization::format_translated_message("No canonical {} recipe updates were selected for execution.", "AUR"));
+    }
     return has_invalid_preference ? 1 : 0;
 } catch(const ConfirmationOperationStopped& stop) {
     report_confirmation_stop(stop.result(), DiagnosticOperation::Upgrade, DiagnosticPhase::Preflight);

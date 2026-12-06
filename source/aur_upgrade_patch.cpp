@@ -227,7 +227,7 @@ std::optional<ProductionSourceBuildProvenance> AurUpgradePatchCandidate::provena
     return std::nullopt;
 }
 
-void AurUpgradePatchCandidate::require_unchanged() const {
+void AurUpgradePatchCandidate::require_unchanged() const try {
     if(state_->cleaned) throw std::logic_error(localization::format_translated_message("{} patch candidate already cleaned.", "AUR"));
     state_->workspace.require_unchanged_identity();
     if(state_->modified) {
@@ -238,6 +238,18 @@ void AurUpgradePatchCandidate::require_unchanged() const {
             throw std::runtime_error(localization::translate_message("Saved recipe patch candidate changed after replay."));
         if(state_->metadata) state_->metadata->require_matches(*state_->modified);
     }
+} catch(const LocalSourceRootError& error) {
+    // A retained PKGBUILD/.SRCINFO can detect an edit before the supported-file
+    // snapshot comparison. Its internal what() token carries no user diagnostic.
+    const auto& failure = error.failure();
+    const auto path = terminal_safe_text::escape_utf8(failure.path.string());
+    if(failure.code == LocalSourceRootErrorCode::ContentChanged)
+        std::throw_with_nested(std::runtime_error(localization::format_translated_message(
+            "Local source entry content changed during the operation: {}", path)));
+    if(failure.code == LocalSourceRootErrorCode::ConcurrentReplacement)
+        std::throw_with_nested(std::runtime_error(localization::format_translated_message(
+            "Local source entry changed identity during the operation: {}", path)));
+    throw;
 }
 
 void AurUpgradePatchCandidate::require_matches(const ProductionSourceBuildWorkItem& item) const {
@@ -367,8 +379,14 @@ bool AurUpgradePatchSet::consider(const ResolvedAurSourceBuildIdentity& source,
     request.aur_review_identity = identity;
     auto candidate = std::shared_ptr<AurUpgradePatchCandidate>(new AurUpgradePatchCandidate(std::make_unique<AurUpgradePatchCandidate::State>(
         identity, std::move(series), request, std::move(workspace), std::move(recipe_cache))));
+    candidate->review_policy_invocation_ = config.review_policy_invocation();
     selected_.emplace(base, candidate);
     request.upgrade_patch = candidate;
+    if(config.reviewed_source_policy()) {
+        request.reviewed_state_preflight = preflight_reviewed_source_fatal_state_for_production(request);
+        request.review_policy_work_item = std::shared_ptr<const ReviewedSourcePolicyWorkItem>(
+            new ReviewedSourcePolicyWorkItem(config.reviewed_source_policy(), request, targets, config.rm_deps));
+    }
     const ReviewedDevelSourceBuildIntent intent{request, std::move(targets), database, config.rm_deps, {config.no_confirm}};
     try {
         candidate->state_->prepared.emplace(prepare_source_build_for_execution(

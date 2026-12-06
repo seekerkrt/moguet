@@ -165,6 +165,12 @@ bool apply_moguet_global_option(const std::string& arg, ParsedCliArguments& pars
         case cli_authority::GlobalOptionId::Details:
             parsed.cli_overrides.presentation_detail = PresentationDetail::Detailed;
             break;
+        case cli_authority::GlobalOptionId::AutoAcceptUpstream:
+        case cli_authority::GlobalOptionId::NoAutoAcceptUpstream:
+            return apply_final_value_override(
+                parsed.cli_overrides.auto_accept_upstream,
+                option.value() == cli_authority::GlobalOptionId::AutoAcceptUpstream,
+                "review.auto_accept_upstream", [](bool value) { return value ? "true" : "false"; });
         case cli_authority::GlobalOptionId::Devel:
         case cli_authority::GlobalOptionId::NoDevel:
             return apply_final_value_override(
@@ -218,6 +224,9 @@ UserConfig compose_user_config(
     if(cli_overrides.build_mode.has_value()) {
         user_config.build.mode = cli_overrides.build_mode.value();
     }
+    if(cli_overrides.auto_accept_upstream.has_value()) {
+        user_config.review.auto_accept_upstream = *cli_overrides.auto_accept_upstream;
+    }
     if(cli_overrides.devel.has_value()) {
         user_config.updates.devel = *cli_overrides.devel;
     }
@@ -241,7 +250,7 @@ std::optional<ParsedCliArguments> parse_cli_arguments(int argc, char* argv[]) {
         }
 
         if(!parsed.pending_option && !parsed.end_of_options &&
-           cli_authority::is_devel_update_option_spelling(arg) && arg.find('=') != std::string::npos) {
+           (cli_authority::is_devel_update_option_spelling(arg) || cli_authority::is_review_policy_option_spelling(arg)) && arg.find('=') != std::string::npos) {
             report_parse_error(localization::format_translated_message(
                 "Option {} does not accept a value.", arg.substr(0, arg.find('='))));
             return std::nullopt;

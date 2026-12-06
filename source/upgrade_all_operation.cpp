@@ -60,7 +60,7 @@ bool options_match(
            snapshot.clean_build ==
                (config.user_config.build.mode == BuildMode::Clean) &&
            snapshot.rm_deps == config.rm_deps &&
-           snapshot.editor == config.editor;
+           snapshot.editor == config.editor && !snapshot.needed && snapshot.review_policy_invocation == config.review_policy_invocation();
 }
 
 bool environments_match(
@@ -88,13 +88,7 @@ bool environments_match(
 bool option_snapshots_match(
     const SystemSourceUpgradeOptionSnapshot& lhs,
     const SystemSourceUpgradeOptionSnapshot& rhs) noexcept {
-    return lhs.no_edit == rhs.no_edit &&
-           lhs.no_diff == rhs.no_diff &&
-           lhs.no_confirm == rhs.no_confirm &&
-           lhs.rebuild == rhs.rebuild &&
-           lhs.clean_build == rhs.clean_build &&
-           lhs.rm_deps == rhs.rm_deps &&
-           lhs.editor == rhs.editor;
+    return lhs == rhs;
 }
 
 bool source_entries_match(
@@ -841,9 +835,9 @@ void map_filtered_result_status(UpgradeAllOperationResult& aggregate) {
             return;
         case AurUpdateOperationStatus::BlockedBeforeExecution:
             aggregate.status =
-                UpgradeAllOperationStatus::StoppedBeforeAurExecution;
+                filtered.reduced_operation_result.review_policy_diagnostic ? UpgradeAllOperationStatus::StoppedOnAurFailure : UpgradeAllOperationStatus::StoppedBeforeAurExecution;
             aggregate.stopped_phase =
-                UpgradeAllOperationPhase::AurPreparation;
+                filtered.reduced_operation_result.review_policy_diagnostic ? UpgradeAllOperationPhase::AurExecution : UpgradeAllOperationPhase::AurPreparation;
             aggregate.aur.status =
                 UpgradeAllAurPhaseStatus::BlockedBeforeExecution;
             return;
@@ -1462,7 +1456,8 @@ UpgradeAllOperationResult execute_prepared_upgrade_all_operation(
         prepared.impl_->snapshot;
     const SystemSourceUpgradePreparedSnapshot* nested_snapshot =
         prepared.impl_->system_source.snapshot();
-    if(!options_match(snapshot.system_source.options, config)) {
+    if(!options_match(snapshot.system_source.options, config) ||
+       (config.reviewed_source_policy() && !config.has_interactive_recipe_review())) {
         return make_preexecution_rejection(
             std::move(snapshot),
             UpgradeAllOperationIssueKind::OptionSnapshotMismatch,
@@ -1485,6 +1480,10 @@ UpgradeAllOperationResult execute_prepared_upgrade_all_operation(
             source_correlation_mismatch_diagnostic());
     }
 
+    if(auto issue = prepared.impl_->system_source.source_execution_mismatch(config)) {
+        return make_preexecution_rejection(std::move(snapshot), UpgradeAllOperationIssueKind::SourceSnapshotMismatch,
+                                           std::move(issue->diagnostic), UpgradeAllOperationStatus::BlockedBeforeMutation);
+    }
     std::optional<ValidatedCacheRoot> execution_cache_root;
     try {
         // Preparation intentionally retained no filesystem capability. Adopt

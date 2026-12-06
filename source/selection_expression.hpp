@@ -6,11 +6,17 @@
 #include <variant>
 #include <vector>
 
-// Candidate indices are one-origin. The parser owns only numeric syntax;
-// callers add domain-specific includes before normalization.
+// Candidate indices are one-origin. Callers add domain-specific includes
+// before normalization.
 struct SelectionExpression {
     std::vector<std::size_t> include_indices;
     std::vector<std::size_t> exclude_indices;
+    bool includes_all = false;
+};
+
+enum class SelectionExpressionGrammar {
+    NumericOnly,
+    NumericWithAll
 };
 
 enum class SelectionExpressionIssueKind {
@@ -34,11 +40,13 @@ struct SelectionExpressionParseResult {
 
 // Empty text yields an empty expression; cancellation belongs to the session.
 SelectionExpressionParseResult parse_selection_expression(
-    std::string_view input, std::size_t candidate_count);
+    std::string_view input, std::size_t candidate_count,
+    SelectionExpressionGrammar grammar = SelectionExpressionGrammar::NumericOnly);
 
 using NormalizedSelectionExpressionResult = std::variant<
     std::vector<std::size_t>, SelectionExpressionIssue>;
 
-// Excludes always win. With no includes, excludes apply to all candidates.
+// Explicit all and exclude-only expressions start with all candidates.
+// Excludes always win.
 NormalizedSelectionExpressionResult normalize_selection_expression(
     const SelectionExpression& expression, std::size_t candidate_count);

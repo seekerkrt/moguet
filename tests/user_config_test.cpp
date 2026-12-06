@@ -39,6 +39,7 @@ void print_config(const UserConfig& config) {
               << "REVIEW_DIFF=" << review_policy_name(config.review.diff)
               << '\n'
               << "BUILD_MODE=" << build_mode_name(config.build.mode) << '\n'
+              << "AUTO_ACCEPT_UPSTREAM=" << (config.review.auto_accept_upstream ? "true" : "false") << '\n'
               << "UPDATES_DEVEL=" << (config.updates.devel ? "true" : "false") << '\n';
 }
 

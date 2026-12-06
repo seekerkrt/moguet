@@ -4,6 +4,7 @@
 #include "local_source_root.hpp"
 #include "local_source_workspace.hpp"
 #include "source_preference.hpp"
+#include "source_install.hpp"
 
 #include <string>
 #include <optional>
@@ -24,6 +25,12 @@ struct RemoteSourceBuildInvocation {
     SourceBuildEnvironment source_environment;
     bool use_source_preference = false;
     std::optional<PreparedSourcePreferenceContents> source_preference_to_save;
+
+private:
+    // Only the CLI can attach its pre-log classification to this very request.
+    friend int run_moguet(int, char**);
+    friend int cmd_build(RemoteSourceBuildInvocation, const AppConfig&);
+    std::optional<SourcePolicyRootClassification> classified_source_;
 };
 
 PreparedLocalSourceBuildRoute prepare_local_source_build_route(

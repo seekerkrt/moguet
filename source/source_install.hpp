@@ -1,6 +1,8 @@
 #pragma once
 
+#include "app_config.hpp"
 #include "artifact_install_plan.hpp"
+#include "aur_upgrade_patch.hpp"
 #include "dependency_provider.hpp"
 #include "dependency_cleanup_execution.hpp"
 #include "dependency_plan.hpp"
@@ -8,9 +10,11 @@
 #include "repository_query.hpp"
 #include "separated_package_base_source_build.hpp"
 #include "source_build.hpp"
+#include "source_preference.hpp"
 #include "trusted_alpm_receipt_transport.hpp"
 #include "trusted_cache.hpp"
 
+#include <algorithm>
 #include <exception>
 #include <functional>
 #include <optional>
@@ -289,9 +293,46 @@ struct ProductionSourceBuildWorkItem {
     // 1 invocationでadoptした同一cache-root capabilityを全build unitが共有する。
     // static model生成中はemptyで、production invocation preparationだけが設定する。
     std::optional<ValidatedCacheRoot> cache_root;
+    bool operator==(const ProductionSourceBuildWorkItem&) const = default;
 };
 
-// PacmanDatabasePathsはinvocationで1回だけ解決し、全build unitへvalueとして共有する。
+// The prepared order belongs to this invocation. Retain the grant even if a
+// mutable execution request loses its identity, slot, or entire work item.
+class PreparedSourceReviewPolicy final {
+public:
+    PreparedSourceReviewPolicy() = default;
+    bool operator==(const PreparedSourceReviewPolicy&) const = default;
+
+private:
+    friend struct PreparedProductionSourceBuildInvocation;
+    friend PreparedProductionSourceBuildInvocation prepare_production_source_build_invocation(
+        std::vector<ProductionSourceBuildWorkItem>, const AppConfig&);
+    friend PreparedProductionSourceBuildInvocation prepare_local_source_build_dependency_invocation(
+        LocalSourceBuildDependencyPreparation, const ValidatedCacheRoot&, const AppConfig&);
+    explicit PreparedSourceReviewPolicy(const AppConfig& config, const std::vector<ProductionSourceBuildWorkItem>& items)
+        : owner_(config.review_policy_invocation()) {
+        if(!config.reviewed_source_policy()) return;
+        this->grants_.reserve(items.size());
+        for(const auto& item : items) {
+            this->grants_.push_back({item.request.review_policy_work_item, item.required_target_provenance, item.artifact_lifecycle_intent,
+                                     item.repository_identity, item.repository_identity ? std::optional(item.request) : std::nullopt,
+                                     item.repository_identity ? item.required_targets : std::vector<RequiredPackageArtifactTarget>{}});
+        }
+    }
+    std::shared_ptr<const ReviewedSourcePolicyInvocation> owner_;
+    struct WorkItem {
+        std::shared_ptr<const ReviewedSourcePolicyWorkItem> grant;
+        RequiredTargetProvenance provenance;
+        ArtifactLifecycleIntent lifecycle;
+        std::optional<ResolvedRepositorySourceBuildIdentity> repository_identity;
+        std::optional<SourceBuildRequest> repository_request;
+        std::vector<RequiredPackageArtifactTarget> repository_targets;
+        bool operator==(const WorkItem&) const = default;
+    };
+    std::vector<WorkItem> grants_;
+};
+
+// PacmanDatabasePathsはinvocationで1回だけ解決し、全build unitで共有する。
 struct PreparedProductionSourceBuildInvocation {
     std::vector<ProductionSourceBuildWorkItem> work_items;
     std::vector<ProvidedDependency> selected_repository_providers;
@@ -299,7 +340,98 @@ struct PreparedProductionSourceBuildInvocation {
     std::optional<ValidatedCacheRoot> cache_root;
     std::optional<LocalSourceBuildInvocationAuthority>
         local_source_authority = std::nullopt;
+    PreparedSourceReviewPolicy review_policy{};
+    // Check the captured invocation and every selected grant before any cache or
+    // repository phase, including mixed installs whose binary phase runs first.
+    void require_matching_review_policy(const AppConfig& config) const;
+    void require_matching_patches() const {
+        for(const auto& item : this->work_items) {
+            if(item.request.upgrade_patch) item.request.upgrade_patch->require_matches(item);
+        }
+    }
 };
+
+class ReviewedSourcePolicyInvocation;
+class ReviewedSourceProductionReview;
+
+// Only the two remote preparation owners can attach this grant. It is tied
+// to the very same single-use preflight slot that supplies the CAS observation.
+class ReviewedSourcePolicyWorkItem final {
+    friend PreparedProductionSourceBuildInvocation prepare_production_source_build_invocation(
+        std::vector<ProductionSourceBuildWorkItem>, const AppConfig&);
+    friend class AurUpgradePatchSet;
+    friend class ReviewedSourceProductionReview;
+    friend struct PreparedProductionSourceBuildInvocation;
+
+    ReviewedSourcePolicyWorkItem(const ReviewedSourcePolicyWorkItem&) = delete;
+    ReviewedSourcePolicyWorkItem(std::shared_ptr<const ReviewedSourcePolicyInvocation> invocation,
+                                 const SourceBuildRequest& request, std::vector<RequiredPackageArtifactTarget> children, bool rm_deps)
+        : invocation_(std::move(invocation)), prepared_(request), children_(std::move(children)), rm_deps_(rm_deps) {
+    }
+
+    [[nodiscard]] bool matches(const SourceBuildRequest&, const std::vector<RequiredPackageArtifactTarget>&, const AppConfig&) const;
+    std::shared_ptr<const ReviewedSourcePolicyInvocation> invocation_;
+    SourceBuildRequest prepared_;
+    std::vector<RequiredPackageArtifactTarget> children_;
+    bool rm_deps_;
+};
+
+inline bool ReviewedSourcePolicyWorkItem::matches(const SourceBuildRequest& request, const std::vector<RequiredPackageArtifactTarget>& targets, const AppConfig& config) const {
+    const auto& prepared = this->prepared_;
+    if(!config.reviewed_source_policy() || config.reviewed_source_policy() != this->invocation_ ||
+       !prepared.reviewed_state_preflight || request.reviewed_state_preflight != prepared.reviewed_state_preflight ||
+       request.package_name != prepared.package_name || request.checkout_name != prepared.checkout_name ||
+       request.aur_review_identity != prepared.aur_review_identity || request.git_url != prepared.git_url ||
+       request.needed != prepared.needed || request.ordinary_devel_package_base != prepared.ordinary_devel_package_base ||
+       request.suppress_review_recipe_edit_capture != prepared.suppress_review_recipe_edit_capture || request.upgrade_patch != prepared.upgrade_patch || config.rm_deps != this->rm_deps_ ||
+       (prepared.authoritative_devel_update && !request.authoritative_devel_update) ||
+       (prepared.devel_tracking_bootstrap && request.devel_tracking_bootstrap != prepared.devel_tracking_bootstrap) ||
+       (request.only_if_updated && !prepared.only_if_updated)) return false;
+    return std::equal(this->children_.begin(), this->children_.end(), targets.begin(), targets.end(),
+                      [&](const auto& child, const auto& executing) {
+                          // Registered Version updates may gain a version guard after the system phase.
+                          const auto& version = executing.automatic_version_update;
+                          const bool refined = prepared.only_if_updated && !request.only_if_updated && !child.automatic_version_update &&
+                                               version && version->package_base == child.package_base && version->package_name == child.package_name;
+                          return child.package_base == executing.package_base && child.package_name == executing.package_name &&
+                                 child.desired_reason == executing.desired_reason && child.expected_full_version == executing.expected_full_version &&
+                                 (child.automatic_version_update == version || refined);
+                      });
+}
+
+inline void PreparedProductionSourceBuildInvocation::require_matching_review_policy(const AppConfig& config) const {
+    if(config.review_policy_invocation() != this->review_policy.owner_ ||
+       (this->local_source_authority && config.reviewed_source_policy())) {
+        throw std::logic_error("Prepared source work belongs to a different review policy invocation.");
+    }
+    if(!config.reviewed_source_policy()) {
+        if(std::any_of(this->work_items.begin(), this->work_items.end(), [](const auto& item) { return item.request.review_policy_work_item != nullptr; }))
+            throw std::logic_error("Prepared source work contains an unexpected recipe policy grant.");
+        return;
+    }
+    if(this->review_policy.grants_.size() != this->work_items.size())
+        throw std::logic_error("Prepared source work no longer matches its reviewed recipe route.");
+    for(std::size_t index = 0; index < this->work_items.size(); ++index) {
+        const auto& item = this->work_items[index];
+        const auto& request = item.request;
+        const auto& binding = this->review_policy.grants_[index];
+        const auto& grant = binding.grant;
+        if(binding.provenance != item.required_target_provenance || binding.lifecycle != item.artifact_lifecycle_intent ||
+           grant != request.review_policy_work_item || static_cast<bool>(grant) != request.aur_review_identity.has_value())
+            throw std::logic_error("Prepared source work no longer matches its reviewed recipe route.");
+        if(binding.repository_identity != item.repository_identity ||
+           (binding.repository_request && (*binding.repository_request != request || binding.repository_targets != item.required_targets)))
+            throw std::logic_error("Prepared repository source identity changed after preparation.");
+        if(grant && !config.has_interactive_recipe_review())
+            throw std::logic_error("Prepared recipe policy work requires interactive review.");
+        if(grant && (grant->prepared_.only_if_updated != request.only_if_updated ||
+                     grant->prepared_.authoritative_devel_update != request.authoritative_devel_update ||
+                     grant->prepared_.devel_tracking_bootstrap != request.devel_tracking_bootstrap ||
+                     !grant->matches(request, item.required_targets, config))) {
+            throw std::logic_error("Prepared source work no longer matches its reviewed recipe route.");
+        }
+    }
+}
 
 enum class ReviewedSourceFatalStateObservationStatus {
     Inapplicable,
@@ -428,16 +560,89 @@ std::string format_production_source_build_invocation_failure(
 // Remote buildのroute identity、AUR plan（該当時）、cache未activateの
 // production invocationを同じowned snapshotへ束ねる。dry-run projectionは
 // このauthorityをborrowし、actual executionだけがcacheをactivateする。
-struct PreparedRemoteSourceBuild {
-    ResolvedSourceBuildIdentity source;
-    std::optional<BuildPlan> aur_build_plan;
-    PreparedProductionSourceBuildInvocation invocation;
+// Only the CLI records the strict repository observations needed to decide
+// whether logging may start. Later preparation consumes those same observations.
+class SourcePolicyRootClassification {
+    friend int run_moguet(int, char**);
+    SourcePolicyRootClassification(const std::vector<std::string>& names, bool sync, const AppConfig& config);
+    std::vector<StrictSourcePreferenceResult> preferences_;
+    std::vector<std::pair<std::string, StrictRepositoryPackageQueryResult>> observations_;
+    std::optional<bool> repository_only_;
+
+public:
+    std::optional<std::string> rejection(const AppConfig& config) const;
+    StrictSourcePreferenceResult sync_preference(std::size_t index, const std::string& name) const {
+        return index < this->preferences_.size() ? this->preferences_[index] : read_source_preference_strict(name);
+    }
+    StrictRepositoryPackageQueryResult repository_observation(std::size_t index, const std::string& name) const;
 };
 
 struct RemoteSourceBuildPlanFailure {
     ResolvedSourceBuildIdentity source;
     BuildPlan plan;
 };
+
+struct PreparedRemoteSourceBuild {
+    ResolvedSourceBuildIdentity source;
+    PreparedProductionSourceBuildInvocation invocation;
+    bool remove_dependencies = false;
+
+    PreparedRemoteSourceBuild(ResolvedSourceBuildIdentity source, std::optional<BuildPlan> plan,
+                              PreparedProductionSourceBuildInvocation invocation, bool remove_dependencies = false)
+        : source(std::move(source)), invocation(std::move(invocation)), remove_dependencies(remove_dependencies), plan_(std::move(plan)) {
+    }
+    const std::optional<BuildPlan>& aur_build_plan() const noexcept {
+        return this->plan_;
+    }
+    void require_execution_binding(const AppConfig& config, bool collector) const;
+
+private:
+    // The cleanup owner reads the original plan. Public work-item and provider
+    // projections can be compared, but cannot replace the preparation's authority.
+    std::optional<BuildPlan> plan_;
+    struct ExecutionBinding {
+        ResolvedSourceBuildIdentity source;
+        PreparedProductionSourceBuildInvocation invocation;
+        bool remove_dependencies;
+    };
+    std::shared_ptr<const ExecutionBinding> binding_;
+    void bind_original_execution() {
+        this->binding_ = std::make_shared<const ExecutionBinding>(ExecutionBinding{this->source, this->invocation, this->remove_dependencies});
+    }
+#if defined(MOGUET_ENABLE_REMOTE_AUR_CLEANUP_COLLECTOR_TEST_HOOKS) || defined(MOGUET_ENABLE_REMOTE_AUR_CLEANUP_RUNNER_TEST_HOOKS)
+    friend PreparedRemoteSourceBuild bind_cleanup_fixture_for_test(PreparedRemoteSourceBuild prepared) {
+        if(prepared.invocation.review_policy != PreparedSourceReviewPolicy{})
+            throw std::logic_error("Synthetic cleanup fixture cannot bind a policy invocation.");
+        prepared.remove_dependencies = true;
+        prepared.bind_original_execution();
+        return prepared;
+    }
+#endif
+    friend std::variant<PreparedRemoteSourceBuild, RemoteSourceBuildPlanFailure> prepare_remote_source_build(
+        const std::string&, const SourceBuildEnvironment&, const AppConfig&, SourceEnvironmentEmptyValuePolicy, const SourcePolicyRootClassification*);
+};
+
+inline void PreparedRemoteSourceBuild::require_execution_binding(const AppConfig& config, bool collector) const {
+    if(!this->binding_) {
+        throw std::logic_error("Remote source build lacks its original preparation.");
+    }
+    const auto& bound = *this->binding_;
+    const auto& actual = this->invocation;
+    const auto& expected = bound.invocation;
+    if(bound.source != this->source || this->remove_dependencies != bound.remove_dependencies ||
+       (collector ? !bound.remove_dependencies || config.rm_deps : config.rm_deps != bound.remove_dependencies) ||
+       actual.review_policy != expected.review_policy || actual.work_items != expected.work_items ||
+       actual.selected_repository_providers != expected.selected_repository_providers ||
+       actual.database_paths.root_dir != expected.database_paths.root_dir || actual.database_paths.db_path != expected.database_paths.db_path ||
+       actual.cache_root != expected.cache_root || actual.local_source_authority) {
+        throw std::logic_error("Remote source build no longer matches its original preparation.");
+    }
+    // --rmdeps belongs to the outer execution. Its build grant was prepared
+    // without removal authority, exactly as it will be consumed by the collector.
+    auto build_config = config;
+    build_config.rm_deps = false;
+    actual.require_matching_review_policy(build_config);
+}
 
 using RemoteSourceBuildPreparation = std::variant<
     PreparedRemoteSourceBuild,
@@ -941,6 +1146,10 @@ struct RemoteSourceBuildResult {
     int command_exit_status() const noexcept;
 };
 
+PreparedRemoteSourceBuild require_prepared_remote_source_build(const std::string& package_name, const SourceBuildEnvironment& custom_environment,
+                                                               const AppConfig& config, SourceEnvironmentEmptyValuePolicy empty_value_policy, const SourcePolicyRootClassification* roots = nullptr);
+RemoteSourceBuildResult execute_prepared_remote_source_build(PreparedRemoteSourceBuild prepared, const AppConfig& config);
+
 RemoteSourceBuildResult build_source_target(
     const std::string& package_name,
     const SourceBuildEnvironment& custom_environment,
@@ -953,7 +1162,8 @@ RemoteSourceBuildPreparation prepare_remote_source_build(
     const SourceBuildEnvironment& custom_environment,
     const AppConfig& config,
     SourceEnvironmentEmptyValuePolicy empty_value_policy =
-        SourceEnvironmentEmptyValuePolicy::Forward);
+        SourceEnvironmentEmptyValuePolicy::Forward,
+    const SourcePolicyRootClassification* roots = nullptr);
 
 ResolvedSourceBuildIdentity resolve_source_build_identity(
     const std::string& package_name);

@@ -135,7 +135,11 @@ prepare_production_source_build_preparation_state(
         require_static_production_source_build_work_item(work_item);
     }
     for(auto& work_item : work_items) {
-        if(work_item.request.reviewed_state_preflight) {
+        const auto& candidate = work_item.request.upgrade_patch;
+        if(candidate && !candidate->matches_review_policy_invocation(config.review_policy_invocation())) {
+            throw std::logic_error("Patch candidate belongs to a different review policy invocation.");
+        }
+        if(work_item.request.reviewed_state_preflight || work_item.request.review_policy_work_item) {
             throw std::logic_error(
                 "Production source-build work item already contains a reviewed-state preflight observation.");
         }
@@ -376,11 +380,18 @@ PreparedProductionSourceBuildInvocation prepare_production_source_build_invocati
     ProductionSourceBuildPreparationState state =
         prepare_production_source_build_preparation_state(
             std::move(work_items), config);
+    for(auto& item : state.work_items) {
+        if(config.reviewed_source_policy() && item.request.aur_review_identity && item.request.reviewed_state_preflight) {
+            item.request.review_policy_work_item = std::shared_ptr<const ReviewedSourcePolicyWorkItem>(
+                new ReviewedSourcePolicyWorkItem(config.reviewed_source_policy(), item.request, item.required_targets, config.rm_deps));
+        }
+    }
+    PreparedSourceReviewPolicy policy(config, state.work_items);
     return PreparedProductionSourceBuildInvocation{
         std::move(state.work_items),
         std::move(state.selected_repository_providers),
         std::move(state.database_paths),
-        std::move(state.cache_root)};
+        std::move(state.cache_root), std::nullopt, std::move(policy)};
 }
 
 ProductionSourceBuildPreparationObservation
@@ -430,14 +441,14 @@ void preflight_local_source_build_dependencies(
         require_static_production_source_build_work_item(work_item);
     }
     for(auto& work_item : preparation.remote_work_items_) {
-        if(work_item.request.reviewed_state_preflight) {
+        if(work_item.request.reviewed_state_preflight || work_item.request.review_policy_work_item) {
             throw std::logic_error(
                 "Local dependency work item already contains a reviewed-state preflight observation.");
         }
         work_item.request.reviewed_state_preflight =
             preflight_reviewed_source_fatal_state_for_production(
                 work_item.request);
-        if(!work_item.request.reviewed_state_preflight) {
+        if(!work_item.request.reviewed_state_preflight || work_item.request.review_policy_work_item) {
             throw std::logic_error(
                 "Local dependency work item did not produce an AUR reviewed-state preflight observation.");
         }
@@ -461,7 +472,7 @@ prepare_local_source_build_dependency_invocation(
         require_static_production_source_build_work_item(work_item);
     }
     for(const auto& work_item : preparation.remote_work_items_) {
-        if(!work_item.request.reviewed_state_preflight) {
+        if(!work_item.request.reviewed_state_preflight || work_item.request.review_policy_work_item) {
             throw std::logic_error(
                 "Local dependency work item has no reviewed-state preflight observation.");
         }
@@ -512,9 +523,10 @@ prepare_local_source_build_dependency_invocation(
     }
 
     PacmanDatabasePaths database_paths = resolve_pacman_database_paths();
+    PreparedSourceReviewPolicy policy(config, preparation.remote_work_items_);
     return PreparedProductionSourceBuildInvocation{
         std::move(preparation.remote_work_items_),
         std::move(selected_repository_providers),
         std::move(database_paths), cache_root,
-        LocalSourceBuildInvocationAuthority{}};
+        LocalSourceBuildInvocationAuthority{}, std::move(policy)};
 }

@@ -26,6 +26,9 @@ struct ParsedSrcinfoSourceMetadata {
     bool operator==(const ParsedSrcinfoSourceMetadata&) const = default;
 };
 
+// Syntax-only predicate shared by early recipe review and the late selector.
+[[nodiscard]] bool has_reviewed_devel_git_source_shape(const ParsedSrcinfoSourceMetadata& metadata);
+
 enum class SrcinfoSourceMetadataParseErrorCode {
     MalformedLine,
     InvalidUtf8,

@@ -285,6 +285,7 @@ void print_semantic_scopes(
         std::pair{cli_authority::OptionSemanticScope::PackageExport,
                   std::string_view{"package-export"}},
         std::pair{cli_authority::OptionSemanticScope::DevelUpdateQuery, std::string_view{"devel-update-query"}},
+        std::pair{cli_authority::OptionSemanticScope::ReviewedSourceAcceptance, std::string_view{"reviewed-source-acceptance"}},
         std::pair{cli_authority::OptionSemanticScope::PresentationDetail,
                   std::string_view{"presentation-detail"}},
     };
@@ -474,6 +475,8 @@ int main() {
         OptionId::SaveSourcePreference,
         OptionId::Devel,
         OptionId::NoDevel,
+        OptionId::AutoAcceptUpstream,
+        OptionId::NoAutoAcceptUpstream,
         OptionId::UsePatches,
         OptionId::PkgbuildOutputDirectory,
         OptionId::Recursive,

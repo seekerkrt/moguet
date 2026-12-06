@@ -1,6 +1,7 @@
 #include "aur_upgrade_patch.hpp"
 #include "filtered_aur_update_operation.hpp"
 
+#include "app_config.hpp"
 #include "dependency_spec.hpp"
 #include "localization.hpp"
 
@@ -1705,6 +1706,7 @@ FilteredAurUpdateTargetAdapter adapt_aur_update_plan_for_upgrade_all(
 PreparedFilteredAurUpdateOperation::PreparedFilteredAurUpdateOperation(
     PreparedFilteredAurUpdateOperation&& other) noexcept
     : valid_(std::exchange(other.valid_, false)),
+      review_policy_invocation_(std::move(other.review_policy_invocation_)),
       devel_requires_check_policy(
           std::move(other.devel_requires_check_policy)),
       query_result(std::move(other.query_result)),
@@ -1811,6 +1813,7 @@ PreparedFilteredAurUpdateOperation prepare_filtered_aur_update_operation(
     const AppConfig& config,
     std::optional<ValidatedCacheRoot> cache_root, UpgradePatchPolicy patch_policy) {
     PreparedFilteredAurUpdateOperation operation;
+    operation.review_policy_invocation_ = config.review_policy_invocation();
     operation.devel_requires_check_policy =
         devel_requires_check_policy;
     if(cache_root.has_value()) {
@@ -1891,15 +1894,17 @@ PreparedFilteredAurUpdateOperation prepare_filtered_aur_update_operation(
             prepare_aur_update_source_build_invocation(
                 operation.preflight, selection,
                 devel_requires_check_policy,
-                saved_source_preference_policy, false, config));
+                saved_source_preference_policy, false, config, &patches));
     }
     if(cache_root.has_value()) {
         seed_aur_update_source_build_cache(
             operation.preparation.value(), cache_root.value());
     }
     patches.require_unchanged();
-    attach_aur_upgrade_patch_candidates(*operation.preparation, patches);
-    patches.finish_preparation();
+    if(operation.preparation->is_prepared())
+        patches.finish_preparation();
+    else
+        patches.cleanup();
     return operation;
 }
 
@@ -2010,7 +2015,7 @@ void seed_filtered_aur_update_operation_cache(
 FilteredAurUpdateExecutionResult execute_prepared_filtered_aur_update_operation(
     PreparedFilteredAurUpdateOperation prepared,
     const AppConfig& config) {
-    if(!prepared.valid_) {
+    if(!prepared.valid_ || !config.matches_review_policy_invocation(prepared.review_policy_invocation_)) {
         throw std::logic_error(localization::format_translated_message(
             // TRANSLATORS: {} is the literal service name "AUR".
             "Prepared filtered {} update operation is invalid or has already been consumed.",

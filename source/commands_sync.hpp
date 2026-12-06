@@ -22,6 +22,22 @@ struct RootPackageSelectionInvocation;
 class PreparedSystemAurUpdateOperation;
 struct SystemAurUpdateOperationResult;
 
+struct RootPackageInstallPreparationFailure;
+struct SyncInstallPreparationFailure;
+
+// Keep the actual repository/source phase split with the owner that selected it.
+// Inspection projections may expose the prepared data but cannot reseal it.
+struct PreparedInstallReviewPolicy {
+    std::shared_ptr<const ReviewedSourcePolicyInvocation> owner;
+    std::optional<PreparedSourceReviewPolicy> source;
+    std::vector<std::string> repository_arguments;
+    bool needed = false;
+    bool repository_transaction = false;
+
+    void require_match(const AppConfig& config, const std::optional<PreparedProductionSourceBuildInvocation>& invocation,
+                       const std::vector<std::string>& arguments, bool actual_needed, bool actual_repository_transaction) const;
+};
+
 // Root selection後の全static preflightを通過したinstall invocation。
 // repository targetはexact repo/package、source invocationはcache未activateの
 // capabilityとして保持し、execute ownerだけがmutationへ進める。
@@ -34,6 +50,12 @@ struct PreparedRootPackageInstall {
     std::optional<RootPackageSearchSnapshot> discovery_snapshot;
     std::optional<RootPackageRoutingProjection> routing_projection;
     std::optional<BuildPlan> aur_build_plan;
+
+private:
+    friend std::variant<PreparedRootPackageInstall, RootPackageInstallPreparationFailure> prepare_root_package_install(
+        const ParsedCliArguments&, RootPackageSelectionInvocation, const AppConfig&);
+    friend int execute_prepared_root_package_install(PreparedRootPackageInstall, const AppConfig&);
+    PreparedInstallReviewPolicy review_policy_;
 };
 
 enum class RootPackageInstallPreparationIssueKind {
@@ -186,6 +208,12 @@ struct PreparedSyncInstall {
     bool needed = false;
     std::optional<BuildPlan> aur_build_plan;
     std::optional<PreparedProductionSourceBuildInvocation> source_invocation;
+
+private:
+    friend std::variant<PreparedSyncInstall, SyncInstallPreparationFailure> prepare_sync_install(
+        const ParsedCliArguments&, bool, PackageSourceSelection, const AppConfig&, const SourcePolicyRootClassification*);
+    friend int execute_prepared_sync_install(PreparedSyncInstall, const AppConfig&);
+    PreparedInstallReviewPolicy review_policy_;
 };
 
 struct SyncInstallPreparationFailure {
@@ -217,7 +245,7 @@ int cmd_sync_install(
     const ParsedCliArguments& parsed,
     bool is_sys_upgrade,
     PackageSourceSelection source_selection,
-    const AppConfig& config);
+    const AppConfig& config, const SourcePolicyRootClassification* roots = nullptr);
 
 // Auto/AurOnlyまたは明示system-updateのcache-free production preflight。
 // RepoOnlyとplain targetless -Sはgeneric pacman ownerなので受理しない。
@@ -225,7 +253,9 @@ SyncInstallPreparation prepare_sync_install(
     const ParsedCliArguments& parsed,
     bool system_update,
     PackageSourceSelection source_selection,
-    const AppConfig& config);
+    const AppConfig& config, const SourcePolicyRootClassification* roots = nullptr);
+
+void report_sync_install_preparation_failure(const SyncInstallPreparationFailure&);
 
 int execute_prepared_sync_install(
     PreparedSyncInstall prepared,

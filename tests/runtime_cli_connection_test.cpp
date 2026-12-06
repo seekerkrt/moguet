@@ -4,6 +4,7 @@
 #include "terminal_safe_text.hpp"
 #include "terminal_safe_text_cases.hpp"
 
+#include <algorithm>
 #include <array>
 #include <filesystem>
 #include <iostream>
@@ -833,6 +834,47 @@ void test_terminal_safe_policy_and_runtime_boundary() {
         "Runtime presentation retained raw unsafe bytes");
 }
 
+void test_review_policy_routes() {
+    const std::vector<std::vector<std::string>> eligible = {
+        {"build", "pkg"}, {"build", "pkg", "A=B"}, {"-S", "pkg"}, {"-S", "--aur", "pkg"}, {"-S", "--select", "query"}, {"-S", "--needed", "pkg"}, {"-Su"}, {"-Syu"}, {"upgrade"}, {"upgrade-aur"}, {"upgrade-all"}};
+    const std::vector<std::vector<std::string>> excluded = {
+        {"build", "--local", "."}, {"-S", "--repo", "pkg"}, {"-S", "--repo", "--select", "query"}, {"-Syu", "--repo"}, {"-Syu", "pkg"}, {"-Su", "--dry-run"}, {"upgrade-all", "--dry-run"}, {"-Qua"}, {"-Si", "pkg"}, {"-U", "pkg"}, {"plan", "pkg"}, {"--help"}, {"--version"}};
+    for(const std::string flag : {"--auto-accept-upstream", "--no-auto-accept-upstream"}) {
+        for(const auto& tail : std::vector<std::vector<std::string>>{{"--", "pkg"}, {"--aur", "--needed", "--", "pkg"}, {"--", "--no-auto-accept-upstream"}}) {
+            std::vector<std::string> args{"-S", flag};
+            args.insert(args.end(), tail.begin(), tail.end());
+            const auto parsed = require_parsed_invocation(args, "target after delimiter");
+            expect(validate_cli_invocation_contract(parsed).supports_reviewed_source_policy &&
+                       parsed.targets == std::vector<std::string>{tail.back()} && parsed.tokens.back().role == CliTokenRole::OpaqueOperand &&
+                       parsed.cli_overrides.auto_accept_upstream == (flag == "--auto-accept-upstream"),
+                   "targeted install lost delimiter or override identity");
+        }
+        const auto delegated = require_parsed_invocation({"-S", "--config", flag, "pkg"}, "required pacman value");
+        expect(!delegated.cli_overrides.auto_accept_upstream &&
+                   !validate_cli_invocation_contract(delegated).supports_reviewed_source_policy &&
+                   delegated.tokens[2].role == CliTokenRole::PacmanOptionValue,
+               "required option value acquired policy authority");
+        expect_issue(require_parsed_invocation({"-S", flag, "--select", "--", "pkg"}, "select delimiter"),
+                     CliInvocationIssueKind::UnsupportedReviewedSourcePolicyOption, DiagnosticClass::Unsupported, "select delimiter");
+        for(auto args : eligible) {
+            args.push_back(flag);
+            args.push_back(flag);
+            const auto parsed = require_parsed_invocation(args, "recipe policy " + args.front());
+            const auto validation = validate_cli_invocation_contract(parsed);
+            expect(validation.is_valid() && validation.supports_reviewed_source_policy &&
+                       parsed.cli_overrides.auto_accept_upstream == (flag == "--auto-accept-upstream"),
+                   "lost policy or valid route: " + args.front());
+            expect(std::find(parsed.ordered_pacman_args.begin(), parsed.ordered_pacman_args.end(), flag) == parsed.ordered_pacman_args.end(),
+                   "policy forwarded to pacman");
+        }
+        for(auto args : excluded) {
+            args.push_back(flag);
+            expect_issue(require_parsed_invocation(args, args.front()),
+                         CliInvocationIssueKind::UnsupportedReviewedSourcePolicyOption, DiagnosticClass::Unsupported, args.front());
+        }
+    }
+}
+
 void test_shared_operand_and_lexical_authority() {
     using namespace cli_authority;
     for(const auto& [arguments, kind] : std::vector<std::pair<std::vector<std::string>, OperandKind>>{
@@ -910,6 +952,7 @@ int main() {
         expect(!parse_invocation({"-Qua", "--devel", "--no-devel"}) &&
                    !parse_invocation({"-Qua", "--no-devel", "--devel"}),
                "conflicting devel values accepted");
+        test_review_policy_routes();
         test_shared_operand_and_lexical_authority();
         test_presentation_detail_plumbing();
         std::cout << "  ok: invocation-local presentation detail plumbing\n";

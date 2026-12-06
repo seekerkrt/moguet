@@ -1,6 +1,7 @@
 #include "aur_upgrade_patch.hpp"
 #include "review_recipe_patch_save.hpp"
 #include "source_build.hpp"
+#include "source_install.hpp"
 
 #include "app_config.hpp"
 #include "aur_devel_update.hpp"
@@ -210,6 +211,8 @@ make_reviewed_production_artifact_source_tree(
     provenance.editor_overlay = reviewed.editor_overlay_status();
     provenance.reviewed_upstream_base_revision =
         reviewed.reviewed_upstream_base_revision();
+    provenance.stored_acceptance_origin = reviewed.reviewed_state().acceptance_origin();
+    provenance.invocation_acceptance_origin = reviewed.invocation_acceptance_origin();
     provenance.publication_status = reviewed.publication_status();
     provenance.reviewed_outcome = reviewed_outcome;
     provenance.abnormal_state_reason = abnormal_state_reason;
@@ -228,6 +231,98 @@ make_reviewed_production_artifact_source_tree(
         },
         std::move(provenance));
 }
+
+#ifdef MOGUET_ENABLE_REVIEWED_SOURCE_POLICY_INVOCATION_TEST_HOOKS
+namespace {
+void (*g_policy_presentation_hook)(PresentedReviewedSourceTarget&) = nullptr;
+void (*g_policy_receipt_hook)(ReviewedSourcePolicyAcceptance&) = nullptr;
+} // namespace
+void set_reviewed_source_policy_presentation_hook_for_test(void (*hook)(PresentedReviewedSourceTarget&)) {
+    g_policy_presentation_hook = hook;
+}
+void set_reviewed_source_policy_receipt_hook_for_test(void (*hook)(ReviewedSourcePolicyAcceptance&)) {
+    g_policy_receipt_hook = hook;
+}
+#endif
+
+// The only production issuer lives beside exact target resolution. It never
+// accepts a caller-supplied target/proof pair through a public API.
+bool ReviewedSourceProductionReview::matches_work_item(const SourceBuildRequest& request, const AppConfig& config,
+                                                       const ReviewedDevelSourceBuildIntent* intent) const {
+    if(!this->item_ || this->item_ != request.review_policy_work_item) return false;
+    const auto& grant = *this->item_;
+    if(!intent || !grant.matches(request, intent->required_targets, config)) return false;
+    const auto& actual = intent->request;
+    if(actual.review_policy_work_item != request.review_policy_work_item || actual.reviewed_state_preflight != request.reviewed_state_preflight ||
+       actual.aur_review_identity != request.aur_review_identity || actual.package_name != request.package_name ||
+       actual.checkout_name != request.checkout_name || actual.git_url != request.git_url ||
+       actual.authoritative_devel_update != request.authoritative_devel_update || actual.devel_tracking_bootstrap != request.devel_tracking_bootstrap ||
+       actual.needed != request.needed || actual.ordinary_devel_package_base != request.ordinary_devel_package_base ||
+       actual.suppress_review_recipe_edit_capture != request.suppress_review_recipe_edit_capture || actual.only_if_updated != request.only_if_updated || actual.upgrade_patch != request.upgrade_patch ||
+       intent->rm_deps != grant.rm_deps_) return false;
+    return true;
+}
+
+void ReviewedSourceProductionReview::bind_target(const AurReviewedSourceReviewIdentity& resolved, const ReviewedSourceFatalStatePreflight& preflight) {
+    if(!this->item_ || this->resolved_ || preflight.package_base() != resolved.package_base())
+        throw std::logic_error("Cannot bind a policy work item to this reviewed target.");
+    this->resolved_ = resolved;
+    this->predecessor_ = preflight.observed_record();
+}
+
+PresentedReviewedSourceTargetResult ReviewedSourceProductionReview::present(ReviewedSourceVerifiedLifecycleTarget target, std::ostream& output) {
+    auto presented = present_reviewed_source_target(std::move(target), output);
+    if(auto* value = std::get_if<PresentedReviewedSourceTarget>(&presented); value && this->resolved_) {
+        value->policy_item_ = this->item_;
+#ifdef MOGUET_ENABLE_REVIEWED_SOURCE_POLICY_INVOCATION_TEST_HOOKS
+        if(auto hook = std::exchange(g_policy_presentation_hook, nullptr)) hook(*value);
+#endif
+    }
+    return presented;
+}
+
+ReviewedSourceAcceptanceDisposition ReviewedSourceProductionReview::accept(PresentedReviewedSourceTarget target, std::ostream& output) {
+    const auto item = std::exchange(this->item_, nullptr);
+    if(!item || !this->resolved_ || target.policy_item_.lock() != item)
+        return ReviewedSourceOperationStop::make(ReviewedSourceOperationStopReason::InvalidCapability);
+    const auto& resolved = *this->resolved_;
+    const auto& grant = *item;
+    if(!target.valid() || target.identity() != resolved || target.identity().package_base() != grant.prepared_.aur_review_identity ||
+       target.readiness() != ReviewedSourceReviewReadiness::Complete)
+        return ReviewedSourceOperationStop::make(ReviewedSourceOperationStopReason::InvalidCapability);
+    const auto* update = std::get_if<ReviewedSourceLifecycleUpdateReview>(&target.lifecycle());
+    const auto& expected = target.expected_state_observation();
+    const auto* prior = std::get_if<ReviewedSourceStateLoaded>(&expected.observation());
+    if(!prior || !expected.observed_record() || expected.observed_record() != this->predecessor_ || !update || update->relation != ReviewedSourceHistoryRelation::Ancestor ||
+       update->baseline == resolved.target_revision() || !prior->state.matches_target(*grant.prepared_.aur_review_identity, update->baseline))
+        return ReviewedSourceOperationStop::make(ReviewedSourceOperationStopReason::LifecycleMismatch);
+    const bool from_cli = grant.invocation_->origin() == ReviewedSourcePolicyInvocation::Origin::CommandLine;
+    const auto message = localization::format_translated_message(
+        "Accepting the displayed recipe for {} at exact revision {} under the {} policy.",
+        resolved.package_base().package_base(), *resolved.target_revision().git_commit(),
+        from_cli ? localization::translate_message("command-line") : localization::translate_message("configuration"));
+    try {
+        output << message << '\n';
+        output.flush();
+    } catch(const std::bad_alloc&) {
+        throw;
+    } catch(...) {
+        return ReviewedSourceOperationStop::make(ReviewedSourceOperationStopReason::PresentationOutputFailure);
+    }
+    if(!output) return ReviewedSourceOperationStop::make(ReviewedSourceOperationStopReason::PresentationOutputFailure);
+    ReviewedSourcePolicyAcceptance receipt(
+        std::move(target), from_cli ? ReviewedSourceAcceptanceOrigin::PolicyCli : ReviewedSourceAcceptanceOrigin::PolicyConfig);
+#ifdef MOGUET_ENABLE_REVIEWED_SOURCE_POLICY_INVOCATION_TEST_HOOKS
+    if(auto hook = std::exchange(g_policy_receipt_hook, nullptr)) hook(receipt);
+#endif
+    return decide_reviewed_source_acceptance(std::move(receipt));
+}
+
+#ifdef MOGUET_ENABLE_REVIEWED_SOURCE_POLICY_INVOCATION_TEST_HOOKS
+void configure_reviewed_source_policy_for_test(AppConfig& config, ReviewedSourcePolicyInvocation::Origin origin) {
+    config.reviewed_source_policy_ = std::shared_ptr<const ReviewedSourcePolicyInvocation>(new ReviewedSourcePolicyInvocation(origin, true));
+}
+#endif
 
 namespace {
 
@@ -657,6 +752,8 @@ struct ProductionReviewedSourceOutcomeSnapshot {
 
 ProductionReviewedSourceOutcomeSnapshot production_reviewed_source_outcome(
     const ReviewedSourceIntegrationLifecycle& lifecycle) {
+    if(std::holds_alternative<ReviewedSourceLifecycleManualAuthorityFullReview>(lifecycle))
+        return {ProductionReviewedSourceOutcome::ManualAuthorityFullReview, std::nullopt};
     if(std::holds_alternative<ReviewedSourceLifecycleBootstrapFullReview>(lifecycle)) {
         return {ProductionReviewedSourceOutcome::BootstrapFullReview, std::nullopt};
     }
@@ -807,12 +904,13 @@ ReviewedSourceCompatibilityBuildReason review_bypass_reason(
 }
 
 bool should_run_reviewed_source_route(const AppConfig& config) noexcept {
-    return config.user_config.review.diff == ReviewPolicy::Prompt &&
-           !config.no_confirm && isatty(STDIN_FILENO) == 1;
+    return config.has_interactive_recipe_review();
 }
 
 std::string reviewed_source_acceptance_question(
     const ReviewedSourceIntegrationLifecycle& lifecycle) {
+    if(std::holds_alternative<ReviewedSourceLifecycleManualAuthorityFullReview>(lifecycle))
+        return localization::translate_message("Accept this complete recipe review manually for this build?");
     if(std::holds_alternative<ReviewedSourceLifecycleBootstrapFullReview>(lifecycle)) {
         return localization::translate_message("Accept this full source review for devel tracking bootstrap?");
     }
@@ -842,6 +940,30 @@ std::string reviewed_source_acceptance_question(
         "Accept this reviewed upstream revision?");
 }
 
+bool review_may_require_manual_authority(
+    const ValidatedCachePath& checkout, const AurReviewedSourceReviewIdentity& identity,
+    const SourceBuildRequest& request, const ReviewedDevelSourceBuildIntent* intent) {
+    if(request.authoritative_devel_update || request.devel_tracking_bootstrap) return true;
+    if(!intent || intent->cleanup_work_item) return false; // This executor can only select the ordinary pinned build.
+    if(intent->request.authoritative_devel_update || intent->request.devel_tracking_bootstrap) return true;
+    if(intent->request.needed || intent->rm_deps || intent->required_targets.size() != 1) return false;
+    const auto contents = trusted_git_review_target_srcinfo(checkout, identity);
+    if(!contents) return true;
+    const auto parsed = parse_srcinfo_source_metadata(*contents);
+    const auto package = parse_local_package_metadata(*contents);
+    const auto& child = intent->required_targets.front();
+    if(!parsed.is_success() || !package.is_success() ||
+       parsed.metadata()->package_base != identity.package_base().package_base() ||
+       package.metadata()->package_base != child.package_base || child.package_base != identity.package_base().package_base() ||
+       std::count_if(package.metadata()->children.begin(), package.metadata()->children.end(),
+                     [&](const auto& entry) { return entry.name == child.package_name; }) != 1) return true;
+    if(package.metadata()->children.size() > 1 && (!request.ordinary_devel_package_base || request.only_if_updated || request.upgrade_patch ||
+                                                   !child.automatic_version_update || child.expected_full_version)) return false;
+    // Installed reason and selection can still change. A possible authoritative
+    // Git recipe stays manual even when the current database would select Legacy.
+    return has_reviewed_devel_git_source_shape(*parsed.metadata());
+}
+
 AurCheckoutAuthority prepare_aur_checkout_authority(
     const SourceBuildRequest& request,
     const ValidatedCachePath& checkout,
@@ -849,12 +971,18 @@ AurCheckoutAuthority prepare_aur_checkout_authority(
     ReviewedSourcePackageBaseLease lease,
     ReviewedSourceFatalStatePreflight fatal_preflight,
     const AppConfig& config,
-    InvocationOwnedRecipeAcquisition* acquisition) {
+    const ReviewedDevelSourceBuildIntent* intent, InvocationOwnedRecipeAcquisition* acquisition, ReviewedSourceProductionReview& issuer) {
     if(!request.aur_review_identity.has_value()) {
         throw std::logic_error(
             "AUR source-build request has no reviewed PackageBase identity.");
     }
-    if(!should_run_reviewed_source_route(config)) {
+    const bool policy_item = static_cast<bool>(request.review_policy_work_item);
+    const bool interactive_review = should_run_reviewed_source_route(config);
+    if(policy_item && !interactive_review)
+        stop_reviewed_source_operation(ReviewedSourceOperationStop::make(ReviewedSourceOperationStopReason::NonExplicitAcceptance),
+                                       ReviewedSourceProductionFailureStage::Acceptance);
+    const bool check_manual = policy_item || fatal_preflight.has_policy_baseline();
+    if(!interactive_review && !check_manual) {
         return AurCompatibilityCheckout{
             std::move(lease), review_bypass_reason(config)};
     }
@@ -883,10 +1011,19 @@ AurCheckoutAuthority prepare_aur_checkout_authority(
             "Devel tracking bootstrap recipe changed before full review; no build was started."));
     }
 
+    const bool manual_only = check_manual && review_may_require_manual_authority(checkout, identity, request, intent);
+    if(!interactive_review) {
+        if(manual_only)
+            stop_reviewed_source_operation(ReviewedSourceOperationStop::make(ReviewedSourceOperationStopReason::NonExplicitAcceptance),
+                                           ReviewedSourceProductionFailureStage::Acceptance);
+        return AurCompatibilityCheckout{std::move(lease), review_bypass_reason(config)};
+    }
+    if(policy_item && !manual_only) issuer.bind_target(identity, fatal_preflight);
     ReviewedSourceLifecyclePlanResult lifecycle =
         plan_reviewed_source_lifecycle_from_preflight(
             identity, std::move(fatal_preflight),
             request.devel_tracking_bootstrap ? ReviewedSourceReviewPurpose::DevelTrackingBootstrap
+            : manual_only                    ? ReviewedSourceReviewPurpose::ManualAuthorityRequired
                                              : ReviewedSourceReviewPurpose::NormalUpdate);
     if(auto* stop = std::get_if<ReviewedSourceOperationStop>(&lifecycle)) {
         stop_reviewed_source_operation(
@@ -973,7 +1110,7 @@ AurCheckoutAuthority prepare_aur_checkout_authority(
             ReviewedSourceProductionFailureStage::ReviewBinding);
     }
     PresentedReviewedSourceTargetResult presented =
-        present_reviewed_source_target(
+        issuer.present(
             std::get<ReviewedSourceVerifiedLifecycleTarget>(
                 std::move(verified)),
             std::cout);
@@ -983,19 +1120,18 @@ AurCheckoutAuthority prepare_aur_checkout_authority(
             ReviewedSourceProductionFailureStage::Presentation);
     }
 
-    const PresentedReviewedSourceTarget& presented_target =
-        std::get<PresentedReviewedSourceTarget>(presented);
-    const std::string acceptance_question =
-        reviewed_source_acceptance_question(
-            presented_target.lifecycle());
-    std::cout << '\n';
-    ExplicitConfirmationResult confirmation = request_explicit_confirmation(
-        acceptance_question, false);
-    ReviewedSourceAcceptanceDisposition disposition =
-        decide_reviewed_source_acceptance(
-            std::get<PresentedReviewedSourceTarget>(
-                std::move(presented)),
-            std::move(confirmation));
+    auto target = std::get<PresentedReviewedSourceTarget>(std::move(presented));
+    if(!target.valid()) stop_reviewed_source_operation(ReviewedSourceOperationStop::make(ReviewedSourceOperationStopReason::InvalidCapability),
+                                                       ReviewedSourceProductionFailureStage::Acceptance);
+    ReviewedSourceAcceptanceDisposition disposition = [&]() -> ReviewedSourceAcceptanceDisposition {
+        const auto* update = std::get_if<ReviewedSourceLifecycleUpdateReview>(&target.lifecycle());
+        if(policy_item && !manual_only && update && update->relation == ReviewedSourceHistoryRelation::Ancestor &&
+           target.readiness() == ReviewedSourceReviewReadiness::Complete)
+            return issuer.accept(std::move(target), std::cout);
+        const auto question = reviewed_source_acceptance_question(target.lifecycle());
+        std::cout << '\n';
+        return decide_reviewed_source_acceptance(std::move(target), request_explicit_confirmation(question, false));
+    }();
     if(auto* accepted =
            std::get_if<AcceptedReviewedSourceTarget>(&disposition)) {
         AcceptedReviewedSourceCheckoutResult exact =
@@ -1028,7 +1164,7 @@ AurCheckoutAuthority prepare_aur_checkout_authority(
     if(auto* compatibility = std::get_if<
            ReviewedSourceCompatibilityBuildWithoutReview>(
            &disposition)) {
-        if(request.devel_tracking_bootstrap) {
+        if(manual_only || request.devel_tracking_bootstrap) {
             // Fresh acquisition has no working tree until review acceptance.
             // A declined bootstrap cannot enter even legacy preparation.
             stop_reviewed_source_operation(
@@ -1469,7 +1605,7 @@ SourceBuildCheckoutPreparation prepare_source_build_checkout(
         reviewed_state_preflight,
     const AppConfig& config,
     const ReviewedDevelSourceBuildIntent* execution_intent,
-    InvocationOwnedRecipeAcquisition* acquisition) {
+    InvocationOwnedRecipeAcquisition* acquisition, ReviewedSourceProductionReview& issuer) {
     require_valid_package_name(request.checkout_name);
     if(update_policy == SourceBuildUpdatePolicy::OnlyIfUpdated &&
        !request.installed_snapshot.has_value()) {
@@ -1602,7 +1738,7 @@ SourceBuildCheckoutPreparation prepare_source_build_checkout(
         require_safe_persistent_checkout_descendants(pkg_path);
         const bool needs_branch = existed_before_update ||
                                   (request.aur_review_identity.has_value() &&
-                                   should_run_reviewed_source_route(config));
+                                   (should_run_reviewed_source_route(config) || (reviewed_state_preflight && reviewed_state_preflight->has_policy_baseline())));
         if(needs_branch) {
             WorkDirGuard wd_repo(pkg_path);
             branch = trusted_git_detect_remote_branch(
@@ -1613,6 +1749,7 @@ SourceBuildCheckoutPreparation prepare_source_build_checkout(
         }
     }
 
+    const auto* selection_intent = execution_intent && execution_intent->cleanup_work_item ? nullptr : execution_intent;
     std::optional<AurCheckoutAuthority> aur_authority;
     if(request.aur_review_identity.has_value()) {
         if(!reviewed_state_preflight.has_value()) {
@@ -1623,7 +1760,7 @@ SourceBuildCheckoutPreparation prepare_source_build_checkout(
             request, pkg_path, branch,
             std::move(package_base_lease.value()),
             std::move(reviewed_state_preflight.value()),
-            config, acquisition));
+            config, execution_intent, acquisition, issuer));
         package_base_lease.reset();
     } else if(reviewed_state_preflight.has_value()) {
         throw std::logic_error(
@@ -1870,8 +2007,8 @@ SourceBuildCheckoutPreparation prepare_source_build_checkout(
             };
         }
         if(request.upgrade_patch) {
-            if(!execution_intent) throw std::logic_error(localization::translate_message("Selected patch has no recipe preparation intent."));
-            request.upgrade_patch->apply_before_sealing(pkg_path, *execution_intent,
+            if(!selection_intent) throw std::logic_error(localization::translate_message("Selected patch has no recipe preparation intent."));
+            request.upgrade_patch->apply_before_sealing(pkg_path, *selection_intent,
                                                         should_run_reviewed_source_route(config), read_srcinfo_version("."), config);
             // The selected series is the complete invocation-local overlay.
             // Additional editor mutation would invalidate the fresh metadata.
@@ -1932,7 +2069,7 @@ SourceBuildCheckoutPreparation prepare_source_build_checkout(
     const bool unsupported_save_edit = !request.suppress_review_recipe_edit_capture && !request.ordinary_devel_package_base && !request.upgrade_patch &&
                                        editor_overlay && editor_overlay->status() == ReviewedSourceEditorOverlayStatus::InvocationLocal &&
                                        (request.authoritative_devel_update || request.devel_tracking_bootstrap);
-    if(unsupported_save_edit) save_review_recipe_edit(nullptr, true, request, pkg_path, build_root, config, execution_intent);
+    if(unsupported_save_edit) save_review_recipe_edit(nullptr, true, request, pkg_path, build_root, config, selection_intent);
 
     const std::string custom_environment = serialize_source_build_environment(
         request.custom_environment, request.empty_value_policy);
@@ -1954,7 +2091,7 @@ SourceBuildCheckoutPreparation prepare_source_build_checkout(
     ReviewedProductionSourceExecution source_tree = aur_authority.has_value()
                                                         ? finalize_aur_checkout_authority(
                                                               std::move(aur_authority.value()), pkg_path,
-                                                              std::move(editor_overlay), editor_invoked, execution_intent, acquisition)
+                                                              std::move(editor_overlay), editor_invoked, selection_intent, acquisition)
                                                         : make_unreviewed_production_artifact_source_tree(
                                                               pkg_path, std::move(package_base_lease.value()),
                                                               ProductionSourceReviewStatus::NotApplicable,
@@ -1963,7 +2100,7 @@ SourceBuildCheckoutPreparation prepare_source_build_checkout(
                                                                         InvocationLocal
                                                                   : ReviewedSourceEditorOverlayStatus::None);
     if(accepted_recipe_edit) save_review_recipe_edit(&*accepted_recipe_edit, false,
-                                                     request, pkg_path, build_root, config, execution_intent);
+                                                     request, pkg_path, build_root, config, selection_intent);
     return PreparedSourceBuildCheckout{
         std::move(source_tree), makepkg_options, std::move(accepted_recipe_edit)};
 }
@@ -2076,6 +2213,22 @@ SourceBuildPreparationOutcome prepare_source_build_for_execution(
     const ValidatedCacheRoot& cache_root,
     const AppConfig& config,
     const ReviewedDevelSourceBuildIntent* execution_intent) {
+    ReviewedSourceProductionReview issuer(request.review_policy_work_item);
+    if(request.aur_review_identity && config.reviewed_source_policy() && !request.review_policy_work_item)
+        stop_reviewed_source_operation(ReviewedSourceOperationStop::make(ReviewedSourceOperationStopReason::InvalidCapability),
+                                       ReviewedSourceProductionFailureStage::Acceptance);
+    if(request.review_policy_work_item && !should_run_reviewed_source_route(config))
+        stop_reviewed_source_operation(ReviewedSourceOperationStop::make(ReviewedSourceOperationStopReason::NonExplicitAcceptance),
+                                       ReviewedSourceProductionFailureStage::Acceptance);
+    if(request.review_policy_work_item && !issuer.matches_work_item(request, config, execution_intent))
+        stop_reviewed_source_operation(ReviewedSourceOperationStop::make(ReviewedSourceOperationStopReason::InvalidCapability),
+                                       ReviewedSourceProductionFailureStage::Acceptance);
+    if(execution_intent && execution_intent->cleanup_work_item && !execution_intent->cleanup_work_item->matches(request))
+        stop_reviewed_source_operation(ReviewedSourceOperationStop::make(ReviewedSourceOperationStopReason::InvalidCapability),
+                                       ReviewedSourceProductionFailureStage::Acceptance);
+    if(request.upgrade_patch && !request.upgrade_patch->matches_review_policy_invocation(config.review_policy_invocation()))
+        stop_reviewed_source_operation(ReviewedSourceOperationStop::make(ReviewedSourceOperationStopReason::InvalidCapability),
+                                       ReviewedSourceProductionFailureStage::Acceptance);
     if(request.upgrade_patch && !request.upgrade_patch->is_preparing()) {
         if(!execution_intent) throw std::logic_error(localization::translate_message("Selected patch has no execution intent."));
         request.upgrade_patch->require_unchanged();
@@ -2167,7 +2320,7 @@ SourceBuildPreparationOutcome prepare_source_build_for_execution(
                 try {
                     auto prepared = prepare_source_build_checkout(
                         request, display_name, update_policy, cache_root,
-                        std::move(reviewed_state_preflight), config, execution_intent, &owner);
+                        std::move(reviewed_state_preflight), config, execution_intent, &owner, issuer);
                     const auto* checkout = std::get_if<PreparedSourceBuildCheckout>(&prepared);
                     if(!checkout || !std::holds_alternative<PreparedReviewedDevelSourceBuildExecution>(checkout->source_tree))
                         throw std::runtime_error("Bootstrap requires authoritative reviewed execution; no fallback.");
@@ -2186,7 +2339,7 @@ SourceBuildPreparationOutcome prepare_source_build_for_execution(
             return prepare_source_build_checkout(
                 request, display_name, update_policy,
                 request.upgrade_patch ? request.upgrade_patch->recipe_cache() : cache_root,
-                std::move(reviewed_state_preflight), config, execution_intent, nullptr);
+                std::move(reviewed_state_preflight), config, execution_intent, nullptr, issuer);
         } catch(const BootstrapRecipeAcquisitionError&) {
             throw;
         } catch(const ReviewedSourceProductionError&) {
@@ -2223,8 +2376,13 @@ SourceBuildPreparationOutcome prepare_source_build_for_execution(
         std::get<PreparedSourceBuildCheckout>(checkout_preparation));
     if(auto* devel = std::get_if<PreparedReviewedDevelSourceBuildExecution>(&checkout.source_tree))
         return SourceBuildPreparationAccess::make(std::move(*devel));
-    if(std::holds_alternative<ReviewedDevelSourceBuildRejected>(checkout.source_tree))
+    if(const auto* rejected = std::get_if<ReviewedDevelSourceBuildRejected>(&checkout.source_tree)) {
+        if(rejected->issue == ReviewedDevelSourceBuildIssue::ManualAcceptanceRequired)
+            stop_reviewed_source_route(ReviewedSourceProductionFailureStage::BuildBoundaryRevalidation,
+                                       ReviewedSourceProductionFailureReason::ManualAcceptanceRequired,
+                                       ReviewedSourceOperationStop::make(ReviewedSourceOperationStopReason::NonExplicitAcceptance));
         throw std::runtime_error("Authoritative reviewed devel execution intent was rejected; no legacy fallback.");
+    }
     return SourceBuildPreparationAccess::make(
         std::get<ProductionArtifactSourceTree>(std::move(checkout.source_tree)), std::move(artifact_root),
         checkout.makepkg_options.rebuild,
@@ -2531,18 +2689,18 @@ execute_source_build_package_base_typed_impl(
     const PacmanDatabasePaths& database_paths,
     const AppConfig& config,
     RemoteAurCleanupCandidateCollector* collector,
-    std::optional<std::size_t> work_item_index) {
+    std::optional<std::size_t> work_item_index, const ReviewedSourceCleanupWorkItem* cleanup_work_item) {
     // request/target correlationはcheckout/cache mutationより前に再証明する。
     require_package_base_source_build_request(request, required_targets);
     require_supported_separated_install_options(config.rm_deps);
     require_unclaimed_artifact_pkgdest(request.custom_environment);
-    const ReviewedDevelSourceBuildIntent intent{request, required_targets, database_paths, config.rm_deps, {config.no_confirm}};
+    const ReviewedDevelSourceBuildIntent intent{request, required_targets, database_paths, config.rm_deps, {config.no_confirm}, cleanup_work_item};
     SourceBuildPreparationOutcome preparation = [&]() {
         try {
             return prepare_source_build_for_execution(
                 request, request.checkout_name,
                 SourceBuildUpdatePolicy::AlwaysBuild,
-                cache_root, config, collector ? nullptr : &intent);
+                cache_root, config, &intent);
         } catch(const ReviewedSourceProductionError& error) {
             throw SeparatedPackageBaseSourceBuildPhaseError(
                 SeparatedPackageBaseSourceBuildFailurePhase::Build,
@@ -2610,7 +2768,7 @@ execute_source_build_package_base_typed(
     const AppConfig& config) {
     return execute_source_build_package_base_typed_impl(
         request, required_targets, cache_root, database_paths,
-        config, nullptr, std::nullopt);
+        config, nullptr, std::nullopt, nullptr);
 }
 
 PackageBaseSourceBuildExecutionResult
@@ -2622,7 +2780,8 @@ execute_source_build_package_base_with_cleanup_authority(
     const AppConfig& config,
     RemoteAurCleanupCandidateCollector& collector,
     std::size_t work_item_index) {
+    const ReviewedSourceCleanupWorkItem cleanup_work_item(request);
     return std::get<PackageBaseSourceBuildExecutionResult>(execute_source_build_package_base_typed_impl(
         request, required_targets, cache_root, database_paths,
-        config, &collector, work_item_index));
+        config, &collector, work_item_index, &cleanup_work_item));
 }

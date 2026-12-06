@@ -61,6 +61,7 @@ private:
 // This capability exists only after the complete bounded 3B rendering was
 // written and flushed successfully. The rendered string itself is not review
 // acceptance authority.
+class ReviewedSourcePolicyWorkItem;
 class PresentedReviewedSourceTarget final {
 public:
     PresentedReviewedSourceTarget() = delete;
@@ -91,6 +92,9 @@ private:
         ReviewedSourceVerifiedLifecycleTarget target,
         std::ostream& output);
 
+    friend class ReviewedSourceProductionReview;
+    // Keep control-block identity without extending the prepared work item's lifetime.
+    std::weak_ptr<const ReviewedSourcePolicyWorkItem> policy_item_;
     explicit PresentedReviewedSourceTarget(
         ReviewedSourceVerifiedLifecycleTarget target);
 
@@ -99,6 +103,26 @@ private:
     [[nodiscard]] const State& require_state() const;
 
     std::unique_ptr<State> state_;
+};
+
+// A receipt owns the exact presented target and its read-time predecessor.
+// The production issuer is confined to the remote work-item execution path.
+class ReviewedSourcePolicyAcceptance final {
+public:
+    ReviewedSourcePolicyAcceptance(const ReviewedSourcePolicyAcceptance&) = delete;
+    ReviewedSourcePolicyAcceptance(ReviewedSourcePolicyAcceptance&&) noexcept = default;
+    [[nodiscard]] bool valid() const noexcept {
+        return this->target_.valid();
+    }
+
+private:
+    friend class ReviewedSourceProductionReview;
+    friend class AcceptedReviewedSourceTarget;
+    ReviewedSourcePolicyAcceptance(PresentedReviewedSourceTarget target, ReviewedSourceAcceptanceOrigin origin)
+        : target_(std::move(target)), origin_(origin) {
+    }
+    PresentedReviewedSourceTarget target_;
+    ReviewedSourceAcceptanceOrigin origin_;
 };
 
 class AcceptedReviewedSourceTarget final {
@@ -126,7 +150,7 @@ public:
     [[nodiscard]] ReviewedSourceReviewReadiness readiness() const;
     [[nodiscard]] const ReviewedSourceExpectedStateObservation&
     expected_state_observation() const;
-    [[nodiscard]] ConfirmationDecisionOrigin confirmation_origin()
+    [[nodiscard]] ReviewedSourceAcceptanceOrigin acceptance_origin()
         const;
 
 private:
@@ -138,6 +162,15 @@ private:
     AcceptedReviewedSourceTarget(
         PresentedReviewedSourceTarget target,
         ExplicitConfirmationAcceptance confirmation);
+    friend class ReviewedSourceProductionReview;
+    friend AcceptedReviewedSourceTarget accept_reviewed_source_policy_transition(ReviewedSourcePolicyAcceptance);
+    explicit AcceptedReviewedSourceTarget(ReviewedSourcePolicyAcceptance receipt);
+
+#ifdef MOGUET_ENABLE_REVIEWED_SOURCE_ACCEPTANCE_TEST_HOOKS
+    // Historical writer/codec fixtures exercise races independently of the production issuer.
+    friend AcceptedReviewedSourceTarget accept_reviewed_source_policy_for_test(PresentedReviewedSourceTarget, ReviewedSourceAcceptanceOrigin);
+    AcceptedReviewedSourceTarget(PresentedReviewedSourceTarget target, ReviewedSourceAcceptanceOrigin policy);
+#endif
 
     struct State;
 
@@ -217,6 +250,45 @@ using ReviewedSourceAcceptanceDisposition = std::variant<
     ReviewedSourceCompatibilityBuildWithoutReview,
     ReviewedSourceOperationStop>;
 
+[[nodiscard]] ReviewedSourceAcceptanceDisposition decide_reviewed_source_acceptance(ReviewedSourcePolicyAcceptance receipt);
+#ifdef MOGUET_ENABLE_REVIEWED_SOURCE_POLICY_INVOCATION_TEST_HOOKS
+void set_reviewed_source_policy_presentation_hook_for_test(void (*hook)(PresentedReviewedSourceTarget&));
+void set_reviewed_source_policy_receipt_hook_for_test(void (*hook)(ReviewedSourcePolicyAcceptance&));
+#endif
+
+struct AppConfig;
+struct SourceBuildRequest;
+struct ReviewedDevelSourceBuildIntent;
+struct SourceBuildUpToDate;
+struct SourceBuildUpdateStatusUnknownSkipped;
+class PreparedSourceBuildNeedsBuild;
+class ReviewedSourcePolicyWorkItem;
+class ValidatedCacheRoot;
+enum class SourceBuildUpdatePolicy;
+
+// An executor-local issuer. No caller can obtain one from an AppConfig, a
+// historical state or a grant copied from another prepared request.
+class ReviewedSourceProductionReview final {
+public:
+    ReviewedSourceProductionReview(const ReviewedSourceProductionReview&) = delete;
+    ReviewedSourceProductionReview& operator=(const ReviewedSourceProductionReview&) = delete;
+    [[nodiscard]] bool matches_work_item(const SourceBuildRequest&, const AppConfig&,
+                                         const ReviewedDevelSourceBuildIntent*) const;
+    [[nodiscard]] PresentedReviewedSourceTargetResult present(ReviewedSourceVerifiedLifecycleTarget, std::ostream&);
+    void bind_target(const AurReviewedSourceReviewIdentity&, const ReviewedSourceFatalStatePreflight&);
+    [[nodiscard]] ReviewedSourceAcceptanceDisposition accept(PresentedReviewedSourceTarget, std::ostream&);
+
+private:
+    friend std::variant<SourceBuildUpToDate, SourceBuildUpdateStatusUnknownSkipped, PreparedSourceBuildNeedsBuild>
+    prepare_source_build_for_execution(const SourceBuildRequest&, const std::string&, SourceBuildUpdatePolicy,
+                                       const ValidatedCacheRoot&, const AppConfig&, const ReviewedDevelSourceBuildIntent*);
+    explicit ReviewedSourceProductionReview(std::shared_ptr<const ReviewedSourcePolicyWorkItem> item) : item_(std::move(item)) {
+    }
+    std::shared_ptr<const ReviewedSourcePolicyWorkItem> item_;
+    std::optional<AurReviewedSourceReviewIdentity> resolved_;
+    std::optional<ReviewedSourceStateObservedRecord> predecessor_;
+};
+
 [[nodiscard]] ReviewedSourceVerifiedLifecycleResult
 bind_reviewed_source_verified_review(
     ReviewedSourceReviewRequirement requirement,
@@ -249,3 +321,8 @@ continue_reviewed_source_without_review(
 stop_after_reviewed_source_materialization_failure(
     ReviewedSourceReviewRequirement requirement,
     const ReviewedSourceReviewFailure& failure) noexcept;
+
+#ifdef MOGUET_ENABLE_REVIEWED_SOURCE_ACCEPTANCE_TEST_HOOKS
+[[nodiscard]] AcceptedReviewedSourceTarget accept_reviewed_source_policy_for_test(
+    PresentedReviewedSourceTarget target, ReviewedSourceAcceptanceOrigin policy);
+#endif

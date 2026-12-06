@@ -27,15 +27,15 @@ AppConfig make_app_config(
     // save uses this snapshot and fails closed if resolution was unavailable.
     std::error_code cwd_error;
     auto command_start_directory = std::filesystem::current_path(cwd_error);
-    return AppConfig{
-        std::move(final_user_config),
-        no_confirm,
-        rm_deps,
-        resolve_editor_from_environment(),
-        make_provider_selection_session(no_confirm),
-        {},
-        presentation_detail,
-        std::move(command_start_directory)};
+    AppConfig config;
+    config.user_config = std::move(final_user_config);
+    config.no_confirm = no_confirm;
+    config.rm_deps = rm_deps;
+    config.editor = resolve_editor_from_environment();
+    config.provider_selection = make_provider_selection_session(no_confirm);
+    config.presentation_detail = presentation_detail;
+    config.command_start_directory = std::move(command_start_directory);
+    return config;
 }
 
 ProviderSelectionCallback provider_selection_callback(const AppConfig& config) {

@@ -87,6 +87,7 @@ KNOWN_OPTION_SEMANTIC_SCOPES = frozenset(
         "package-export",
         "presentation-detail",
         "devel-update-query",
+        "reviewed-source-acceptance",
     }
 )
 KNOWN_GRAMMAR_OWNERSHIPS = frozenset(
@@ -1464,6 +1465,94 @@ def tracking_additions(schema: CliSchema, shell: str) -> str:
     fi'''
 
 
+def reviewed_policy_options(schema: CliSchema) -> tuple[Option, ...]:
+    return tuple(option for option in schema.options if "reviewed-source-acceptance" in option.semantic_scopes)
+
+
+def targeted_policy_ids(schema: CliSchema, form: Form) -> tuple[int, ...]:
+    # Plain targeted -S shares the selected install's review authority. Keep
+    # the delegated form itself unchanged; filter the completed prefix below.
+    return tuple(o.identity for o in reviewed_policy_options(schema) if o.identity in form.option_ids)
+
+
+def reviewed_policy_context_function(schema: CliSchema, shell: str) -> str:
+    forms = {op.token: form for op in schema.operations for form in op.forms
+             if targeted_policy_ids(schema, form)}
+    excluded = {o.identity for o in schema.options if o.token in {"--repo", "--dry-run", "--local"}}
+    scopes = {op: tuple(i for i in form.option_ids if i not in excluded) for op, form in forms.items()}
+    # --rmdeps belongs to the remote build cleanup owner. Its presence still
+    # permits review of the retained AUR work items.
+    scopes["build"] += tuple(o.identity for o in schema.options if "dependency-cleanup" in o.semantic_scopes)
+    scopes[""] = tuple(dict.fromkeys(i for ids in scopes.values() for i in ids))
+    positive = next(o.identity for o in reviewed_policy_options(schema) if o.token == "--auto-accept-upstream")
+    if shell == "fish":
+        cases = "\n".join(f"        case {fish_quote(op)}\n            set allowed {' '.join(map(str, ids))}"
+                          for op, ids in scopes.items())
+        return f'''function __moguet_reviewed_policy_context --argument-names operation candidate
+    set -l allowed
+    switch "$operation"
+{cases}
+        case '*'
+            return 1
+    end
+    set -l seen_operation false
+    set -l operand false
+    set -l selected false
+    for word in (commandline -opc)[2..-1]
+        set word (string unescape -- "$word"); or return 1
+        if test -n "$operation"; and test "$operation" = "$word"; and test $seen_operation = false
+            set seen_operation true
+            continue
+        end
+        set -l actual (__moguet_option_id "$word")
+        if test (count $actual) -eq 1
+            contains -- $actual $allowed; or return 1
+            contains -- "$word" --nodiff --noconfirm; and test "$candidate" = {positive}; and return 1
+            test "$word" = --select; and set selected true
+        else
+            test $seen_operation = true; and not string match -q -- '-*' "$word"; or return 1
+            set operand true
+        end
+    end
+    test "$operation" != -S; or test $selected = true; or test $operand = true
+end'''
+    cases = "\n".join(f"        {shell_quote(op)}) allowed=({' '.join(map(str, ids))}) ;;" for op, ids in scopes.items())
+    if shell == "bash":
+        setup = '''    local -a COMP_WORDS=("${COMP_WORDS[@]}")
+    local COMP_CWORD=$COMP_CWORD
+    _moguet_logical_words || return 1
+    for word in "${COMP_WORDS[@]:1:COMP_CWORD-1}"; do'''
+        resolve = 'actual="$(_moguet_option_id "$word")"'
+    else:
+        setup = '''    local index
+    for ((index=2; index<CURRENT; ++index)); do
+        word=${(Q)words[index]}'''
+        resolve = '_moguet_option_id "$word" && actual=$REPLY'
+    return f'''_moguet_reviewed_policy_context() {{
+    local operation="$1" candidate="$2" actual word seen_operation=false selected=false operand=false
+    local -a allowed
+    case "$operation" in
+{cases}
+        *) return 1 ;;
+    esac
+{setup}
+        if [[ -n $operation && $word == "$operation" && $seen_operation == false ]]; then
+            seen_operation=true
+            continue
+        fi
+        if {resolve}; then
+            [[ " ${{allowed[*]}} " == *" $actual "* ]] || return 1
+            if [[ $candidate == {positive} && ( $word == --nodiff || $word == --noconfirm ) ]]; then return 1; fi
+            [[ $word == --select ]] && selected=true
+        else
+            [[ $seen_operation == true && $word != -* ]] || return 1
+            operand=true
+        fi
+    done
+    [[ $operation != -S || $selected == true || $operand == true ]]
+}}'''
+
+
 def local_prefix_operations(schema: CliSchema) -> tuple[str, ...]:
     # Slice 1b deliberately projects only the first operand of plain sync.
     # No modifiers, prior operands, globals or cursor suffix are accepted.
@@ -1881,7 +1970,7 @@ def render_bash(schema: CliSchema, descriptions: Descriptions, locale: str,
                 )
             )
             preselection_ids = tuple(
-                dict.fromkeys(schema.delegated_option_ids + form.selector_ids)
+                dict.fromkeys(schema.delegated_option_ids + form.selector_ids + targeted_policy_ids(schema, form))
             )
             preselection_tokens = unique_completion_tokens(
                 options_for_ids(schema, preselection_ids)
@@ -2027,6 +2116,7 @@ _moguet_conflicts_with_present_option() {{
 {option_context_function(schema, 'bash')}
 {query_context_function(schema, 'bash')}
 {tracking_context_function(schema, 'bash')}
+{reviewed_policy_context_function(schema, 'bash')}
 
 _moguet() {{
     local cur operation candidate option_id REPLY strip_prefix typed_insert_prefix
@@ -2074,6 +2164,9 @@ _moguet() {{
         option_id="$(_moguet_option_id "$candidate" || true)"
         if [[ -n $option_id ]]; then
             case "$option_id" in
+            {'|'.join(str(option.identity) for option in reviewed_policy_options(schema))})
+                _moguet_reviewed_policy_context "$operation" "$option_id" || continue
+                ;;
             {'|'.join(str(option.identity) for option in tracking_options(schema))})
                 _moguet_tracking_context "$operation" || continue
                 ;;
@@ -2298,7 +2391,7 @@ def render_zsh(schema: CliSchema, descriptions: Descriptions, locale: str,
                 )
             )
             preselection_ids = tuple(
-                dict.fromkeys(schema.delegated_option_ids + form.selector_ids)
+                dict.fromkeys(schema.delegated_option_ids + form.selector_ids + targeted_policy_ids(schema, form))
             )
             preselection_tokens = unique_completion_tokens(
                 options_for_ids(schema, preselection_ids)
@@ -2503,6 +2596,7 @@ _moguet_description() {{
 {option_context_function(schema, 'zsh')}
 {query_context_function(schema, 'zsh')}
 {tracking_context_function(schema, 'zsh')}
+{reviewed_policy_context_function(schema, 'zsh')}
 
 _moguet() {{
     local operation candidate option_id cur=${{PREFIX-${{(Q)words[CURRENT]}}}}
@@ -2537,6 +2631,9 @@ _moguet() {{
         if _moguet_option_id "$candidate"; then
             option_id=$REPLY
             case "$option_id" in
+            {'|'.join(str(option.identity) for option in reviewed_policy_options(schema))})
+                _moguet_reviewed_policy_context "$operation" "$option_id" || continue
+                ;;
             {'|'.join(str(option.identity) for option in tracking_options(schema))})
                 _moguet_tracking_context "$operation" || continue
                 ;;
@@ -2703,7 +2800,7 @@ def render_fish(schema: CliSchema, descriptions: Descriptions, locale: str,
                 for identity in form.selector_ids
             )
             preselection_ids = tuple(
-                dict.fromkeys(delegated_ids + form.selector_ids)
+                dict.fromkeys(delegated_ids + form.selector_ids + targeted_policy_ids(schema, form))
             )
             allow_cases.append(
                 f"        case {fish_quote(operation.token)}\n"
@@ -2814,9 +2911,13 @@ def render_fish(schema: CliSchema, descriptions: Descriptions, locale: str,
         "",
         option_context_function(schema, "fish"), "",
         tracking_context_function(schema, "fish"), "",
+        reviewed_policy_context_function(schema, "fish"), "",
         "function __moguet_operation_allows --argument-names option_id",
         "    __moguet_option_context; or return 1",
         "    set -l operation (__moguet_operation)",
+        "    if contains -- $option_id " + " ".join(str(o.identity) for o in reviewed_policy_options(schema)),
+        '        __moguet_reviewed_policy_context "$operation" "$option_id"; or return 1',
+        "    end",
         tracking_additions(schema, "fish"),
         presentation_additions(schema, "fish"),
         "    if test -z \"$operation\"",

@@ -1,4 +1,5 @@
 #include "reviewed_source_acceptance.hpp"
+#include "localization.hpp"
 
 #include <ios>
 #include <limits>
@@ -150,8 +151,15 @@ struct PresentedReviewedSourceTarget::State {
 };
 
 struct AcceptedReviewedSourceTarget::State {
-    PresentedReviewedSourceTarget target;
-    ExplicitConfirmationAcceptance confirmation;
+    struct Manual {
+        PresentedReviewedSourceTarget target;
+        ExplicitConfirmationAcceptance confirmation;
+    };
+    std::variant<Manual, ReviewedSourcePolicyAcceptance> receipt;
+    const PresentedReviewedSourceTarget& target() const {
+        if(const auto* manual = std::get_if<Manual>(&this->receipt)) return manual->target;
+        return std::get<ReviewedSourcePolicyAcceptance>(this->receipt).target_;
+    }
 };
 
 ReviewedSourceVerifiedLifecycleTarget::
@@ -278,7 +286,7 @@ AcceptedReviewedSourceTarget::AcceptedReviewedSourceTarget(
             "Cannot accept an invalid reviewed source capability.");
     }
     state_ = std::make_unique<State>(
-        State{std::move(target), std::move(confirmation)});
+        State{State::Manual{std::move(target), std::move(confirmation)}});
 }
 
 AcceptedReviewedSourceTarget::AcceptedReviewedSourceTarget(
@@ -304,7 +312,7 @@ AcceptedReviewedSourceTarget::require_state() const {
 
 const AurReviewedSourceReviewIdentity&
 AcceptedReviewedSourceTarget::identity() const {
-    return require_state().target.identity();
+    return require_state().target().identity();
 }
 
 const SourceRevisionIdentity&
@@ -314,33 +322,61 @@ AcceptedReviewedSourceTarget::reviewed_upstream_base_revision() const {
 
 const ReviewedSourceIntegrationLifecycle&
 AcceptedReviewedSourceTarget::lifecycle() const {
-    return require_state().target.lifecycle();
+    return require_state().target().lifecycle();
 }
 
 const ReviewedSourceVerifiedMaterializedReview&
 AcceptedReviewedSourceTarget::verified_review() const {
-    return require_state().target.verified_review();
+    return require_state().target().verified_review();
 }
 
 ReviewedSourceReviewReadiness
 AcceptedReviewedSourceTarget::readiness() const {
-    return require_state().target.readiness();
+    return require_state().target().readiness();
 }
 
 const ReviewedSourceExpectedStateObservation&
 AcceptedReviewedSourceTarget::expected_state_observation() const {
-    return require_state().target.expected_state_observation();
+    return require_state().target().expected_state_observation();
 }
 
-ConfirmationDecisionOrigin
-AcceptedReviewedSourceTarget::confirmation_origin() const {
-    const State& state = require_state();
-    if(!state.confirmation.valid()) {
-        throw std::logic_error(
-            "Accepted reviewed source lost explicit confirmation provenance.");
-    }
-    return ConfirmationDecisionOrigin::ExplicitToken;
+ReviewedSourceAcceptanceOrigin AcceptedReviewedSourceTarget::acceptance_origin() const {
+    const auto& receipt = this->require_state().receipt;
+    if(const auto* policy = std::get_if<ReviewedSourcePolicyAcceptance>(&receipt)) return policy->origin_;
+    if(!std::get<State::Manual>(receipt).confirmation.valid())
+        throw std::logic_error("Accepted reviewed source lost explicit confirmation provenance.");
+    return ReviewedSourceAcceptanceOrigin::Manual;
 }
+
+AcceptedReviewedSourceTarget::AcceptedReviewedSourceTarget(ReviewedSourcePolicyAcceptance receipt) {
+    if(!receipt.valid()) throw std::logic_error("Cannot consume an inactive policy acceptance.");
+    this->state_ = std::make_unique<State>(State{std::move(receipt)});
+}
+
+AcceptedReviewedSourceTarget accept_reviewed_source_policy_transition(ReviewedSourcePolicyAcceptance receipt) {
+    return AcceptedReviewedSourceTarget(std::move(receipt));
+}
+
+ReviewedSourceAcceptanceDisposition decide_reviewed_source_acceptance(ReviewedSourcePolicyAcceptance receipt) {
+    if(!receipt.valid()) return ReviewedSourceOperationStop::make(ReviewedSourceOperationStopReason::InvalidCapability);
+    return accept_reviewed_source_policy_transition(std::move(receipt));
+}
+
+#ifdef MOGUET_ENABLE_REVIEWED_SOURCE_ACCEPTANCE_TEST_HOOKS
+AcceptedReviewedSourceTarget::AcceptedReviewedSourceTarget(PresentedReviewedSourceTarget target, ReviewedSourceAcceptanceOrigin policy)
+    : AcceptedReviewedSourceTarget(ReviewedSourcePolicyAcceptance(std::move(target), policy)) {
+}
+
+AcceptedReviewedSourceTarget accept_reviewed_source_policy_for_test(PresentedReviewedSourceTarget target, ReviewedSourceAcceptanceOrigin policy) {
+    if(acceptance_precondition_stop(target) ||
+       (policy != ReviewedSourceAcceptanceOrigin::PolicyCli && policy != ReviewedSourceAcceptanceOrigin::PolicyConfig))
+        throw std::invalid_argument("Invalid reviewed source policy fixture.");
+    const auto* update = std::get_if<ReviewedSourceLifecycleUpdateReview>(&target.lifecycle());
+    if(!update || update->relation != ReviewedSourceHistoryRelation::Ancestor)
+        throw std::invalid_argument("Policy fixture requires a presented forward update.");
+    return AcceptedReviewedSourceTarget(std::move(target), policy);
+}
+#endif
 
 ReviewedSourceCompatibilityBuildWithoutReview::
     ReviewedSourceCompatibilityBuildWithoutReview(
@@ -400,6 +436,11 @@ bind_reviewed_source_verified_review_transition(
     ReviewedSourceIntegrationLifecycle lifecycle =
         ReviewedSourceLifecycleInitialFullReview{};
     switch(requirement.kind()) {
+        case ReviewedSourceReviewRequirementKind::ManualAuthorityFullReview:
+            if(!std::holds_alternative<ReviewedSourceMaterializedInitialFullReview>(materialized))
+                stop_transition(ReviewedSourceOperationStopReason::LifecycleMismatch);
+            lifecycle = ReviewedSourceLifecycleManualAuthorityFullReview{};
+            break;
         case ReviewedSourceReviewRequirementKind::BootstrapFullReview:
             if(!std::holds_alternative<ReviewedSourceMaterializedInitialFullReview>(materialized)) {
                 stop_transition(ReviewedSourceOperationStopReason::LifecycleMismatch);
@@ -507,6 +548,9 @@ PresentedReviewedSourceTarget present_reviewed_source_target_transition(
         output.write(
             presentation->text.data(),
             static_cast<std::streamsize>(presentation->text.size()));
+        if(target.expected_state_observation().manual_publication_format() == ReviewedSourceManualPublicationFormat::UnknownVersionRecovery) {
+            output << localization::translate_message("The previous reviewed-source record's schema version is unknown. Successful manual recovery will save schema v2, which older versions of this program may reject. Your confirmation accepts this recovery and cannot recover the previous acceptance origin.") << '\n';
+        }
         output.flush();
     } catch(const std::bad_alloc&) {
         // Resource exhaustion remains the process/CLI exception boundary's

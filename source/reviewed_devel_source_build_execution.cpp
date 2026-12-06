@@ -42,6 +42,8 @@ struct ReviewedDevelSourceBuildExecutionState {
         provenance.review_status = ProductionSourceReviewStatus::Reviewed;
         provenance.editor_overlay = pin->editor_overlay_status();
         provenance.reviewed_upstream_base_revision = pin->reviewed_upstream_base_revision();
+        provenance.stored_acceptance_origin = pin->reviewed_state().acceptance_origin();
+        provenance.invocation_acceptance_origin = pin->invocation_acceptance_origin();
         provenance.publication_status = pin->publication_status();
         provenance.reviewed_outcome = outcome;
         provenance.abnormal_state_reason = abnormal;
@@ -182,6 +184,7 @@ ReviewedProductionSourceExecution ReviewedDevelSourceBuildExecutionAuthority::pr
     if(choice == ReviewedProductionExecutionChoice::Legacy)
         return make_reviewed_production_artifact_source_tree(std::move(checkout), std::move(reviewed), outcome, abnormal);
     if(choice != ReviewedProductionExecutionChoice::AuthoritativeDevel) return ReviewedDevelSourceBuildRejected{Issue::UnsupportedChoice};
+    if(!reviewed.has_manual_acceptance()) return ReviewedDevelSourceBuildRejected{Issue::ManualAcceptanceRequired};
     if(reviewed.checkout_device() != checkout.device() || reviewed.checkout_inode() != checkout.inode())
         return ReviewedDevelSourceBuildRejected{Issue::CheckoutMismatch};
     if((outcome == ProductionReviewedSourceOutcome::AbnormalStateRebindFullReview) != abnormal.has_value())

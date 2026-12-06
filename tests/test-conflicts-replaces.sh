@@ -430,6 +430,20 @@ assert_contains "matched planned package planned-conflict-target" \
 assert_no_relation_mutation
 
 : > "$command_log"
+validation_expect_status provider-all-planned-conflict 1 \
+    "$tmp_dir/provider-all-conflict.out" "$tmp_dir/provider-all-conflict.err" \
+    python3 "$repo_root/tests/run-with-pty.py" -- "$test_binary" \
+    build planned-provider-conflict-root <<'INPUT'
+a
+INPUT
+assert_contains ":: Choose a provider for planned-provider-conflict-virtual:" \
+    "$tmp_dir/provider-all-conflict.out"
+assert_contains "Planned-target conflict confirmed" "$tmp_dir/provider-all-conflict.out"
+assert_contains "matched planned package planned-provider-conflict-second" \
+    "$tmp_dir/provider-all-conflict.out"
+assert_no_relation_mutation
+
+: > "$command_log"
 run_fail "$tmp_dir/replacement-noconfirm.out" --noconfirm -S replace-only
 assert_contains "Potential replacement impact" \
     "$tmp_dir/replacement-noconfirm.out"

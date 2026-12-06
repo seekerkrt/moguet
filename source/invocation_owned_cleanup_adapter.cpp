@@ -205,6 +205,7 @@ bool is_valid_reviewed_outcome(
     ProductionReviewedSourceOutcome outcome) noexcept {
     switch(outcome) {
         case ProductionReviewedSourceOutcome::InitialFullReview:
+        case ProductionReviewedSourceOutcome::ManualAuthorityFullReview:
         case ProductionReviewedSourceOutcome::BootstrapFullReview:
         case ProductionReviewedSourceOutcome::UpdateReview:
         case ProductionReviewedSourceOutcome::RebaselineFullReview:
@@ -229,7 +230,7 @@ bool is_valid_abnormal_state_reason(
 
 bool production_provenance_is_valid(
     const ProductionSourceBuildProvenance& provenance) noexcept {
-    if(!is_valid_review_status(provenance.review_status) ||
+    if(!provenance.has_consistent_acceptance_origins() || !is_valid_review_status(provenance.review_status) ||
        !is_valid_editor_overlay(provenance.editor_overlay) ||
        (provenance.compatibility_reason.has_value() &&
         !is_valid_compatibility_reason(
@@ -1637,14 +1638,14 @@ observe_cleanup_policy_after_full_supported_invocation(
     }
     const PreparedRemoteSourceBuild& prepared =
         CleanupInvocationSessionInspector::prepared(session);
-    if(!prepared.aur_build_plan.has_value() ||
-       !prepared.aur_build_plan->configured_repository_order.has_value()) {
+    if(!prepared.aur_build_plan().has_value() ||
+       !prepared.aur_build_plan()->configured_repository_order.has_value()) {
         throw std::logic_error(
             "Cleanup policy observation requires the session repository configuration.");
     }
     const PacmanRepositoryConfiguration configuration{
         prepared.invocation.database_paths,
-        prepared.aur_build_plan->configured_repository_order.value()};
+        prepared.aur_build_plan()->configured_repository_order.value()};
     return CleanupPhaseObservationProducer::policy(
         session,
         query_cleanup_policy_protection_evidence(
@@ -1748,7 +1749,7 @@ correlate_source_artifact_install_to_build_plan(
     using Issue = CleanupSourceArtifactCorrelationIssueKind;
     const PreparedRemoteSourceBuild& prepared =
         CleanupInvocationSessionInspector::prepared(session);
-    const BuildPlan& plan = prepared.aur_build_plan.value();
+    const BuildPlan& plan = prepared.aur_build_plan().value();
     const PreparedProductionSourceBuildInvocation& invocation =
         prepared.invocation;
     std::vector<Issue> issues;
@@ -2125,7 +2126,7 @@ correlate_selected_repository_provider_to_build_plan(
     using Issue = CleanupSelectedProviderCorrelationIssueKind;
     const PreparedRemoteSourceBuild& prepared =
         CleanupInvocationSessionInspector::prepared(session);
-    const BuildPlan& plan = prepared.aur_build_plan.value();
+    const BuildPlan& plan = prepared.aur_build_plan().value();
     const PreparedProductionSourceBuildInvocation& invocation =
         prepared.invocation;
     std::vector<Issue> issues;
@@ -2547,10 +2548,10 @@ CleanupInvocationEvidence aggregate_remote_aur_cleanup_invocation_evidence(
     }
 
     if(prepared.source.source_kind() != SourceBuildSourceKind::Aur ||
-       !prepared.aur_build_plan.has_value()) {
+       !prepared.aur_build_plan().has_value()) {
         add_unique_typed_issue(issues, Issue::RemoteAurBuildPlanMissing);
     } else {
-        plan = prepared.aur_build_plan;
+        plan = prepared.aur_build_plan();
         roots = plan->root_targets;
         const PlanStateProjection plan_state = project_build_plan_state(*plan);
         if(plan_state.construction != PlanConstruction::Constructed ||

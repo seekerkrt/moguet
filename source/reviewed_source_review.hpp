@@ -71,6 +71,8 @@ preflight_reviewed_source_review_resource(
     ReviewedSourceReviewResourceKind resource,
     std::uintmax_t observed);
 
+[[nodiscard]] bool matches_reviewed_source_blob(const ReviewedSourceObjectId& object, std::string_view bytes);
+
 struct ReviewedSourceBlobRequest {
     ReviewedSourceObjectId object_id;
     std::uintmax_t expected_size = 0;

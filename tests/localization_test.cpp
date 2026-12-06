@@ -112,6 +112,8 @@ int main(int argc, char* argv[]) {
         ReviewedSourcePublicationStatus::Published;
     reviewed_update.reviewed_outcome =
         ProductionReviewedSourceOutcome::UpdateReview;
+    reviewed_update.stored_acceptance_origin = ReviewedSourceAcceptanceOrigin::Manual;
+    reviewed_update.invocation_acceptance_origin = ReviewedSourceAcceptanceOrigin::Manual;
     reviewed_update.reviewed_state_generation = 41;
     const ReviewedSourceProductionOutcomePresentation reviewed_presentation =
         format_reviewed_source_production_outcome(

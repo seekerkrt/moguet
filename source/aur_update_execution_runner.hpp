@@ -39,6 +39,7 @@ enum class AurUpdateInvocationExecutionStatus {
     StoppedOnWorkItemFailure,
     StoppedAfterPackageCleanupFailure,
     StoppedOnWorkItemCancellation,
+    BlockedByReviewPolicy,
 };
 
 enum class AurUpdateChildExecutionStatus {
@@ -205,7 +206,9 @@ inline bool has_consistent_closure_review_cancellation(const AurUpdateWorkItemEx
 }
 
 enum class AurUpdateInvocationExecutionPhase { WorkItems,
-                                               BootstrapDecisions };
+                                               BootstrapDecisions,
+                                               BeforeCacheActivation,
+                                               BeforeProviderTransaction };
 
 struct AurUpdateSourceBuildExecutionResult {
     AurUpdateInvocationExecutionStatus status =
@@ -215,6 +218,8 @@ struct AurUpdateSourceBuildExecutionResult {
         selected_repository_provider_transaction;
 
     AurUpdateInvocationExecutionPhase phase = AurUpdateInvocationExecutionPhase::WorkItems;
+
+    std::optional<std::string> review_policy_diagnostic = std::nullopt;
 
     bool is_success() const noexcept;
     PackageStateChange package_state_change() const noexcept;
@@ -248,6 +253,8 @@ execute_prepared_aur_update_source_build_invocation(
 #include <functional>
 // Production-connected bootstrap fixtures may replace unrelated legacy work.
 // The runner never applies this seam to a bootstrap work item.
+using AurUpdateReviewFenceTestHook = std::function<void(AurUpdateInvocationExecutionPhase)>;
+void set_aur_update_review_fence_test_hook(AurUpdateReviewFenceTestHook hook);
 using AurUpdateNonBootstrapExecutionTestHook = std::function<std::optional<PackageBaseSourceBuildExecutionResult>(const ProductionSourceBuildWorkItem&)>;
 void set_aur_update_non_bootstrap_execution_test_hook(AurUpdateNonBootstrapExecutionTestHook hook);
 #endif

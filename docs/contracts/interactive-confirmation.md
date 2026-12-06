@@ -35,6 +35,15 @@ boolean confirmationが受理するresponse tokenは、ASCII whitespaceを除い
 
 `--noconfirm`は宣言済みdefaultだけを利用できる。defaultなしのapprovalを作り出さない。non-TTY stdinはside effectを伴い得る`[Y/n]`のYes defaultを選ばず、`[y/N]`のsafe Noだけを利用できる。
 
+### AUR recipeのpolicy受諾
+
+`--auto-accept-upstream`および`[review] auto_accept_upstream`が許可するのは、完全表示した
+canonical AUR recipeの適格なforward updateだけである。通常の手動reviewではdefaultなしのpromptへ
+明示した `y` / `yes` を要求する。policy経路は入力を消費せず、表示と通知のflush後に専用receiptを発行する。
+generic confirmationのtoken、default、`--noconfirm`からこのreceiptは得られない。editor、build-mode、
+patch/metadata、upstream application source・closure、install/removalの確認とprovider/root選択は
+それぞれ従来の入力を使う。適用条件と停止条件は[reviewed-source契約](reviewed-source-state.md)に従う。
+
 ### EOFとinput failure
 
 interactive inputがclean EOFで終わった場合は、`Cancelled`の`EndOfInput`としてcurrent Moguet operationを停止する。streamの`badbit`等、実際のread / I/O failureは`InputFailure`とする。clean EOF cancellationとactual input failureを同じfailureへflattenせず、どちらもimplicit Yesへ変換しない。

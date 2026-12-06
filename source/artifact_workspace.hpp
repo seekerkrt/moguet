@@ -54,6 +54,7 @@ enum class ProductionSourceInstallOutcome {
 enum class ProductionReviewedSourceOutcome {
     InitialFullReview,
     BootstrapFullReview,
+    ManualAuthorityFullReview,
     UpdateReview,
     RebaselineFullReview,
     AbnormalStateRebindFullReview,
@@ -72,6 +73,24 @@ struct ProductionSourceBuildProvenance {
     std::optional<ProductionReviewedSourceOutcome> reviewed_outcome;
     std::optional<ReviewedSourceAbnormalStateReason> abnormal_state_reason;
     std::optional<std::uint64_t> reviewed_state_generation;
+    std::optional<ReviewedSourceAcceptanceOrigin> stored_acceptance_origin;
+    std::optional<ReviewedSourceAcceptanceOrigin> invocation_acceptance_origin;
+
+    [[nodiscard]] bool has_consistent_acceptance_origins() const noexcept {
+        if(review_status != ProductionSourceReviewStatus::Reviewed)
+            return !stored_acceptance_origin && !invocation_acceptance_origin;
+        if(!stored_acceptance_origin || !reviewed_outcome || !publication_status) return false;
+        const auto valid_origin = [](ReviewedSourceAcceptanceOrigin origin) {
+            return origin == ReviewedSourceAcceptanceOrigin::Manual || origin == ReviewedSourceAcceptanceOrigin::PolicyCli ||
+                   origin == ReviewedSourceAcceptanceOrigin::PolicyConfig;
+        };
+        if(!valid_origin(*stored_acceptance_origin)) return false;
+        if(*reviewed_outcome == ProductionReviewedSourceOutcome::AlreadyReviewed)
+            return !invocation_acceptance_origin && *publication_status == ReviewedSourcePublicationStatus::AlreadyPublishedSameTarget;
+        return invocation_acceptance_origin && valid_origin(*invocation_acceptance_origin) &&
+               (*invocation_acceptance_origin == ReviewedSourceAcceptanceOrigin::Manual || *reviewed_outcome == ProductionReviewedSourceOutcome::UpdateReview) &&
+               (*publication_status != ReviewedSourcePublicationStatus::Published || invocation_acceptance_origin == stored_acceptance_origin);
+    }
 
     bool operator==(const ProductionSourceBuildProvenance&) const = default;
 };

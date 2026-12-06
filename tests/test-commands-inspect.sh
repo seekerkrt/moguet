@@ -691,13 +691,34 @@ assert_contains "completeness: Complete" "$stdout_file"
 assert_contains "provider decision: Selected" "$stdout_file"
 echo "  ok: plan reuses one interactive provider choice across targets"
 
-for provider_expression in '1-2' '1,2' '1 2' '^2' '1-2 ^2'; do
+assert_plan_provider_edges() {
+    if ! python3 - "$@" <<'PYEDGES'
+from pathlib import Path
+import sys
+
+rows = Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()
+edges = [row for row in rows if row.startswith("  - ") and row.endswith(" (selected)")]
+expected = [
+    f"  - moguet-inspect-203-virtual-provider -> aur/{provider} (selected)"
+    for provider in sys.argv[2:]
+]
+if edges != expected:
+    raise SystemExit(f"{sys.argv[1]}: expected selected edges {expected!r}, got {edges!r}")
+PYEDGES
+    then
+        fail_case "unexpected selected provider edges in $1"
+    fi
+}
+
+for provider_expression in '1-2' '1,2' '1 2' '^2' '1-2 ^2' 'a' 'all,^2'; do
     case "$provider_expression" in
         1-2) expression_case=range ;;
         1,2) expression_case=comma ;;
         '1 2') expression_case=whitespace ;;
         '^2') expression_case=exclude ;;
         '1-2 ^2') expression_case=include-exclude ;;
+        a) expression_case=all ;;
+        'all,^2') expression_case=all-exclude ;;
     esac
     setup_case "plan-provider-expression-$expression_case"
     export MOGUET_TEST_INSPECTION_SCENARIO=plan-provider-interactive-selection
@@ -707,28 +728,29 @@ for provider_expression in '1-2' '1,2' '1 2' '^2' '1-2 ^2'; do
     assert_contains_count 1 \
         ":: Choose a provider for moguet-inspect-203-virtual-provider" \
         "$stdout_file"
-    assert_contains_count 1 \
-        "moguet-inspect-203-virtual-provider -> aur/provider-z (selected)" \
-        "$stdout_file"
-    if [ "$expression_case" = range ] || [ "$expression_case" = comma ] ||
-        [ "$expression_case" = whitespace ]; then
-        assert_contains_count 1 \
-            "moguet-inspect-203-virtual-provider -> aur/provider-a (selected)" \
-            "$stdout_file"
-        assert_before "  1. provider-z" "  2. provider-a" "$stdout_file"
-    else
-        assert_not_contains "aur/provider-a (selected)" "$stdout_file"
-    fi
+    case "$expression_case" in
+        range|comma|whitespace|all)
+            assert_plan_provider_edges "$case_dir/normal.stdout" provider-z provider-a
+            assert_plan_provider_edges "$stdout_file" provider-z provider-a
+            assert_before "  1. provider-z" "  2. provider-a" "$stdout_file"
+            ;;
+        *)
+            assert_plan_provider_edges "$case_dir/normal.stdout" provider-z
+            assert_plan_provider_edges "$stdout_file" provider-z
+            ;;
+    esac
     assert_contains "provider decision: Selected" "$stdout_file"
     assert_no_git_mutation
     assert_not_contains "makepkg " "$command_log"
     assert_not_contains "sudo " "$command_log"
+    assert_not_contains "pacman -S " "$command_log"
+    assert_not_contains "pacman -U " "$command_log"
 done
-echo "  ok: public range/list/exclude provider expressions reach the BuildPlan"
+echo "  ok: public range/list/exclude/all provider expressions reach the BuildPlan"
 
 setup_case plan-provider-invalid-atomic-retry
 export MOGUET_TEST_INSPECTION_SCENARIO=plan-provider-interactive-selection
-invalid_retry_input=$(printf '1 2 foo\n1-2')
+invalid_retry_input=$(printf 'a foo\n1-2')
 run_tty_ok "$invalid_retry_input" plan provider-root
 assert_contains_count 2 "Select providers from [1-2]" "$stdout_file"
 assert_contains "Invalid provider selection token." "$stdout_file"
@@ -744,7 +766,7 @@ echo "  ok: invalid mixed line is discarded before plan construction"
 
 setup_case plan-provider-exclude-all-retry
 export MOGUET_TEST_INSPECTION_SCENARIO=plan-provider-interactive-selection
-exclude_all_retry_input=$(printf '^1-2\n1')
+exclude_all_retry_input=$(printf 'a ^1-2\n1')
 run_tty_ok "$exclude_all_retry_input" plan provider-root
 assert_contains_count 2 "Select providers from [1-2]" "$stdout_file"
 assert_contains "Provider selection is empty after exclusions." "$stdout_file"
@@ -840,8 +862,8 @@ echo "  ok: constrained provider --noconfirm ambiguity does not invent cancellat
 # --noconfirm suppresses provider selection even when stdin is a TTY.
 setup_case plan-provider-noconfirm-tty
 export MOGUET_TEST_INSPECTION_SCENARIO=plan-provider-noconfirm-tty
-run_tty_ok 2 --noconfirm plan provider-root
-assert_details_execution_parity run_tty_ok 2 --noconfirm plan provider-root
+run_tty_ok a --noconfirm plan provider-root
+assert_details_execution_parity run_tty_ok a --noconfirm plan provider-root
 assert_not_contains ":: Choose a provider for " "$stdout_file"
 assert_not_contains " (selected)" "$stdout_file"
 assert_contains "Ambiguous provided dependencies:" "$stdout_file"
@@ -1267,32 +1289,66 @@ assert_not_contains \
     "$command_log"
 echo "  ok: fetch retrieves only the interactively selected AUR provider"
 
-setup_case fetch-provider-multiple-selection
-export MOGUET_TEST_INSPECTION_SCENARIO=fetch-provider-interactive-selection
-run_tty_ok '1-2' fetch provider-root
-assert_contains_count 1 \
-    ":: Choose a provider for moguet-inspect-203-virtual-provider" \
-    "$stdout_file"
-assert_contains "moguet-inspect-203-virtual-provider -> aur/provider-z" "$stdout_file"
-assert_contains "moguet-inspect-203-virtual-provider -> aur/provider-a" "$stdout_file"
-assert_exact_line_count 1 \
-    "git clone https://aur.archlinux.org/provider-z.git provider-z" \
-    "$command_log"
-assert_exact_line_count 1 \
-    "git clone https://aur.archlinux.org/provider-a.git provider-a" \
-    "$command_log"
-assert_exact_line_count 1 \
-    "git clone https://aur.archlinux.org/provider-root.git provider-root" \
-    "$command_log"
-assert_exact_command_before \
-    "git clone https://aur.archlinux.org/provider-z.git provider-z" \
-    "git clone https://aur.archlinux.org/provider-root.git provider-root"
-assert_exact_command_before \
-    "git clone https://aur.archlinux.org/provider-a.git provider-a" \
-    "git clone https://aur.archlinux.org/provider-root.git provider-root"
-assert_contains "aur info-strict provider-z" "$command_log"
-assert_contains "aur info-strict provider-a" "$command_log"
-echo "  ok: public AUR multiple selection refreshes both members and fetches both build units once"
+check_provider_refresh_before_clone() {
+    # Require both identities in discovery, revalidation, and selected refresh.
+    # The two exact searches start the first two phases, respectively.
+    awk '
+        $0 == "aur search-provides moguet-inspect-203-virtual-provider" {
+            if (phase == 0) {
+                phase = 1
+            } else if (phase == 1 && saw_z && saw_a) {
+                phase = 2
+                saw_z = saw_a = 0
+            } else {
+                exit
+            }
+            next
+        }
+        /^git clone / { found_clone = 1; exit }
+        phase > 0 {
+            if ($0 == "aur info-strict provider-z") {
+                saw_z = 1
+            } else if ($0 == "aur info-strict provider-a") {
+                saw_a = 1
+            }
+            if (phase == 2 && saw_z && saw_a) {
+                phase = 3
+                saw_z = saw_a = 0
+            }
+        }
+        END { exit !(found_clone && phase == 3 && saw_z && saw_a) }
+    ' "$1"
+}
+
+for provider_expression in '1-2' a; do
+    setup_case "fetch-provider-multiple-selection-$provider_expression"
+    export MOGUET_TEST_INSPECTION_SCENARIO=fetch-provider-interactive-selection
+    run_tty_ok "$provider_expression" fetch provider-root
+    assert_contains_count 1 \
+        ":: Choose a provider for moguet-inspect-203-virtual-provider" \
+        "$stdout_file"
+    assert_contains "moguet-inspect-203-virtual-provider -> aur/provider-z" "$stdout_file"
+    assert_contains "moguet-inspect-203-virtual-provider -> aur/provider-a" "$stdout_file"
+    assert_exact_line_count 1 \
+        "git clone https://aur.archlinux.org/provider-z.git provider-z" \
+        "$command_log"
+    assert_exact_line_count 1 \
+        "git clone https://aur.archlinux.org/provider-a.git provider-a" \
+        "$command_log"
+    assert_exact_line_count 1 \
+        "git clone https://aur.archlinux.org/provider-root.git provider-root" \
+        "$command_log"
+    assert_exact_command_before \
+        "git clone https://aur.archlinux.org/provider-z.git provider-z" \
+        "git clone https://aur.archlinux.org/provider-a.git provider-a"
+    assert_exact_command_before \
+        "git clone https://aur.archlinux.org/provider-a.git provider-a" \
+        "git clone https://aur.archlinux.org/provider-root.git provider-root"
+    if ! check_provider_refresh_before_clone "$command_log"; then
+        fail_case "expected discovery, revalidation, and refresh for both providers before the first clone"
+    fi
+done
+echo "  ok: public AUR range and all refresh both members and fetch both build units once"
 
 setup_case fetch-provider-interactive-cancel
 export MOGUET_TEST_INSPECTION_SCENARIO=fetch-provider-interactive-cancel
@@ -1308,7 +1364,7 @@ echo "  ok: fetch cancellation stops before cache or Git mutation"
 
 setup_case fetch-provider-non-tty-pipe
 export MOGUET_TEST_INSPECTION_SCENARIO=fetch-provider-non-tty-pipe
-run_fail_with_pipe 2 fetch provider-root
+run_fail_with_pipe a fetch provider-root
 assert_not_contains ":: Choose a provider for " "$stdout_file"
 assert_not_contains "Selected provided dependencies:" "$stdout_file"
 assert_contains "Ambiguous provided dependencies:" "$stdout_file"

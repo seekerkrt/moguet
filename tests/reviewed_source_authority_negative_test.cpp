@@ -1,3 +1,5 @@
+#include "reviewed_devel_source_build_execution.hpp"
+#include "app_config.hpp"
 #include "artifact_workspace.hpp"
 #include "devel_build_provenance_codec.hpp"
 #include "devel_build_provenance_reviewed_binding.hpp"
@@ -143,6 +145,46 @@ static_assert(!std::is_invocable_v<EvaluatedDevelSourceBuildResult (*)(Evaluated
 static_assert(!std::is_invocable_v<EvaluatedDevelSourceBuildResult (*)(EvaluatedDevelSourceSelection), EvaluatedDevelSourceSelection, InvocationOwnedSourceBuildContext, InvocationOwnedMakepkgEnvironment>);
 static_assert(!std::is_constructible_v<InvocationOwnedSourceBuildContext, EvaluatedDevelSourceSelection>);
 static_assert(!std::is_constructible_v<EvaluatedDevelSourceBuildProof, EvaluatedDevelSourceSelection>);
+
+static_assert(!std::is_default_constructible_v<ReviewedSourcePolicyAcceptance>);
+static_assert(!std::is_copy_constructible_v<ReviewedSourcePolicyAcceptance>);
+static_assert(std::is_nothrow_move_constructible_v<ReviewedSourcePolicyAcceptance>);
+static_assert(!std::is_constructible_v<ReviewedSourcePolicyAcceptance, PresentedReviewedSourceTarget, ReviewedSourceAcceptanceOrigin>);
+static_assert(!std::is_constructible_v<AcceptedReviewedSourceTarget, ReviewedSourcePolicyAcceptance>);
+static_assert(!std::is_constructible_v<ReviewedSourceProductionReview, std::shared_ptr<const ReviewedSourcePolicyWorkItem>>);
+static_assert(!std::is_constructible_v<ReviewedSourceCleanupWorkItem, const SourceBuildRequest&>);
+static_assert(!std::is_constructible_v<ReviewedSourcePolicyInvocation, ReviewedSourcePolicyInvocation::Origin>);
+static_assert(!std::is_constructible_v<ReviewedSourcePolicyInvocation, ReviewedSourcePolicyInvocation::Origin, bool>);
+template <typename T>
+concept ExposesPolicyInvocationFixture = requires(T config) {
+    configure_reviewed_source_policy_for_test(config, ReviewedSourcePolicyInvocation::Origin::CommandLine);
+};
+static_assert(!ExposesPolicyInvocationFixture<AppConfig>);
+
+static_assert(!std::is_constructible_v<AcceptedReviewedSourceTarget, PresentedReviewedSourceTarget, ReviewedSourceAcceptanceOrigin>);
+template <typename T>
+concept ExposesPolicyTestIssuer = requires(T target) {
+    accept_reviewed_source_policy_for_test(std::move(target), ReviewedSourceAcceptanceOrigin::PolicyCli);
+};
+static_assert(!ExposesPolicyTestIssuer<PresentedReviewedSourceTarget>);
+
+#ifdef MOGUET_FORGE_POLICY_INVOCATION
+ReviewedSourcePolicyInvocation forge_invocation(bool enabled, ReviewedSourcePolicyInvocation::Origin origin) {
+    return ReviewedSourcePolicyInvocation(origin, enabled);
+}
+#endif
+
+#ifdef MOGUET_FORGE_POLICY_ACCEPTANCE_RECEIPT
+ReviewedSourcePolicyAcceptance forge_policy_receipt(PresentedReviewedSourceTarget target, const ReviewedSourceState& historical) {
+    return ReviewedSourcePolicyAcceptance(std::move(target), historical.acceptance_origin());
+}
+#endif
+
+#ifdef MOGUET_FORGE_HISTORICAL_STATE_PUBLICATION
+void forge_state_publication(const ReviewedSourceState& decoded) {
+    (void)ReviewedSourceStateStoreWriter::publish(decoded, std::nullopt);
+}
+#endif
 
 #if defined(MOGUET_FORGE_LIFECYCLE_EXPECTED)
 class ReviewedSourceLifecycleAuthority final {

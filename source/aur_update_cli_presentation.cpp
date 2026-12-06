@@ -868,6 +868,7 @@ std::string aur_update_cli_target_failure_summary(
 AurUpdateCliPresentation format_aur_update_cli_presentation(
     const AurUpdateOperationResult& result) {
     AurUpdateCliPresentation presentation;
+    if(result.review_policy_diagnostic) presentation.error_lines.push_back(*result.review_policy_diagnostic);
     const SelectedRepositoryProviderTransactionResult& provider_transaction =
         result.selected_repository_provider_transaction;
     if(provider_transaction.status ==

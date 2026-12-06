@@ -850,6 +850,7 @@ moguet_add_cpp_test(
     ALPM_COMPILE REAL_ALPM CURL
     SOURCES ${_moguet_patch_cli_sources}
     DEFINITIONS
+        MOGUET_ENABLE_REGISTERED_PATCH_PREFLIGHT_TEST_BARRIER
         MOGUET_ENABLE_TEST_OVERRIDES
         MOGUET_ENABLE_CLI_INSTALL_TEST_ADAPTER
         "MOGUET_TEST_LEGACY_INSTALL_ADAPTER_PATH=\"${CMAKE_CURRENT_SOURCE_DIR}/tests/legacy-install-test-adapter.py\""
@@ -1898,6 +1899,7 @@ moguet_add_cpp_test(
         tests/devel_source_artifact_install_fixture.cpp
         tests/devel_build_provenance_publication_fixture.cpp
     DEFINITIONS
+        MOGUET_ENABLE_REVIEWED_SOURCE_POLICY_INVOCATION_TEST_HOOKS
         MOGUET_ENABLE_CLI_INSTALL_TEST_ADAPTER
         "MOGUET_TEST_LEGACY_INSTALL_ADAPTER_PATH=\"${CMAKE_CURRENT_SOURCE_DIR}/tests/legacy-install-test-adapter.py\""
         MOGUET_TEST_DEVEL_BOOTSTRAP_INTEGRATION
@@ -1954,6 +1956,8 @@ moguet_add_cpp_test(
         source/local_recipe_candidate.cpp
         source/local_source_root.cpp
         source/local_package_metadata.cpp
+        source/source_install_preparation.cpp
+        source/source_entry_parser.cpp
         source/source_build.cpp
         tests/stubs/aur-devel-update/execution_stub.cpp
         tests/stubs/aur-devel-update/query_stub.cpp
@@ -1998,6 +2002,7 @@ moguet_add_cpp_test(
         tests/stubs/reviewed-source-production/execution_stub.cpp
     DEFINITIONS
         MOGUET_ENABLE_TEST_OVERRIDES
+        MOGUET_ENABLE_REVIEWED_SOURCE_POLICY_INVOCATION_TEST_HOOKS
         MOGUET_ENABLE_REVIEWED_SOURCE_PRODUCTION_TEST_HOOKS
         MOGUET_ENABLE_REVIEWED_SOURCE_STATE_STORE_TEST_HOOKS
         MOGUET_TEST_RECIPE_PATCH_SAVE
@@ -2434,6 +2439,8 @@ moguet_add_cpp_test(
         source/local_package_metadata.cpp
         source/cache_authority.cpp
         source/source_install_preparation.cpp
+        source/source_entry_parser.cpp
+        source/srcinfo_source_metadata.cpp
         source/source_build.cpp
         source/local_source_root.cpp
         tests/stubs/aur-devel-update/execution_stub.cpp
@@ -2508,6 +2515,7 @@ moguet_add_cpp_test(
         MOGUET_ENABLE_SEPARATED_PACKAGE_BASE_SOURCE_BUILD_TEST_HOOKS
         MOGUET_ENABLE_CLEANUP_INVOCATION_SESSION_TEST_HOOKS
         MOGUET_ENABLE_REMOTE_AUR_CLEANUP_COLLECTOR_STUB
+        MOGUET_ENABLE_REVIEWED_SOURCE_POLICY_INVOCATION_TEST_HOOKS
         MOGUET_ENABLE_REVIEWED_SOURCE_PRODUCTION_TEST_HOOKS
         MOGUET_ENABLE_TEST_OVERRIDES
     INCLUDE_DIRECTORIES
@@ -2919,6 +2927,8 @@ moguet_add_cpp_test(
     REAL_ALPM
     SOURCES tests/stubs/upgrade-patch/empty_registry_stub.cpp ${_moguet_filtered_aur_update_operation_test_sources}
     DEFINITIONS
+        MOGUET_ENABLE_COORDINATED_TRANSITION_FENCE_TEST_HOOK
+        MOGUET_ENABLE_REVIEWED_SOURCE_POLICY_INVOCATION_TEST_HOOKS
         MOGUET_TEST_REAL_INTERACTIVE_CONFIRMATION
         MOGUET_ENABLE_AUR_UPDATE_EXECUTION_PREPARATION_TEST_HOOKS
         MOGUET_ENABLE_AUR_UPDATE_EXECUTION_RUNNER_TEST_HOOKS
@@ -3762,7 +3772,7 @@ set(
     aur-update-execution-preflight-test=167eca6cef76a54712dd3281a015d38e406ae9fde1a264919d69b115a743cfd3
     aur-update-execution-runner-test=6d1b6fe458cc8deda8d86e0c7e2be424efe727653e062bf18b69f4a6dbae7ed8
     aur-update-operation-result-test=407614edbc98c79f1e66774eb04893c2c33cadfa1842e028c91397a07861dd25
-    filtered-aur-update-operation-test=4bb6e186ef2dbe6bc4c5cd26c75881cbb5016910b18e439062f9d4d827a20f1e
+    filtered-aur-update-operation-test=5aef02c439fad10f1c97963481ebe5d08f0872ad4265fcf6ad0a068d1518cacd
     upgrade-all-operation-test=fdee3dbd5a69f2567c6e5fb36439b4857e8235d4d5be6c9bf7dfc846e9514afa
     cli-diagnostic-model-test=be7b73f629178e693ceb89de4beb743d2d7fa435dc6f7000bebcca92e5e6c122
     runtime-cli-connection-test=5dd5934198dca33d1a21d138d962feafb817273a53c0e9334c9870b3ce8b37cf

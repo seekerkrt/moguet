@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app_config.hpp"
 #include "aur_update_execution_preparation.hpp"
 #include "cli_routing.hpp"
 #include "cross_source_version_lock_observation.hpp"
@@ -396,16 +397,17 @@ using SystemAurUpdatePreflightReporter =
 
 class PreparedSystemAurUpdateOperation final {
     explicit PreparedSystemAurUpdateOperation(
-        CompatibleSystemAurUpdateRequest request)
-        : request_(std::move(request)) {
+        CompatibleSystemAurUpdateRequest request, std::shared_ptr<const ReviewedSourcePolicyInvocation> policy)
+        : request_(std::move(request)), review_policy_invocation_(std::move(policy)) {
     }
 
     bool valid_ = true;
     CompatibleSystemAurUpdateRequest request_;
+    std::shared_ptr<const ReviewedSourcePolicyInvocation> review_policy_invocation_;
 
     friend PreparedSystemAurUpdateOperation
     prepare_system_aur_update_operation(
-        CompatibleSystemAurUpdateRequest request);
+        CompatibleSystemAurUpdateRequest request, const AppConfig& config);
     friend SystemAurUpdateOperationResult
     execute_prepared_system_aur_update_operation(
         PreparedSystemAurUpdateOperation prepared,
@@ -435,7 +437,7 @@ public:
 // Outer preparation intentionally retains only the canonical repository
 // request. AUR authority cannot be prepared until repository success.
 PreparedSystemAurUpdateOperation prepare_system_aur_update_operation(
-    CompatibleSystemAurUpdateRequest request);
+    CompatibleSystemAurUpdateRequest request, const AppConfig& config = {});
 
 // Child phase evidenceを文字列やexit codeから再推定せずaggregateへ畳む。
 // Testとpublic presentationは同じfail-closed reducerを共有する。

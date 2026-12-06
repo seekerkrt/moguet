@@ -258,6 +258,8 @@ std::vector<std::string> git_environment(const fs::path& home) {
         "GIT_AUTHOR_NAME=Slice 4B Fixture",
         "GIT_AUTHOR_EMAIL=slice4b@example.invalid",
         "GIT_COMMITTER_NAME=Slice 4B Fixture",
+        "GIT_AUTHOR_DATE=2020-01-01T00:00:00Z",
+        "GIT_COMMITTER_DATE=2020-01-01T00:00:00Z",
         "GIT_COMMITTER_EMAIL=slice4b@example.invalid",
         "GIT_TERMINAL_PROMPT=0",
     };
@@ -1532,6 +1534,126 @@ void create_raw_origin(
             "Failed to secure raw state fixture");
 }
 
+// Only the policy receipt issuer is a test seam. Use the same exact Git
+// projection, review, checkout, store and devel binding as production.
+PresentedReviewedSourceTarget present_fixture_target(const PinnedBuildFixture& fixture, const AurReviewedSourceReviewIdentity& identity,
+                                                     std::ostream& output, ReviewedSourceReviewPurpose purpose = ReviewedSourceReviewPurpose::NormalUpdate) {
+    auto preflight = preflight_reviewed_source_fatal_state(identity.package_base());
+    auto planned = plan_reviewed_source_lifecycle_from_preflight(identity, take_arm<ReviewedSourceFatalStatePreflight>(preflight, "State preflight failed."), purpose);
+    auto requirement = take_arm<ReviewedSourceReviewRequirement>(planned, "Review requirement missing.");
+    std::optional<SourceRevisionIdentity> baseline;
+    if(requirement.baseline()) baseline = *requirement.baseline();
+    auto projection = trusted_git_project_aur_reviewed_source(fixture.checkout(), identity, std::move(baseline));
+    auto verified = trusted_git_materialize_aur_reviewed_source_review(fixture.checkout(), take_arm<TrustedAurReviewedSourceProjection>(projection, "Git projection failed."));
+    auto bound = bind_reviewed_source_verified_review(std::move(requirement), take_arm<TrustedAurReviewedSourceReview>(verified, "Git materialization failed."));
+    auto result = present_reviewed_source_target(take_arm<ReviewedSourceVerifiedLifecycleTarget>(bound, "Binding failed."), output);
+    return take_arm<PresentedReviewedSourceTarget>(result, "Complete review failed.");
+}
+
+AcceptedReviewedSourceTarget accept_fixture_target(PresentedReviewedSourceTarget target, ReviewedSourceAcceptanceOrigin origin) {
+    if(origin != ReviewedSourceAcceptanceOrigin::Manual) return accept_reviewed_source_policy_for_test(std::move(target), origin);
+    auto result = decide_reviewed_source_acceptance(std::move(target), explicit_yes());
+    return take_arm<AcceptedReviewedSourceTarget>(result, "Manual acceptance failed.");
+}
+
+PinnedReviewedSourceBuild publish_fixture_target(const PinnedBuildFixture& fixture, AcceptedReviewedSourceTarget accepted) {
+    auto result = publish_accepted_reviewed_source_checkout(materialize(std::move(accepted), fixture.checkout()));
+    return take_arm<PinnedReviewedSourceBuild>(result, "Expected exact pinned publication.");
+}
+
+void test_acceptance_origin_arbitration() {
+    using Origin = ReviewedSourceAcceptanceOrigin;
+    for(auto [winner, loser] : {std::pair{Origin::Manual, Origin::PolicyCli}, {Origin::PolicyConfig, Origin::Manual}, {Origin::PolicyCli, Origin::PolicyConfig}, {Origin::PolicyConfig, Origin::PolicyCli}}) {
+        PinnedBuildFixture fixture;
+        const auto first = fixture.identity(fixture.first_oid());
+        const auto next = fixture.identity(fixture.second_oid());
+        std::ostringstream out;
+        (void)publish_fixture_target(fixture, accept_fixture_target(present_fixture_target(fixture, first, out), Origin::Manual));
+        auto a = accept_fixture_target(present_fixture_target(fixture, next, out), winner);
+        auto b = accept_fixture_target(present_fixture_target(fixture, next, out), loser);
+        const auto actual = publish_fixture_target(fixture, std::move(a)).published_record();
+        require(actual.generation == 2, "Winner did not advance exactly once.");
+        {
+            auto pin = publish_fixture_target(fixture, std::move(b));
+            require(pin.publication_status() == ReviewedSourcePublicationStatus::AlreadyPublishedSameTarget &&
+                        pin.reviewed_state().acceptance_origin() == winner && pin.invocation_acceptance_origin() == loser &&
+                        pin.published_record() == actual,
+                    "Same-target arbitration replaced the winner or lost this receipt.");
+            auto binding = derive_reviewed_source_state_record_binding(pin);
+            if(loser == Origin::Manual) {
+                require(require_arm<ReviewedSourceStateRecordBinding>(binding, "Manual receipt lost devel binding.").document_digest().value() ==
+                            xdg_generation_store_raw_contents_sha256(actual.raw_contents),
+                        "Devel binding used loser bytes.");
+            } else {
+                require(require_arm<ReviewedSourceStateRecordBindingFailure>(binding, "Policy receipt gained manual devel authority.").reason ==
+                            ReviewedSourceStateRecordBindingFailureReason::ManualAcceptanceRequired,
+                        "Wrong devel rejection.");
+            }
+        }
+        {
+            auto planned = plan_reviewed_source_lifecycle(next);
+            auto checkout = materialize_already_reviewed_source_checkout(take_arm<ReviewedSourceAlreadyReviewedContinue>(planned, "Expected Already."), fixture.checkout());
+            auto result = confirm_already_reviewed_source_checkout(take_arm<AlreadyReviewedSourceCheckout>(checkout, "Already checkout failed."));
+            auto pin = take_arm<PinnedReviewedSourceBuild>(result, "Already reuse lost actual record.");
+            require(!pin.invocation_acceptance_origin() && pin.has_manual_acceptance() == (winner == Origin::Manual) &&
+                        pin.published_record() == actual && pin.reviewed_state().acceptance_origin() == winner,
+                    "Passive reuse invented a receipt or rewrote the winner.");
+        }
+        if(winner != Origin::Manual) {
+            auto full = present_fixture_target(fixture, next, out, ReviewedSourceReviewPurpose::DevelTrackingBootstrap);
+            auto pin = publish_fixture_target(fixture, accept_fixture_target(std::move(full), Origin::Manual));
+            require(pin.has_manual_acceptance() && pin.published_record() == actual && pin.reviewed_state().acceptance_origin() == winner,
+                    "Same-OID manual full review rewrote policy history.");
+        }
+    }
+}
+
+void test_recovery_writer_version() {
+    using Origin = ReviewedSourceAcceptanceOrigin;
+    std::optional<std::string> common_predecessor;
+    for(const auto initial_origin : {Origin::Manual, Origin::PolicyCli}) {
+        PinnedBuildFixture fixture;
+        const auto first = fixture.identity(fixture.first_oid());
+        const auto second = fixture.identity(fixture.second_oid());
+        std::ostringstream out;
+        auto first_record = publish_fixture_target(fixture, accept_fixture_target(present_fixture_target(fixture, first, out), Origin::Manual)).published_record();
+        if(common_predecessor) require(first_record.raw_contents == *common_predecessor, "Recovery fixtures used different v1 predecessors.");
+        common_predecessor = first_record.raw_contents;
+        const auto tip = publish_fixture_target(fixture, accept_fixture_target(present_fixture_target(fixture, second, out), initial_origin)).published_record();
+        const auto stored = std::get<ReviewedSourceStateLoaded>(decode_reviewed_source_state(tip.raw_contents)).state;
+        require(tip.generation == 2 && stored.schema_version() == (initial_origin == Origin::Manual ? 1 : 2) &&
+                    stored.acceptance_origin() == initial_origin,
+                "Regular publication used the wrong schema.");
+        const fs::path damaged = reviewed_source_state_store_entry_path(second.package_base()) / tip.leaf_name;
+        {
+            std::ofstream file(damaged, std::ios::binary | std::ios::trunc);
+            file << "schema_version = [";
+            file.close();
+            require(static_cast<bool>(file), "Could not damage isolated fixture tip.");
+        }
+        auto observation = read_reviewed_source_state(second.package_base());
+        auto after = read_reviewed_source_state(second.package_base());
+        require(after == observation && std::holds_alternative<ReviewedSourceStateCorrupted>(std::get<ReviewedSourceStateStoreRead>(after).observation),
+                "Lookup repaired or misclassified an unparseable tip.");
+        std::ostringstream recovery_output;
+        auto a = accept_fixture_target(present_fixture_target(fixture, second, recovery_output), Origin::Manual);
+        auto b = accept_fixture_target(present_fixture_target(fixture, first, out), Origin::Manual);
+        require(recovery_output.str().find("Successful manual recovery will save schema v2") != std::string::npos,
+                "Recovery did not announce the downgrade consequence before acceptance.");
+        const auto recovered = publish_fixture_target(fixture, std::move(a)).published_record();
+        const auto recovered_state = std::get<ReviewedSourceStateLoaded>(decode_reviewed_source_state(recovered.raw_contents)).state;
+        require(recovered.generation == 3 && recovered_state.schema_version() == 2 && recovered_state.acceptance_origin() == Origin::Manual,
+                "Ambiguous history did not converge to v2/manual.");
+        auto stale = publish_accepted_reviewed_source_checkout(materialize(std::move(b), fixture.checkout()));
+        require(std::holds_alternative<ReviewedSourcePublicationConflict>(stale), "Recovery race overwrote a different winner.");
+        auto still_current = read_reviewed_source_state(second.package_base());
+        require(std::get<ReviewedSourceStateStoreRead>(still_current).observed == recovered, "Recovery race mutated the winning tip.");
+        auto following = publish_fixture_target(fixture, accept_fixture_target(present_fixture_target(fixture, first, out), Origin::Manual));
+        require(following.reviewed_state().schema_version() == 2 && following.reviewed_state().acceptance_origin() == Origin::Manual,
+                "Manual successor downgraded a recovered v2 lineage.");
+    }
+}
+
 void test_future_state_is_not_overwritten() {
     PinnedBuildFixture fixture;
     const AurReviewedSourceReviewIdentity identity =
@@ -1540,7 +1662,7 @@ void test_future_state_is_not_overwritten() {
         make_initial_accepted(identity), fixture.checkout());
     create_raw_origin(
         fixture, identity.package_base(),
-        "schema_version = 2\nnext_field = true\n");
+        "schema_version = 3\nnext_field = true\n");
     ReviewedSourcePublicationResult result =
         publish_accepted_reviewed_source_checkout(std::move(exact));
     const auto& conflict = require_arm<ReviewedSourcePublicationConflict>(
@@ -1557,7 +1679,7 @@ void test_abnormal_history_uses_exact_cas_rebind() {
     const auto exercise = [](
                               const std::string& raw_document,
                               auto observation_predicate,
-                              std::string_view label) {
+                              std::string_view label, std::int64_t writer_version = 1) {
         PinnedBuildFixture fixture;
         const AurReviewedSourceReviewIdentity identity =
             fixture.identity(fixture.first_oid());
@@ -1577,7 +1699,8 @@ void test_abnormal_history_uses_exact_cas_rebind() {
             result, "Abnormal-state rebind did not publish");
         require(pinned.publication_status() ==
                         ReviewedSourcePublicationStatus::Published &&
-                    pinned.published_record().generation == 2,
+                    pinned.published_record().generation == 2 && pinned.reviewed_state().schema_version() == writer_version &&
+                    pinned.reviewed_state().acceptance_origin() == ReviewedSourceAcceptanceOrigin::Manual,
                 "Abnormal-state rebind lost exact predecessor CAS");
         ReviewedSourceStateStoreReadResult after =
             read_reviewed_source_state(identity.package_base());
@@ -1599,6 +1722,8 @@ void test_abnormal_history_uses_exact_cas_rebind() {
         },
         "Corrupted history was flattened before rebind");
 
+    exercise("schema_version = 2\nacceptance_origin = 'broken'\n", [](const auto& observation) { return std::holds_alternative<ReviewedSourceStateInvalid>(observation); }, "Invalid v2 did not retain its writer format", 2);
+    exercise("source_kind = 'aur'\n", [](const auto& observation) { return std::holds_alternative<ReviewedSourceStateInvalid>(observation); }, "Unknown version at generation one did not preserve legacy recovery");
     PinnedBuildFixture mismatch_fixture;
     const AurReviewedSourceReviewIdentity mismatch_identity =
         mismatch_fixture.identity(mismatch_fixture.first_oid());
@@ -2153,6 +2278,8 @@ int main() {
         test_status_zero_post_command_revalidation_keeps_publication();
         test_nested_dot_git_input_is_rejected_at_makepkg_boundary();
         test_future_state_is_not_overwritten();
+        test_acceptance_origin_arbitration();
+        test_recovery_writer_version();
         test_abnormal_history_uses_exact_cas_rebind();
         test_unsafe_history_is_not_flattened();
         test_sha256_and_object_format_binding();

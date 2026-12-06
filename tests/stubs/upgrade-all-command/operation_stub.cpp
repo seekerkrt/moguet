@@ -33,6 +33,8 @@ ProductionSourceBuildProvenance localized_reviewed_source_provenance() {
         ReviewedSourcePublicationStatus::Published;
     provenance.reviewed_outcome =
         ProductionReviewedSourceOutcome::UpdateReview;
+    provenance.stored_acceptance_origin = ReviewedSourceAcceptanceOrigin::Manual;
+    provenance.invocation_acceptance_origin = ReviewedSourceAcceptanceOrigin::Manual;
     provenance.reviewed_state_generation = 31;
     return provenance;
 }

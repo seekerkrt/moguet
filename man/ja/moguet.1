@@ -1,4 +1,4 @@
-.TH MOGUET 1 "September 2026" "Moguet 2.12.2" "ユーザーコマンド"
+.TH MOGUET 1 "September 2026" "Moguet 2.13.0" "ユーザーコマンド"
 .\" parity:name
 .SH 名前
 .na
@@ -725,7 +725,7 @@ reviewするprompt policyを選びます。reviewed stateがない場合、ま�
 利用できない場合は、cache HEADへfallbackせずcurrent tracked file全体をreviewします。
 .B review.diff
 をoverrideします。
-completeなreview後のexplicit acceptanceだけがreviewed stateを進めます。
+policyがOFFなら、completeなreview後のexplicit acceptanceだけがreviewed stateを進めます。
 .
 .TP
 .B "--nodiff"
@@ -733,6 +733,32 @@ completeなreview後のexplicit acceptanceだけがreviewed stateを進めます
 進めません。unsafe、future、inconsistent stateをmissingとして扱ったりbypassしたりせず、
 fail-closedを維持します。
 user modificationの破棄やdestructive Git operationを許可しません。
+.
+.TP
+.B "--auto-accept-upstream"
+当回のcanonical AUR recipeについて、有効なbaselineから別のexact targetへの通常forward updateだけを
+policyで受諾します。全reviewを表示してflushし、revisionと由来の通知もflushしてから一回限りの
+receiptを発行します。受諾元はpolicy_cliまたはpolicy_configと記録し、応答は読みません。
+初回/full、divergence、rebaseline/rebind、すべてのauthoritative develは手動です。
+手動必須経路で同一targetのpolicy由来recordを使うにはfull reviewを再提示します。
+source選択、patch、upstream source snapshot、install、removal等の確認はそれぞれ独立しています。
+.
+.TP
+.B "--no-auto-accept-upstream"
+configによる有効化も含め、当回だけpolicyを解除します。正負とも値なしflagで、同値反復は可能です。
+正負の併用（順不同）と値付きflagはusage errorです。Moguetがflagを消費し、pacman / makepkgへ渡しません。
+--以降のoperandとpacman optionが取る値はデータとして扱います。
+.PP
+対象はremote build、target付き-S install（Auto / --aur / --select）、登録済みAURのupgrade、upgrade-aur、
+upgrade-all、targetなしのexact Auto -Su / -Syuです。混在planやcleanup経路も含め、既存のsource planにあるAUR rootと
+canonical AUR依存を個別に判定します。official root単独ではAUR依存を探索しません。単独remote buildやtarget付きinstallがofficialだけに解決された場合は
+正負とも最初のtransaction前に拒否します。複合upgradeの合法な対象なしは成功できます。
+local buildとその依存、--repo、inspection、plan、deps、fetch、dry-run、-Qua、pacman委譲、help/version、
+非対応構文への明示flagはusage errorです。config ONだけならこれらの操作は従来どおりです。
+.PP
+対応invocationで有効なとき、--nodiff、configのdiff skip、--noconfirm、non-TTY stdinはlog作成・clone・
+package transaction前にexit 1となります。configのskipは--diffで上書きできます。当回だけpolicyを
+解除することもできます。
 .
 .TP
 .B "--noconfirm"
@@ -901,6 +927,7 @@ schema_version = 1
 [review]
 pkgbuild = "prompt"
 diff = "prompt"
+auto_accept_upstream = false
 
 [build]
 mode = "normal"
@@ -927,6 +954,12 @@ built-in default -> user config -> CLI override
 はinvocation-localなPKGBUILD /
 .I *.install
 editor behaviorを選び、upstream review acceptanceにはなりません。
+review.auto_accept_upstreamはstrict TOML boolean、既定はfalseです。CLIがconfigに優先し、
+負のoverrideでもconfigを検証します。旧版へ戻す前にauto_accept_upstreamを行ごと外してください。
+falseでも旧parserには未知keyです。旧readerはv2のreviewed-source stateを拒否します。
+版不明tipの明示手動復旧でもv2になり得ます。元の履歴を保全して対応binaryで利用してください。
+旧版が必須ならそのinvocation専用の別の安全な私有XDG_STATE_HOMEを使い、必要なbaselineを手動で確立し直します。
+.PP
 updates.develはstrictなTOML boolean true/falseで、"true"等のstringや数値を拒否します。
 --devel / --no-develは対応routeで当回だけこの値をoverrideします。
 .
@@ -1131,9 +1164,9 @@ cancellationはその時点以降の処理を停止します。invocation全体�
 完了済みGit、editor、pacman、先行system phaseのrollbackを意味しません。
 .
 .PP
-AUR Git source buildでは、最後に明示acceptしたexact upstream commitをPackageBaseごとに
+AUR Git source buildでは、最後に受諾したexact upstream commitをPackageBaseごとに
 保持します。stateがmissingならtracked file全体のinitial full review、targetが異なれば
-previous reviewed revisionからのupdate review、同じならprompt / rewriteなしとなります。
+previous reviewed revisionからのupdate review、通常は同じならprompt / rewriteなしとなります。
 old commitが利用できなければcache HEADへfallbackせずfull rebaseline reviewを要求します。
 current stateがinvalid、corrupted、source-mismatchedならexplicitなfull rebind reviewを要求し、
 future schema、unsafe / inconsistent historyはoverwriteせずfail-closedで停止します。
@@ -1148,11 +1181,11 @@ config、binary change、その他のtracked contentも除外しません。
 はlower-priorityなgenerated metadataであり、source-review authorityではありません。
 .
 .PP
-review表示だけではacceptanceになりません。completeなreview後のinteractiveな明示
+review表示だけではacceptanceになりません。既定ではcompleteなreview後のinteractiveな明示
 .B y
 または
 .B yes
-だけがstateを進めます。
+だけがstateを進めます。policyがOFFなら、
 .BR --nodiff
 skip、review decline、
 .BR --noconfirm 、
@@ -1180,7 +1213,9 @@ guardを解除します。宣言は残り、transaction authorityはpacman / lib
 .PP
 複数dependency providerが残る場合、interactive TTYではsource-aware candidateを番号付きで
 表示します。確定済みのrepositoryまたはAUR候補集合内で、番号1件、複数番号（1 3、1,3）、
-inclusive range（1-3）、除外（^4、^2-4）を選択できます。defaultはありません。
+inclusive range（1-3）、除外（^4、^2-4）を使えます。a または all は大文字小文字を区別せず、
+未インストールの候補も含めて表示中の全候補を選びます。all,^2 のように除外も指定できます。
+defaultはありません。
 empty input、q、quit、cancel、EOFは取消とし、invalid inputは再入力します。non-TTYと
 .B --noconfirm
 ではprovider inputをstdinから読まずfail-closedで停止します。choiceは現在のinvocation内
@@ -1205,9 +1240,7 @@ compatibility、install reasonを証明せず、candidate順、番号、choice r
 1件またはASCII空白・comma区切りの複数package番号（例: 1 3、1,3）、inclusive range
 （1-2,4）、除外（^4、^2-4）、表示済みofficial groupの
 .B @group
-selectorを受理します。group展開後にも除外を適用します。provider選択もroot固有の
-.B @group
-を除く同じnumeric grammarを使います。
+selectorを受理します。group展開後にも除外を適用します。provider選択も同じ数値構文を使います。
 empty input、q、quit、cancel、EOFは取消とし、invalid inputは同じ
 candidate snapshotに対して再入力します。non-TTY stdinと
 .B --noconfirm

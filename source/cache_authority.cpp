@@ -12,6 +12,9 @@ ValidatedCacheRoot prepare_process_cache_root() {
 ValidatedCacheRoot prepare_process_cache_root(
     const xdg_directory_safety::DirectoryCreationPrecondition&
         creation_precondition) {
+#ifdef MOGUET_ENABLE_REGISTERED_PATCH_PREFLIGHT_TEST_BARRIER
+    observe_registered_execution_cache_for_test("acquire");
+#endif
     xdg_paths::CachePaths paths =
         xdg_paths::resolve_cache_process_environment();
     xdg_directory_safety::PreparedDirectory directory =
