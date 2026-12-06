@@ -173,7 +173,7 @@ AI等で実装可能でも、rare edge caseのためにgeneric frameworkを先�
 
 ## Current capabilityとcustomizationの姿勢
 
-2026-12-03時点の公開stableは **[v2.12.2](https://github.com/seekerkrt/moguet/releases/tag/v2.12.2)** である。
+2026-12-06時点の公開stableは **[v2.13.0](https://github.com/seekerkrt/moguet/releases/tag/v2.13.0)** である。
 最新の公開stableは[最新のGitHub Release](https://github.com/seekerkrt/moguet/releases/latest)で確認する。
 source treeの`VERSION`はbuild versionを表し、公開状態の証明ではない。
 [v2.12.1 milestone #34](https://github.com/seekerkrt/moguet/milestone/34)は、
