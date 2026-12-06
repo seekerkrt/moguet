@@ -80,6 +80,8 @@ OBSOLETE_UNQUOTED_USER_CONFIG_HELP_SYNTAX = (
 OBSOLETE_UNQUOTED_USER_CONFIG_HELP_SOURCE_LITERALS = tuple(
     f'"{syntax}"' for syntax in OBSOLETE_UNQUOTED_USER_CONFIG_HELP_SYNTAX
 )
+# Release that introduced the opt-in upstream review policy in Issue #698.
+REVIEWED_SOURCE_POLICY_INTRODUCTION_VERSION = "v2.13.0"
 
 
 @dataclass(frozen=True)
@@ -1181,7 +1183,11 @@ def reviewed_source_documentation_contracts(
             (),
         ),
         repository_root / "docs/versioning.md": (
-            ("v2.13.0の限定的なMINOR判断", "警告後の明示手動復旧でv2/manual", "falseでも新config keyを行ごと外す"),
+            (
+                f"{REVIEWED_SOURCE_POLICY_INTRODUCTION_VERSION}の限定的なMINOR判断",
+                "警告後の明示手動復旧でv2/manual",
+                "falseでも新config keyを行ごと外す",
+            ),
             (),
         ),
         repository_root / "docs/contracts/source-package-identity.md": (

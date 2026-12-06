@@ -450,6 +450,11 @@ version_token = re.compile(
     r"(?:-[A-Za-z0-9][A-Za-z0-9._+~:-]*)?)"
     r"(?![A-Za-z0-9._+~:-])"
 )
+# Only this single declaration in the documentation checker is a fixed
+# introduction-release oracle for Issue #698. Scan the rest of the file.
+policy_introduction_declaration = re.compile(
+    r'REVIEWED_SOURCE_POLICY_INTRODUCTION_VERSION = "v[0-9]+\.[0-9]+\.[0-9]+"'
+)
 
 
 def duplicate_current_literals(
@@ -457,9 +462,15 @@ def duplicate_current_literals(
 ) -> list[str]:
     duplicates: list[str] = []
     for relative_path in consumers:
-        path = repository / relative_path
-        text = path.read_text(encoding="utf-8")
-        for line_number, line in enumerate(text.splitlines(), start=1):
+        lines = (repository / relative_path).read_text(encoding="utf-8").splitlines()
+        oracle_declarations = []
+        if relative_path == "scripts/check_public_documentation.py":
+            oracle_declarations = [
+                line for line in lines if policy_introduction_declaration.fullmatch(line)
+            ]
+        for line_number, line in enumerate(lines, start=1):
+            if oracle_declarations == [line]:
+                continue
             if any(match.group("value") == version for match in version_token.finditer(line)):
                 duplicates.append(f"{relative_path}:{line_number}:{line}")
     return duplicates
