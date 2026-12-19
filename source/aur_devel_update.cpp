@@ -18,24 +18,40 @@
 #include "system_source_upgrade.hpp"
 #include <algorithm>
 #include <set>
+#include <unordered_map>
 
 namespace {
 #ifdef MOGUET_ENABLE_AUR_DEVEL_UPDATE_TEST_HOOKS
 std::optional<PacmanDatabasePaths> test_paths;
+AurDevelRefinementTestHooks refinement_hooks;
 #endif
+struct InstalledGroups {
+    std::unordered_map<std::string_view, std::vector<const std::string*>> children;
+    bool complete = true;
+};
+
 DevelPackageAssessment assess(const PackageBaseIdentity& base, const std::string& child,
-                              const InstalledPackageStateSnapshot& inventory) {
+                              const InstalledPackageStateSnapshot& inventory, const InstalledGroups* groups) {
     DevelPackageAssessmentTarget target{base, {}, devel_suffix_candidate_kind(base.package_base()).has_value() || devel_suffix_candidate_kind(child).has_value()};
     target.selected_child = child;
+    const auto append_child = [&](const std::string& name) {
+        target.installed_children.push_back(PackageChildIdentity::make(base, name));
+        target.known_devel_context = target.known_devel_context || devel_suffix_candidate_kind(name).has_value();
+    };
     bool complete = true;
-    for(const auto& [name, installed] : inventory) {
-        if(!installed.package_base.value()) {
-            complete = false;
-            continue;
-        }
-        if(*installed.package_base.value() == base.package_base()) {
-            target.installed_children.push_back(PackageChildIdentity::make(base, name));
-            target.known_devel_context = target.known_devel_context || devel_suffix_candidate_kind(name).has_value();
+    if(groups) {
+        complete = groups->complete;
+        const auto& names = groups->children.at(base.package_base());
+        target.installed_children.reserve(names.size());
+        for(const auto* name : names)
+            append_child(*name);
+    } else {
+        for(const auto& [name, installed] : inventory) {
+            if(!installed.package_base.value()) {
+                complete = false;
+                continue;
+            }
+            if(*installed.package_base.value() == base.package_base()) append_child(name);
         }
     }
     const auto found = inventory.find(child);
@@ -45,6 +61,9 @@ DevelPackageAssessment assess(const PackageBaseIdentity& base, const std::string
         result.issue = DevelPackageAssessmentIssue::InvalidTarget;
         return result;
     }
+#ifdef MOGUET_ENABLE_AUR_DEVEL_UPDATE_TEST_HOOKS
+    if(refinement_hooks.target) refinement_hooks.target(target);
+#endif
     return assess_current_devel_package(target);
 }
 std::filesystem::path comparable_path(std::filesystem::path path) {
@@ -58,6 +77,9 @@ PacmanDatabasePaths configured_database_paths() {
     return resolve_pacman_database_paths();
 }
 AurDevelUpdateContextObservation observe_context() {
+#ifdef MOGUET_ENABLE_AUR_DEVEL_UPDATE_TEST_HOOKS
+    if(refinement_hooks.context) return refinement_hooks.context();
+#endif
     AurDevelUpdateContextObservation out;
     out.configured_paths = configured_database_paths();
     out.trusted_world = resolve_trusted_installed_database_world();
@@ -80,9 +102,29 @@ std::vector<AurDevelUpdateObservation> refine_aur_devel_updates(AurUpdatePlan& p
         return e.classification == AurUpdateClassification::UpToDate && e.aur_package && e.installed_name == e.aur_package->aur_name &&
                (e.aur_package->version_relation == AurVersionRelation::SameAsInstalled || e.aur_package->version_relation == AurVersionRelation::OlderThanInstalled);
     };
-    if(std::none_of(plan.entries.begin(), plan.entries.end(), eligible)) return {};
+    const auto eligible_count = std::count_if(plan.entries.begin(), plan.entries.end(), eligible);
+    if(eligible_count == 0) return {};
     const auto context = std::make_shared<AurDevelUpdateContextObservation>(observe_context());
     const auto* installed = context->installed_inventory ? std::get_if<InstalledPackageStateSnapshot>(&*context->installed_inventory) : nullptr;
+    // A few direct scans cost less than indexing the entire snapshot.
+    constexpr int DIRECT_SCAN_LIMIT = 5;
+    // Views borrow remote.package_base from the plan. Only assessment fields change below.
+    // Child pointers borrow immutable snapshot map keys. These groups die before context.
+    InstalledGroups groups;
+    const bool grouped = installed && eligible_count > DIRECT_SCAN_LIMIT;
+    if(grouped) {
+        // Keep identity validation in entry order, even for an incomplete snapshot.
+        for(const auto& entry : plan.entries) {
+            if(eligible(entry)) groups.children.try_emplace(entry.aur_package->package_base);
+        }
+        for(const auto& [name, metadata] : *installed) {
+            const auto* key = metadata.package_base.value();
+            if(!key)
+                groups.complete = false;
+            else if(auto it = groups.children.find(*key); it != groups.children.end())
+                it->second.push_back(&name);
+        }
+    }
     std::vector<AurDevelUpdateObservation> observations;
     observations.reserve(plan.entries.size());
     for(std::size_t index = 0; index < plan.entries.size(); ++index) {
@@ -95,7 +137,7 @@ std::vector<AurDevelUpdateObservation> refine_aur_devel_updates(AurUpdatePlan& p
                                                     remote.package_base);
         auto observed = std::make_shared<DevelPackageAssessment>();
         if(installed && entry.installed_name == remote.aur_name)
-            *observed = assess(base, entry.installed_name, *installed);
+            *observed = assess(base, entry.installed_name, *installed, grouped ? &groups : nullptr);
         else
             observed->issue = DevelPackageAssessmentIssue::InvalidTarget;
         entry.devel_assessment = observed->assessment;
@@ -134,6 +176,9 @@ AurUpdateQueryResult query_registered_aur_devel_update(const PackageBaseIdentity
 }
 
 #ifdef MOGUET_ENABLE_AUR_DEVEL_UPDATE_TEST_HOOKS
+void set_aur_devel_refinement_test_hooks(AurDevelRefinementTestHooks hooks) {
+    refinement_hooks = std::move(hooks);
+}
 void set_aur_devel_update_database_paths_for_test(std::optional<PacmanDatabasePaths> paths) {
     test_paths = std::move(paths);
 }
