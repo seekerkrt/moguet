@@ -16,6 +16,11 @@
 #include <set>
 #include <string>
 
+#ifdef MOGUET_ENABLE_AUR_RPC_TEST_HOOKS
+#include <cstdio>
+#include <string_view>
+#endif
+
 namespace {
 
 using json = nlohmann::json;
@@ -704,19 +709,62 @@ CurlGlobal::~CurlGlobal() {
 
 namespace {
 
+constexpr long AUR_RPC_CONNECT_TIMEOUT_MS = 10000L;
+constexpr long AUR_RPC_TIMEOUT_MS = 30000L; // Includes the connection phase.
+
+CURLcode configure_rpc(
+    CURL* handle, const std::string& url, std::string& body, char* error,
+    bool strict, long connect_timeout_ms, long timeout_ms) {
+    CURLcode status = curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
+    if(status != CURLE_OK) return status;
+    status = curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, WriteCallback);
+    if(status != CURLE_OK) return status;
+    status = curl_easy_setopt(handle, CURLOPT_WRITEDATA, &body);
+    if(status != CURLE_OK) return status;
+    status = curl_easy_setopt(handle, CURLOPT_USERAGENT, USER_AGENT.c_str());
+    if(status != CURLE_OK) return status;
+    status = curl_easy_setopt(handle, CURLOPT_ERRORBUFFER, error);
+    if(status != CURLE_OK) return status;
+    if(strict) {
+        status = curl_easy_setopt(handle, CURLOPT_FAILONERROR, 1L);
+        if(status != CURLE_OK) return status;
+    }
+    status = curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT_MS, connect_timeout_ms);
+    if(status != CURLE_OK) return status;
+    return curl_easy_setopt(handle, CURLOPT_TIMEOUT_MS, timeout_ms);
+}
+
+CURLcode perform_rpc(
+    CURL* handle, const std::string& url, std::string& body, char* error, bool strict) {
+    long connect_timeout_ms = AUR_RPC_CONNECT_TIMEOUT_MS;
+    long timeout_ms = AUR_RPC_TIMEOUT_MS;
+#ifdef MOGUET_ENABLE_AUR_RPC_TEST_HOOKS
+    const char* mode = std::getenv("MOGUET_TEST_AUR_RPC_TRANSFER");
+    const std::string_view test_mode = mode ? mode : "";
+    if(test_mode == "short") timeout_ms = 400L;
+    if(test_mode == "invalid-connect") connect_timeout_ms = -1L;
+    if(test_mode == "invalid") timeout_ms = -1L;
+#endif
+    CURLcode status = configure_rpc(
+        handle, url, body, error, strict, connect_timeout_ms, timeout_ms);
+    if(status == CURLE_OK) status = curl_easy_perform(handle);
+#ifdef MOGUET_ENABLE_AUR_RPC_TEST_HOOKS
+    if(!test_mode.empty()) {
+        std::fprintf(stderr, "rpc-ms %ld %ld curl %d\n",
+                     connect_timeout_ms, timeout_ms, static_cast<int>(status));
+    }
+#endif
+    return status;
+}
+
+// Both buffers must outlive curl_easy_cleanup, including during unwinding.
 std::string get_url_strict(const std::string& url) {
+    std::string read_buffer;
+    char error_buffer[CURL_ERROR_SIZE] = {};
     CurlHandle handle;
-    std::string readBuffer;
-    char errorBuffer[CURL_ERROR_SIZE] = {0};
-    curl_easy_setopt(handle.get(), CURLOPT_URL, url.c_str());
-    curl_easy_setopt(handle.get(), CURLOPT_WRITEFUNCTION, WriteCallback);
-    curl_easy_setopt(handle.get(), CURLOPT_WRITEDATA, &readBuffer);
-    curl_easy_setopt(handle.get(), CURLOPT_USERAGENT, USER_AGENT.c_str());
-    curl_easy_setopt(handle.get(), CURLOPT_ERRORBUFFER, errorBuffer);
-    curl_easy_setopt(handle.get(), CURLOPT_FAILONERROR, 1L);
-    CURLcode res = curl_easy_perform(handle.get());
+    const CURLcode res = perform_rpc(handle.get(), url, read_buffer, error_buffer, true);
     if(res != CURLE_OK) {
-        std::string error = errorBuffer[0] ? errorBuffer : curl_easy_strerror(res);
+        std::string error = error_buffer[0] ? error_buffer : curl_easy_strerror(res);
         throw std::runtime_error(localization::format_translated_message(
             "{} request failed: {}", "AUR", error));
     }
@@ -728,31 +776,26 @@ std::string get_url_strict(const std::string& url) {
             "{} request failed with {} status {}.",
             "AUR", "HTTP", response_code));
     }
-    if(readBuffer.empty()) {
+    if(read_buffer.empty()) {
         throw std::runtime_error(localization::format_translated_message(
             "{} request returned an empty response.", "AUR"));
     }
-    return readBuffer;
+    return read_buffer;
 }
 
 std::string get_url(const std::string& url) {
+    std::string read_buffer;
+    char error_buffer[CURL_ERROR_SIZE] = {};
     CurlHandle handle;
-    std::string readBuffer;
-    char errorBuffer[CURL_ERROR_SIZE] = {0};
-    curl_easy_setopt(handle.get(), CURLOPT_URL, url.c_str());
-    curl_easy_setopt(handle.get(), CURLOPT_WRITEFUNCTION, WriteCallback);
-    curl_easy_setopt(handle.get(), CURLOPT_WRITEDATA, &readBuffer);
-    curl_easy_setopt(handle.get(), CURLOPT_USERAGENT, USER_AGENT.c_str());
-    curl_easy_setopt(handle.get(), CURLOPT_ERRORBUFFER, errorBuffer);
-    CURLcode res = curl_easy_perform(handle.get());
+    const CURLcode res = perform_rpc(handle.get(), url, read_buffer, error_buffer, false);
     if(res != CURLE_OK) {
         // NOTE: 呼び出し側は空 response を「取得不能/未検出」として扱い、CLI 境界で文脈付きに変換する。
-        std::string error = errorBuffer[0] ? errorBuffer : curl_easy_strerror(res);
+        std::string error = error_buffer[0] ? error_buffer : curl_easy_strerror(res);
         Logger::warn(localization::format_translated_message(
             "{} request failed: {}", "AUR", error));
         return "";
     }
-    return readBuffer;
+    return read_buffer;
 }
 
 } // namespace
