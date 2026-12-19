@@ -167,6 +167,49 @@ class BatchTest(unittest.TestCase):
         _, err = self.check_cli(BATCH + TAIL, start + [(BATCH[1:2], invalid)], [], 1, "-Qua")
         self.assertIn("failed for info[", err)
 
+    def test_failed_metadata_blocks_update_routes(self):
+        names = ["first", "second"]
+        routes = [("upgrade-aur",), ("upgrade-aur", "--dry-run"), ("upgrade-all", "--dry-run"),
+                  ("-Syu", "--dry-run"), ("-Su", "--dry-run")]
+        for route in routes:
+            with self.subTest(route=route):
+                out, err = self.check_cli(names, [(names, reply(names, status=503))], [], 1, *route)
+                self.assertEqual(err.count(FETCH_ERROR), 1)
+                self.assertNotIn("non-AUR foreign", out)
+                if "--dry-run" in route:
+                    self.assertIn("Status: Blocked", out)
+                    self.assertIn("update candidates: 0", out)
+                    self.assertIn("Build units: 0; required artifacts: 0; transaction intents: 0", out)
+                    self.assertEqual(out.count("(AurUpdateQueryFailure)"), 1)
+                    for name in names:
+                        self.assertIn(f"{name}: metadata unavailable", out)
+                else:
+                    self.assertIn("AUR update: blocked before execution", out)
+                    for name in names:
+                        self.assertIn(f"{name}: incomplete: AUR metadata unavailable", out)
+
+                invalid = reply(BATCH[:1], override=OVERRIDES["strict-type-wrong"])
+                out, err = self.check_cli(BATCH + TAIL, [(BATCH, invalid)], [], 1, *route)
+                self.assertIn("validation failed for multiinfo", out + err)
+                self.assertNotIn(FETCH_ERROR, err)
+                self.assertNotIn("AUR update: no updates", out)
+        self.check_cli(names, [], [], 0, "-Syu", "--repo", "--dry-run")
+
+    def test_later_candidate_has_separate_preflight(self):
+        # The third request rechecks the healthy root, not a failed batch member.
+        exchanges = [(BATCH, reply(BATCH[:1], status=503)), (TAIL, reply(TAIL)), (TAIL, reply(TAIL))]
+        for policy in ("--devel", "--no-devel"):
+            with self.subTest(policy=policy):
+                out, err = self.check_cli(BATCH + TAIL, exchanges, ["3.0-1"], 1,
+                                          "upgrade-aur", "--dry-run", policy)
+                self.assertIn("Status: Blocked", out)
+                self.assertIn("update candidates: 1;", out)
+                self.assertEqual(err.count(FETCH_ERROR), 1)
+                self.assertEqual(out.count("(AurUpdateQueryFailure)"), 1)
+                for name in BATCH:
+                    self.assertIn(f"{name}: metadata unavailable", out)
+                self.assertNotIn(FALLBACK, out)
+
 
 if __name__ == "__main__":
     BINARY = Path(sys.argv.pop(1)).resolve()

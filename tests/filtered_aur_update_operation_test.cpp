@@ -4508,6 +4508,53 @@ void test_query_recoverable_failure_is_retained_and_blocks_mutation() {
     expect_no_mutation("query recoverable failure");
 }
 
+void test_failed_batch_preserves_later_candidate_without_execution() {
+    reset_stubs();
+    const RootSpec candidate{"later-update", "later-update"};
+    ForeignPackageInventory inventory;
+    std::vector<std::string> failed_names;
+    for(int i = 0; i < 100; ++i) {
+        failed_names.push_back("unavailable-" + std::to_string(i));
+        inventory.push_back({failed_names.back(), "1.0-1", InstalledPackageReason::Explicit});
+    }
+    inventory.push_back({candidate.package_name, "1.0-1", InstalledPackageReason::Explicit});
+    query_stub::enqueue_info_many_failure("first batch unavailable");
+    enqueue_exact_update_query({candidate});
+    auto query = query_aur_updates_for_foreign_inventory(std::move(inventory), AurUpdateQueryPolicy::VersionOnly);
+    query_stub::require_script_consumed();
+    expect(query.recoverable_failures.size() == 1 &&
+               query.recoverable_failures.front().package_names == failed_names &&
+               query.recoverable_failures.front().diagnostic == "first batch unavailable" &&
+               query_stub::info_strict_call_history().empty() && query_stub::vercmp_call_history().size() == 1,
+           "Failed batch lost its identity or reached fallback/comparison");
+
+    // A healthy later root still gets independent dependency preflight.
+    return_build_plan(root_plan({candidate}), {candidate.package_name});
+    const AppConfig config;
+    auto prepared = prepare_strict_filtered_aur_update_operation(
+        std::move(query), NoExplicitSourceSatisfaction{}, config);
+    const auto& targets = prepared.execution_preflight().targets;
+    expect(prepared.is_blocked() && targets.size() == 101 &&
+               preflight_stub::resolver_calls() == std::vector<std::vector<std::string>>{{candidate.package_name}},
+           "Mixed query lost the blocking batch or resolved an unavailable root");
+    for(std::size_t i = 0; i < failed_names.size(); ++i) {
+        expect(targets[i].update.installed_name == failed_names[i] &&
+                   targets[i].update.classification == AurUpdateClassification::MetadataUnavailable &&
+                   targets[i].status == AurUpdateExecutionTargetStatus::Incomplete &&
+                   has_preflight_issue(targets[i], AurUpdateExecutionReason::AurMetadataUnavailable),
+               "Failed batch was reordered, skipped or promoted");
+    }
+    expect(targets.back().update.installed_name == candidate.package_name &&
+               targets.back().status == AurUpdateExecutionTargetStatus::Executable &&
+               preparation_stub::database_call_count() == 0,
+           "Later candidate was lost or the mixed plan entered preparation");
+    const auto result = execute_prepared_filtered_aur_update_operation(std::move(prepared), config);
+    expect(result.has_query_failure() && !result.is_success() && !result.execution &&
+               result.reduced_operation_result.status == AurUpdateOperationStatus::BlockedBeforeExecution,
+           "Mixed query was reported as successful or started execution");
+    expect_no_mutation("mixed query failure");
+}
+
 void test_requires_check_blocks_mixed_operation_before_mutation() {
     const AppConfig config;
     for(const SavedSourcePreferencePolicy saved_policy : {
@@ -5504,6 +5551,9 @@ int main() {
         run_case(
             "query recoverable failure",
             test_query_recoverable_failure_is_retained_and_blocks_mutation);
+        run_case(
+            "failed batch retains later candidate without execution",
+            test_failed_batch_preserves_later_candidate_without_execution);
         run_case(
             "RequiresCheck mixed operation no mutation",
             test_requires_check_blocks_mixed_operation_before_mutation);

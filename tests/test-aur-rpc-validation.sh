@@ -737,6 +737,7 @@ set_foreign_inventory 'multi-present 1.0-1
 multi-missing 1.0-1'
 run_ok -Qua
 assert_contains "Foreign package not found in AUR: multi-missing" "$output_file"
+assert_request_count 1
 assert_no_mutation_commands
 assert_no_pacman_command
 
