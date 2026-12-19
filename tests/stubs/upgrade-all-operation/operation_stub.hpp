@@ -16,6 +16,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 // upgrade-all operationのproduction orchestrationをlinkしたtestから、外部I/Oと
@@ -194,8 +195,7 @@ void enqueue_info_many_response_failure(std::string diagnostic);
 void enqueue_info_strict_result(std::optional<AurPackageInfo> result);
 void enqueue_info_strict_failure(std::string diagnostic);
 void enqueue_info_strict_response_failure(std::string diagnostic);
-void enqueue_vercmp_result(std::string output);
-void enqueue_vercmp_failure(std::string diagnostic);
+void expect_version_comparison(std::string remote, std::string installed);
 
 // BuildPlan resolver used by actual PR3 preflight.
 void set_resolver_handler(ResolverHandler handler);
@@ -250,7 +250,8 @@ inventory_configuration_history();
 const std::vector<std::string>& repository_candidate_call_history();
 const std::vector<std::vector<std::string>>& info_many_call_history();
 const std::vector<std::string>& info_strict_call_history();
-const std::vector<std::string>& vercmp_call_history();
+using VersionComparisons = std::vector<std::pair<std::string, std::string>>;
+const VersionComparisons& version_comparisons();
 
 std::size_t resolver_call_count();
 const std::vector<std::vector<std::string>>& resolver_calls();

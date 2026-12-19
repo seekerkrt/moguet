@@ -7,10 +7,11 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 // actual aur_update_query.cppをlinkしたoperation testから、inventory/AUR RPC/
-// vercmp transportだけを決定的に差し替えるstub境界。
+// transportを差し替え、実libalpmへの引数を観測する。
 namespace filtered_aur_update_operation_query_test_stub {
 
 enum class EventKind {
@@ -40,13 +41,13 @@ void set_foreign_inventory_failure(PackageMetadataFailure failure);
 
 void enqueue_info_many_result(
     std::map<std::string, AurPackageInfo> result);
+void enqueue_info_many_response_failure(std::string diagnostic);
 void enqueue_info_many_failure(std::string diagnostic);
 
 void enqueue_info_strict_result(std::optional<AurPackageInfo> result);
 void enqueue_info_strict_failure(std::string diagnostic);
 
-void enqueue_vercmp_result(std::string output);
-void enqueue_vercmp_failure(std::string diagnostic);
+void expect_version_comparison(std::string remote, std::string installed);
 
 std::size_t repository_configuration_calls();
 std::size_t inventory_calls();
@@ -55,7 +56,8 @@ const std::vector<PacmanRepositoryConfiguration>&
 inventory_configuration_history();
 const std::vector<std::vector<std::string>>& info_many_call_history();
 const std::vector<std::string>& info_strict_call_history();
-const std::vector<std::string>& vercmp_call_history();
+using VersionComparisons = std::vector<std::pair<std::string, std::string>>;
+const VersionComparisons& version_comparisons();
 const std::vector<Event>& event_history();
 
 void require_script_consumed();

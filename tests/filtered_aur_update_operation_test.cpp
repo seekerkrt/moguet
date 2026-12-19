@@ -823,7 +823,7 @@ void expect_no_system_aur_later_authority(
             query_stub::inventory_calls() == 0 &&
             query_stub::info_many_call_history().empty() &&
             query_stub::info_strict_call_history().empty() &&
-            query_stub::vercmp_call_history().empty(),
+            query_stub::version_comparisons().empty(),
         context + ": fresh inventory or AUR query was called");
     expect(
         preflight_stub::resolver_call_count() == 0,
@@ -918,7 +918,7 @@ bool has_preflight_issue(
 
 void enqueue_exact_update_query(
     const std::vector<RootSpec>& roots,
-    const std::string& version_relation = "1") {
+    const std::string& installed_version = "1.0-1") {
     std::map<std::string, AurPackageInfo> packages;
     for(const RootSpec& root : roots) {
         packages.emplace(
@@ -927,7 +927,7 @@ void enqueue_exact_update_query(
     }
     query_stub::enqueue_info_many_result(std::move(packages));
     for(std::size_t index = 0; index < roots.size(); ++index) {
-        query_stub::enqueue_vercmp_result(version_relation);
+        query_stub::expect_version_comparison("2.0-1", installed_version);
     }
 }
 
@@ -972,7 +972,7 @@ void test_system_aur_dry_run_auto_observes_current_update_without_capability() {
     query_stub::set_foreign_inventory(
         inventory_for_roots(
             {root}, InstalledPackageReason::Dependency, "1.0-7"));
-    enqueue_exact_update_query({root});
+    enqueue_exact_update_query({root}, "1.0-7");
     return_build_plan(root_plan({root}), {root.package_name});
     preparation_stub::enqueue_source_preference_result(
         root.package_name,
@@ -1061,7 +1061,7 @@ void test_system_aur_dry_run_auto_observes_current_update_without_capability() {
             query_stub::info_many_call_history() ==
                 std::vector<std::vector<std::string>>{
                     {root.package_name}} &&
-            query_stub::vercmp_call_history().size() == 1 &&
+            query_stub::version_comparisons().size() == 1 &&
             preflight_stub::resolver_calls() ==
                 std::vector<std::vector<std::string>>{
                     {root.package_name}},
@@ -1158,7 +1158,7 @@ void test_system_aur_dry_run_auto_current_no_updates_is_not_blocked() {
     query_stub::set_foreign_inventory(
         inventory_for_roots(
             {root}, InstalledPackageReason::Explicit, "2.0-1"));
-    enqueue_exact_update_query({root}, "0");
+    enqueue_exact_update_query({root}, "2.0-1");
 
     const AppConfig config;
     SystemAurUpdateDryRunObservation observation =
@@ -1276,7 +1276,7 @@ void test_system_aur_dry_run_independent_requires_check_is_attention() {
         {{root.package_name,
           package_info(
               root.package_name, root.package_base, "1.0-1")}});
-    query_stub::enqueue_vercmp_result("0");
+    query_stub::expect_version_comparison("1.0-1", "1.0-1");
 
     AppConfig config;
     config.user_config.updates.devel = true;
@@ -1350,8 +1350,8 @@ void test_system_aur_dry_run_ambiguous_provider_is_not_auto_selected() {
                                            package_info(
                                                requires_check.package_name,
                                                requires_check.package_base, "1.0-1")}});
-    query_stub::enqueue_vercmp_result("1");
-    query_stub::enqueue_vercmp_result("0");
+    query_stub::expect_version_comparison("2.0-1", "1.0-1");
+    query_stub::expect_version_comparison("1.0-1", "1.0-1");
     BuildPlan plan = root_plan({root});
     plan.dependency_edges.push_back(BuildPlanDependencyEdge{
         root.package_name,
@@ -1416,10 +1416,8 @@ void test_system_aur_dry_run_fatal_query_failure_is_typed_and_blocks() {
     const RootSpec root{"dry-query-failed", "dry-query-failed"};
     query_stub::set_foreign_inventory(
         inventory_for_roots({root}));
-    query_stub::enqueue_info_many_result(
-        {{root.package_name, package_info(root.package_name)}});
-    query_stub::enqueue_vercmp_failure(
-        "fixture fatal dry-run version comparison failure");
+    query_stub::enqueue_info_many_response_failure(
+        "fixture fatal dry-run RPC schema failure");
 
     const AppConfig config;
     SystemAurUpdateDryRunObservation observation =
@@ -1431,7 +1429,7 @@ void test_system_aur_dry_run_fatal_query_failure_is_typed_and_blocks() {
             observation.issues.front().kind ==
                 SystemAurUpdateDryRunIssueKind::AurQueryFailure &&
             observation.issues.front().diagnostic ==
-                "fixture fatal dry-run version comparison failure" &&
+                "fixture fatal dry-run RPC schema failure" &&
             !observation.aur_observation.has_value(),
         "Dry-run fatal query failure was erased or failed open");
     expect(
@@ -1561,7 +1559,7 @@ void test_system_aur_dry_run_world_is_not_reused_by_actual_world() {
     query_stub::set_foreign_inventory(
         inventory_for_roots(
             {dry_root}, InstalledPackageReason::Explicit, "1.0-a"));
-    enqueue_exact_update_query({dry_root});
+    enqueue_exact_update_query({dry_root}, "1.0-a");
     return_build_plan(
         root_plan_with_selected_repository_provider(
             dry_root, "dry-virtual", dry_provider),
@@ -1639,7 +1637,7 @@ void test_system_aur_dry_run_world_is_not_reused_by_actual_world() {
                 inventory_for_roots(
                     {actual_root},
                     InstalledPackageReason::Dependency, "1.0-b"));
-            enqueue_exact_update_query({actual_root});
+            enqueue_exact_update_query({actual_root}, "1.0-b");
             return_build_plan(
                 root_plan_with_selected_repository_provider(
                     actual_root, "actual-virtual",
@@ -1923,7 +1921,6 @@ void test_coordinated_execution_boundaries() {
             query_stub::enqueue_info_many_failure("fixture targeted AUR timeout");
         else
             query_stub::enqueue_info_many_result({{replacement.Name, replacement}});
-        query_stub::enqueue_vercmp_result("1");
         if(scenario == "decline") state.confirmation_input = "no\n";
         if(scenario == "cancel") state.confirmation_input = "q\n";
         if(scenario == "eof") state.confirmation_input.clear();
@@ -1996,6 +1993,7 @@ void test_coordinated_execution_boundaries() {
         expect(result.coordinated_transition.has_value(), scenario + ": coordinated result missing");
         auto& coordinated = *result.coordinated_transition;
         if(policy_case) {
+            expect(query_stub::info_many_call_history().empty() && query_stub::version_comparisons().empty(), scenario + ": comparison crossed policy fence");
             const bool removed = scenario == "policy-before-repo";
             expect(fence_count == (removed ? 2u : 1u) && (isatty(STDIN_FILENO) == 0) == scenario.starts_with("policy-before-") && !result.is_success() && coordinated.has_partial_completion() == removed &&
                        coordinated.stopped_phase == (removed ? CrossSourceExecutionPhase::RepositorySystemUpgrade : CrossSourceExecutionPhase::RemoveInstalledForeign) &&
@@ -2047,6 +2045,18 @@ void test_coordinated_execution_boundaries() {
             {"post-runtime", CrossSourceExecutionPhase::PostStateVerification}};
         expect(coordinated.stopped_phase == expected_stops.at(scenario), scenario + ": wrong stopped phase; " + coordinated.diagnostic);
         expect(result.is_success() == success, scenario + ": overall success differs; " + coordinated.diagnostic);
+        const auto stop = expected_stops.at(scenario);
+        const bool queried = success || stop == CrossSourceExecutionPhase::AurReplacement ||
+                             stop == CrossSourceExecutionPhase::InstallReasonRestoration ||
+                             stop == CrossSourceExecutionPhase::PostStateVerification;
+        query_stub::VersionComparisons comparisons;
+        if(queried && scenario != "aur-update-query-failure")
+            comparisons.emplace_back("7.2.18-1", "7.2.16-1");
+        // The final runtime dependency check has a different RHS from the AUR query.
+        if(success) comparisons.emplace_back("7.2.18-1", "7.2.18");
+        expect(query_stub::info_many_call_history().size() == (queried ? 1u : 0u) &&
+                   query_stub::version_comparisons() == comparisons,
+               scenario + ": unexpected query or post-state comparisons");
         if(success) {
             expect(coordinated.post_state == CrossSourceExecutionPhaseStatus::Completed &&
                        coordinated.install_reason == CrossSourceExecutionPhaseStatus::Completed,
@@ -2206,7 +2216,7 @@ void test_system_aur_repository_failure_version_lock() {
             std::optional<CrossSourceVersionLockCorrelationResult> retained;
             if(is_dry_run) {
                 query_stub::enqueue_info_many_result({{"virtualbox-ext-oracle", package_info("virtualbox-ext-oracle", "virtualbox-ext-oracle", "7.2.16-1")}});
-                query_stub::enqueue_vercmp_result("0");
+                query_stub::expect_version_comparison("7.2.16-1", "7.2.16-1");
                 auto dry = observe_system_aur_update_dry_run(make_auto_system_aur_dry_run_request(), AppConfig{});
                 retained = std::move(dry.preflight_version_lock_correlation);
                 expect_no_system_aur_dry_run_mutation(scenario);
@@ -2481,10 +2491,8 @@ void test_system_aur_fatal_query_failure_stops_before_preflight() {
     query_stub::set_foreign_inventory({{"fatal-query",
                                         "1.0-1",
                                         InstalledPackageReason::Explicit}});
-    query_stub::enqueue_info_many_result({{"fatal-query",
-                                           package_info("fatal-query", "fatal-query-base")}});
-    query_stub::enqueue_vercmp_failure(
-        "fixture fatal version comparison failure");
+    query_stub::enqueue_info_many_response_failure(
+        "fixture fatal RPC schema failure");
 
     const AppConfig config;
     PreparedSystemAurUpdateOperation prepared =
@@ -2502,7 +2510,7 @@ void test_system_aur_fatal_query_failure_stops_before_preflight() {
             !result.query.query_result.has_value() &&
             result.query.diagnostic ==
                 std::optional<std::string>{
-                    "fixture fatal version comparison failure"} &&
+                    "fixture fatal RPC schema failure"} &&
             result.aur.status ==
                 SystemAurUpdateAurPhaseStatus::NotAttempted &&
             result.aur.not_attempted_reason ==
@@ -2533,7 +2541,7 @@ void test_system_aur_independent_requires_check_completes_with_attention() {
     query_stub::enqueue_info_many_result({{"manual-check-git",
                                            package_info(
                                                "manual-check-git", "manual-check-base", "1.0-1")}});
-    query_stub::enqueue_vercmp_result("0");
+    query_stub::expect_version_comparison("1.0-1", "1.0-1");
 
     AppConfig config;
     config.user_config.updates.devel = true;
@@ -2612,9 +2620,9 @@ void test_system_aur_update_and_independent_requires_check_succeed() {
                                            package_info(
                                                current.package_name, current.package_base,
                                                "1.0-1")}});
-    query_stub::enqueue_vercmp_result("1");
-    query_stub::enqueue_vercmp_result("0");
-    query_stub::enqueue_vercmp_result("0");
+    query_stub::expect_version_comparison("2.0-1", "1.0-1");
+    query_stub::expect_version_comparison("1.0-1", "1.0-1");
+    query_stub::expect_version_comparison("1.0-1", "1.0-1");
     return_build_plan(
         root_plan({update_root}), {update_root.package_name});
 
@@ -2696,8 +2704,8 @@ void test_system_aur_required_requires_check_blocks_actual_and_dry_run() {
                                                package_info(
                                                    requires_check.package_name,
                                                    requires_check.package_base, "1.0-1")}});
-        query_stub::enqueue_vercmp_result("1");
-        query_stub::enqueue_vercmp_result("0");
+        query_stub::expect_version_comparison("2.0-1", "1.0-1");
+        query_stub::expect_version_comparison("1.0-1", "1.0-1");
         BuildPlan plan = root_plan({update_root});
         add_aur_dependency(
             plan, update_root.package_name,
@@ -2789,8 +2797,8 @@ void test_system_aur_ambiguous_provider_is_not_auto_selected() {
                                            package_info(
                                                requires_check.package_name,
                                                requires_check.package_base, "1.0-1")}});
-    query_stub::enqueue_vercmp_result("1");
-    query_stub::enqueue_vercmp_result("0");
+    query_stub::expect_version_comparison("2.0-1", "1.0-1");
+    query_stub::expect_version_comparison("1.0-1", "1.0-1");
     BuildPlan plan = root_plan({root});
     plan.dependency_edges.push_back(BuildPlanDependencyEdge{
         root.package_name,
@@ -2985,7 +2993,7 @@ void test_system_aur_success_uses_only_post_repository_inventory_and_ignore() {
                                             InstalledPackageReason::Dependency}});
         preparation_stub::set_database_paths(
             PacmanDatabasePaths{"/stub/root", "/stub/database"});
-        enqueue_exact_update_query({post_repository_root});
+        enqueue_exact_update_query({post_repository_root}, "1.0-7");
         return_build_plan(
             root_plan({post_repository_root}),
             {post_repository_root.package_name});
@@ -3647,7 +3655,7 @@ void test_real_query_wrapper_and_no_explicit_satisfaction_match_legacy_path() {
     const ForeignPackageInventory inventory{{"legacy-root", "1.0-1", InstalledPackageReason::Explicit}};
     query_stub::set_foreign_inventory(inventory);
     query_stub::enqueue_info_many_result({{"legacy-root", package_info("legacy-root")}});
-    query_stub::enqueue_vercmp_result("1");
+    query_stub::expect_version_comparison("2.0-1", "1.0-1");
 
     AurUpdateQueryResult query = query_installed_aur_updates();
     query_stub::require_script_consumed();
@@ -3783,7 +3791,7 @@ void test_ignore_policy_reaches_filtered_preparation_without_preference_io() {
 void test_explicit_inventory_query_core_bypasses_inventory_wrapper() {
     reset_stubs();
     query_stub::enqueue_info_many_result({{"latest-root", package_info("latest-root")}});
-    query_stub::enqueue_vercmp_result("1");
+    query_stub::expect_version_comparison("2.0-1", "1.0-1");
     ForeignPackageInventory latest_inventory{{"latest-root", "1.0-1", InstalledPackageReason::Explicit}};
 
     AurUpdateQueryResult query = query_aur_updates_for_foreign_inventory(
@@ -4525,7 +4533,7 @@ void test_failed_batch_preserves_later_candidate_without_execution() {
     expect(query.recoverable_failures.size() == 1 &&
                query.recoverable_failures.front().package_names == failed_names &&
                query.recoverable_failures.front().diagnostic == "first batch unavailable" &&
-               query_stub::info_strict_call_history().empty() && query_stub::vercmp_call_history().size() == 1,
+               query_stub::info_strict_call_history().empty() && query_stub::version_comparisons().size() == 1,
            "Failed batch lost its identity or reached fallback/comparison");
 
     // A healthy later root still gets independent dependency preflight.

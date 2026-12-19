@@ -36,7 +36,7 @@ architecture-qualified source等のdelegated backend evidence不足であり、�
 ## 既存authorityとMoguetの責任
 
 package transactionはpacmanへ委ねる。Moguetのlibalpm利用は対応するpackage metadataと
-relationshipのread-only取得であり、libalpm transactionを開始・準備・commitしない。
+relationshipのread-only取得とバージョン比較であり、libalpm transactionを開始・準備・commitしない。
 PKGBUILD評価、source handling、package buildはmakepkg、Git object identityとtransportはGitの
 契約を尊重する。Moguetは各toolの間で「何を対象に」「どの順序で」「どの根拠・確認をもって」
 進めるかを組み立て、review、artifact検証、利用者の意図と結果の保全を担う。

@@ -5,11 +5,11 @@
 #include "localization.hpp"
 #include "logging.hpp"
 #include "package_metadata.hpp"
-#include "process.hpp"
-#include "shell_words.hpp"
+#include "dependency_constraint.hpp"
 
 #include <algorithm>
 #include <cstddef>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -18,36 +18,51 @@
 #include <utility>
 #include <vector>
 
+#include <unistd.h>
+
 // installed foreign package inventoryから、read-only AUR queryとversion比較を経て
 // pureなAurUpdatePlanを組み立てるconsumer。
 namespace {
 
 constexpr std::size_t AUR_INFO_BATCH_SIZE = 100;
 
+// Linux MAX_ARG_STRLEN (linux/binfmts.h) applies to the entire sh -c
+// argument, including its NUL. Preserve that limit without constructing it.
+// Environment size and process resource failures are not version properties.
+bool fits_legacy_comparison_command(const std::string& remote, const std::string& installed) {
+    constexpr std::size_t MAX_ARGUMENT_PAGES = 32;
+    constexpr std::size_t FIXED_BYTES = sizeof("vercmp '' ''");
+    const long page_size = sysconf(_SC_PAGESIZE);
+    if(page_size <= 0 || std::cmp_greater(page_size, std::numeric_limits<std::size_t>::max() / MAX_ARGUMENT_PAGES))
+        return false;
+
+    std::size_t remaining = static_cast<std::size_t>(page_size) * MAX_ARGUMENT_PAGES - FIXED_BYTES;
+    for(const auto* version : {&remote, &installed}) {
+        if(version->size() > remaining) return false;
+        remaining -= version->size();
+        // shell_words::quote replaced each apostrophe with four bytes.
+        const auto quotes = static_cast<std::size_t>(std::count(version->begin(), version->end(), '\''));
+        if(quotes > remaining / 3) return false;
+        remaining -= quotes * 3;
+    }
+    return true;
+}
+
 AurVersionRelation compare_aur_versions(
     const std::string& aur_version, const std::string& installed_version) {
-    std::string comparison_command =
-        "vercmp " + shell_words::quote(aur_version) + " " +
-        shell_words::quote(installed_version);
-    const CapturedCommandResult comparison_result =
-        capture_command_output(comparison_command.c_str());
-    if(comparison_result.exit_code != 0) return AurVersionRelation::Unavailable;
-    const std::string& comparison_output = comparison_result.output;
+    // Only argv[1] selected vercmp help. Never compare a truncated C string.
+    if(aur_version.empty() || installed_version.empty() ||
+       aur_version == "-h" || aur_version == "--help" ||
+       !fits_legacy_comparison_command(aur_version, installed_version) ||
+       aur_version.find('\0') != std::string::npos || installed_version.find('\0') != std::string::npos)
+        return AurVersionRelation::Unavailable;
 
-    try {
-        std::size_t consumed_characters = 0;
-        int comparison = std::stoi(comparison_output, &consumed_characters);
-        if(consumed_characters != comparison_output.size()) {
-            return AurVersionRelation::Unavailable;
-        }
-        if(comparison > 0) return AurVersionRelation::NewerThanInstalled;
-        if(comparison < 0) return AurVersionRelation::OlderThanInstalled;
-        return AurVersionRelation::SameAsInstalled;
-    } catch(const std::invalid_argument&) {
-        return AurVersionRelation::Unavailable;
-    } catch(const std::out_of_range&) {
-        return AurVersionRelation::Unavailable;
+    switch(compare_arch_package_versions(aur_version, installed_version)) {
+        case ArchVersionOrdering::Less: return AurVersionRelation::OlderThanInstalled;
+        case ArchVersionOrdering::Equal: return AurVersionRelation::SameAsInstalled;
+        case ArchVersionOrdering::Greater: return AurVersionRelation::NewerThanInstalled;
     }
+    return AurVersionRelation::Unavailable;
 }
 
 std::vector<AurUpdatePlanInput> make_plan_inputs(

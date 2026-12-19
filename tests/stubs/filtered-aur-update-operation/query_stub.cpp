@@ -1,7 +1,5 @@
 #include "query_stub.hpp"
 
-#include "process.hpp"
-
 #include <deque>
 #include <stdexcept>
 #include <utility>
@@ -15,6 +13,10 @@ struct ScriptFailure {
     std::string diagnostic;
 };
 
+struct ResponseScriptFailure {
+    std::string diagnostic;
+};
+
 using RepositoryConfigurationScript = std::variant<
     PacmanRepositoryConfiguration,
     PackageMetadataFailure>;
@@ -23,11 +25,10 @@ using ForeignInventoryScript = std::variant<
     PackageMetadataFailure>;
 using InfoManyScript = std::variant<
     std::map<std::string, AurPackageInfo>,
-    ScriptFailure>;
+    ScriptFailure, ResponseScriptFailure>;
 using InfoStrictScript = std::variant<
     std::optional<AurPackageInfo>,
     ScriptFailure>;
-using VercmpScript = std::variant<std::string, ScriptFailure>;
 
 struct QueryStubState {
     RepositoryConfigurationScript repository_configuration =
@@ -40,14 +41,14 @@ struct QueryStubState {
 
     std::deque<InfoManyScript> info_many_scripts;
     std::deque<InfoStrictScript> info_strict_scripts;
-    std::deque<VercmpScript> vercmp_scripts;
+    stub::VersionComparisons expected_comparisons;
 
     std::size_t repository_configuration_call_count = 0;
     std::vector<PacmanRepositoryConfiguration>
         inventory_configurations;
     std::vector<std::vector<std::string>> info_many_calls;
     std::vector<std::string> info_strict_calls;
-    std::vector<std::string> vercmp_calls;
+    stub::VersionComparisons comparisons;
     std::vector<stub::Event> events;
     std::optional<std::string> expectation_failure;
 };
@@ -100,6 +101,10 @@ void enqueue_info_many_result(
     g_state.info_many_scripts.push_back(std::move(result));
 }
 
+void enqueue_info_many_response_failure(std::string diagnostic) {
+    g_state.info_many_scripts.push_back(ResponseScriptFailure{std::move(diagnostic)});
+}
+
 void enqueue_info_many_failure(std::string diagnostic) {
     g_state.info_many_scripts.push_back(
         ScriptFailure{std::move(diagnostic)});
@@ -114,13 +119,8 @@ void enqueue_info_strict_failure(std::string diagnostic) {
         ScriptFailure{std::move(diagnostic)});
 }
 
-void enqueue_vercmp_result(std::string output) {
-    g_state.vercmp_scripts.push_back(std::move(output));
-}
-
-void enqueue_vercmp_failure(std::string diagnostic) {
-    g_state.vercmp_scripts.push_back(
-        ScriptFailure{std::move(diagnostic)});
+void expect_version_comparison(std::string remote, std::string installed) {
+    g_state.expected_comparisons.emplace_back(std::move(remote), std::move(installed));
 }
 
 std::size_t repository_configuration_calls() {
@@ -144,8 +144,8 @@ const std::vector<std::string>& info_strict_call_history() {
     return g_state.info_strict_calls;
 }
 
-const std::vector<std::string>& vercmp_call_history() {
-    return g_state.vercmp_calls;
+const VersionComparisons& version_comparisons() {
+    return g_state.comparisons;
 }
 
 const std::vector<Event>& event_history() {
@@ -164,9 +164,8 @@ void require_script_consumed() {
         throw std::logic_error(
             "Filtered AUR query stub has unconsumed info_strict scripts.");
     }
-    if(!g_state.vercmp_scripts.empty()) {
-        throw std::logic_error(
-            "Filtered AUR query stub has unconsumed vercmp scripts.");
+    if(g_state.comparisons != g_state.expected_comparisons) {
+        throw std::logic_error("ALPM comparison count, order or operands differ from the query script.");
     }
 }
 
@@ -218,6 +217,8 @@ std::map<std::string, AurPackageInfo> AurClient::info_many(
     if(const auto* failure = std::get_if<ScriptFailure>(&script)) {
         throw std::runtime_error(failure->diagnostic);
     }
+    if(const auto* failure = std::get_if<ResponseScriptFailure>(&script))
+        throw AurRpcResponseError(failure->diagnostic);
     return std::get<std::map<std::string, AurPackageInfo>>(
         std::move(script));
 }
@@ -239,24 +240,13 @@ std::optional<AurPackageInfo> AurClient::info_strict(
     return std::get<std::optional<AurPackageInfo>>(std::move(script));
 }
 
-CapturedCommandResult capture_command_output(const char* command) {
-    if(command == nullptr) {
-        fail_unexpected_call(
-            "Filtered AUR query stub received a null command.");
+// Calls before the first bulk RPC belong to other owners (e.g. constraints).
+// Delegate every call to real libalpm, including those outside this query.
+extern "C" int __real_alpm_pkg_vercmp(const char*, const char*);
+extern "C" int __wrap_alpm_pkg_vercmp(const char* lhs, const char* rhs) {
+    if(!g_state.info_many_calls.empty()) {
+        g_state.comparisons.emplace_back(lhs, rhs);
+        g_state.events.push_back(stub::Event{stub::EventKind::VersionCompare, {}, lhs});
     }
-
-    const std::string command_string(command);
-    g_state.vercmp_calls.push_back(command_string);
-    g_state.events.push_back(stub::Event{
-        stub::EventKind::VersionCompare,
-        {},
-        command_string});
-
-    VercmpScript script = take_script(
-        g_state.vercmp_scripts,
-        "Unexpected vercmp call with no pending script.");
-    if(const auto* failure = std::get_if<ScriptFailure>(&script)) {
-        throw std::runtime_error(failure->diagnostic);
-    }
-    return CapturedCommandResult{std::get<std::string>(std::move(script)), 0};
+    return __real_alpm_pkg_vercmp(lhs, rhs);
 }

@@ -6,13 +6,13 @@ This document records components used by the current GPL-licensed Moguet develop
 
 ### libalpm
 
-- **Purpose:** Read-only access to installed Arch package metadata.
+- **Purpose:** Read-only package metadata access and Arch version comparisons, including AUR update checks.
 - **Relationship:** Direct API use through dynamic linking. Moguet explicitly links with `-lalpm`, and the built ELF records `libalpm.so.16` as a `DT_NEEDED` entry on the audited system.
 - **License:** `GPL-2.0-or-later`.
 - **Provider:** The Arch Linux `pacman` package.
 - **Bundled:** No. Moguet does not copy or distribute the libalpm source tree or library binary.
 
-Moguet conservatively treats the dynamically linked result as a GPL-covered combined work and licenses the current project under `GPL-3.0-or-later`. libalpm remains limited to read-only metadata in Moguet's architecture; `pacman` remains the owner of system package transactions. That transaction ownership boundary does not change the license classification of direct library linking.
+Moguet conservatively treats the dynamically linked result as a GPL-covered combined work and licenses the current project under `GPL-3.0-or-later`. Moguet uses libalpm for metadata queries and version comparisons. `pacman` remains the owner of system package transactions. That transaction ownership boundary does not change the license classification of direct library linking.
 
 Because no libalpm source or binary copy is included in the Moguet source or package, Moguet does not install a duplicate GPLv2 text as a third-party copy. The providing Arch package and [pacman upstream](https://gitlab.archlinux.org/pacman/pacman) remain the sources for the library itself and its notices. Moguet's applicable GPLv3 text is installed as `LICENSE`.
 
@@ -71,7 +71,7 @@ Every entry below is a separately installed program invoked through command-line
 | `pacman` | Repository queries and system package transactions; Arch `pacman` package | Separate process; not linked | No |
 | `pacman-conf` | Resolve pacman repository configuration and libalpm `RootDir`/`DBPath`; Arch `pacman` package | Separate process; not linked | No |
 | `makepkg` | Build and install source packages; Arch `pacman` package | Separate process; not linked | No |
-| `vercmp` | Compare Arch package versions; Arch `pacman` package | Separate process; not linked | No |
+| `vercmp` | Compare source build versions from `.SRCINFO`; Arch `pacman` package | Separate process; not linked | No |
 | `git` | Clone, inspect, fetch, diff, and update source repositories | Separate process; not linked | No |
 | `bsdtar` | Read repository metadata from pacman sync databases and exact package-archive members; Arch `libarchive` package | Separate process; not linked | No |
 | `sudo` | Enter the privilege boundary for privileged pacman operations | Separate process; not linked | No |

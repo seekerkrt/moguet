@@ -340,7 +340,10 @@ std::map<std::string, AurPackageInfo> foreign_info_many(
         const std::vector<std::string> expected = {
             "foreign-up-to-date", "foreign-non-aur"};
         if(package_names == expected) {
-            return {{"foreign-up-to-date", package_info("foreign-up-to-date")}};
+            auto info = package_info("foreign-up-to-date");
+            if(const auto* version = std::getenv("MOGUET_TEST_INSPECTION_FOREIGN_VERSION"))
+                info.Version = version;
+            return {{"foreign-up-to-date", info}};
         }
     } else if(scenario == "foreign-devel-requires-check") {
         const std::vector<std::string> expected = {

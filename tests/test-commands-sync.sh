@@ -28,6 +28,7 @@ require_exact_test_command makepkg "$repo_root/tests/stubs/makepkg"
 require_exact_test_command pacman "$repo_root/tests/stubs/commands-sync/pacman"
 require_exact_test_command sudo "$repo_root/tests/stubs/commands-sync/sudo"
 require_exact_test_command git "$repo_root/tests/stubs/git"
+require_exact_test_command vercmp "$repo_root/tests/stubs/vercmp"
 
 setup_case() {
     case_name=$1
@@ -97,6 +98,7 @@ setup_case() {
     unset MOGUET_TEST_SOURCE_PREFERENCE_EXTERNAL
     unset MOGUET_TEST_PACMAN_U_SUCCESS_LOG
     unset MOGUET_TEST_REPLACE_WORKSPACE_AFTER_PACMAN_U
+    unset MOGUET_TEST_ALPM_VERCMP_LOG
     unset MOGUET_TEST_ALPM_VERCMP_EXPECTED_LHS
     unset MOGUET_TEST_ALPM_VERCMP_EXPECTED_RHS
     unset MOGUET_TEST_ALPM_VERCMP_RESULT
@@ -123,7 +125,9 @@ write_repository_package() {
 }
 
 declare_system_update_version_guard_oracle() {
-    # The selected update is 0.9-1 installed, 1.0-1 RPC and actual artifact.
+    # An update (0.9-1) and a current package (1.0-1) share RPC version
+    # 1.0-1. The built artifact has the same version as the RPC response.
+    export MOGUET_TEST_ALPM_VERCMP_LOG=$command_log
     export MOGUET_TEST_ALPM_VERCMP_EXPECTED_LHS=1.0-1
     export MOGUET_TEST_ALPM_VERCMP_EXPECTED_RHS=0.9-1
     export MOGUET_TEST_ALPM_VERCMP_RESULT=1
@@ -1465,6 +1469,7 @@ for sync_operation in -Syu -Su; do
     for enabled in false true; do
         for dry in actual dry-run; do
             setup_case "devel-policy-$sync_operation-$enabled-$dry"
+            declare_system_update_version_guard_oracle
             printf 'schema_version = 1\n[updates]\ndevel = %s\n' "$enabled" > "$config_file"
             foreign_inventory=$case_dir/foreign-inventory.state
             printf 'system-current 1.0-1 explicit\n' > "$foreign_inventory"
@@ -1477,6 +1482,8 @@ for sync_operation in -Syu -Su; do
             else
                 run_status 0 --noedit --nodiff --noconfirm "$sync_operation" --dry-run
             fi
+            assert_event_count 1 "alpm-compare 1.0-1 1.0-1"
+            assert_event_prefix_absent '^vercmp '
             if [ "$enabled" = true ]; then
                 assert_contains 'tracking observation' "$command_log"
                 assert_contains 'requires check' "$output_file"
@@ -1497,6 +1504,7 @@ for sync_operation in -Syu -Su; do
 done
 
 setup_case system-aur-update-independent-requires-check-is-attention
+declare_system_update_version_guard_oracle
 foreign_inventory=$case_dir/foreign-inventory.state
 printf '%s\n' \
     'tree-sitter-cli-git 1.0-1 explicit' \
@@ -1529,12 +1537,12 @@ assert_not_contains "Loading custom build flags" "$output_file"
 # RequiresCheck(ProvenanceMissing), without suffix candidate evidence.
 for scenario in attention-only mixed-update; do
     setup_case "system-aur-update-authoritative-requires-check-$scenario"
+    declare_system_update_version_guard_oracle
     foreign_inventory=$case_dir/foreign-inventory.state
     printf '%s\n' 'system-current 1.0-1 explicit' > "$foreign_inventory"
     if [ "$scenario" = mixed-update ]; then
         printf '%s\n' 'system-update-a 0.9-1 explicit' >> "$foreign_inventory"
         printf 'system-update-a 0.9-1\n' > "$package_metadata_state"
-        declare_system_update_version_guard_oracle
     fi
     export MOGUET_TEST_FOREIGN_PACKAGE_INVENTORY_STATE_FILE=$foreign_inventory
     export MOGUET_TEST_PACKAGE_METADATA_EVENT_LOG=$command_log
@@ -1594,6 +1602,7 @@ assert_not_contains "The completed repository system upgrade was not rolled back
 assert_not_contains "Loading custom build flags" "$output_file"
 
 setup_case system-aur-update-required-requires-check-is-partial
+declare_system_update_version_guard_oracle
 foreign_inventory=$case_dir/foreign-inventory.state
 printf '%s\n' \
     'system-required-root 0.9-1 explicit' \
@@ -1613,6 +1622,7 @@ assert_contains "The completed repository system upgrade was not rolled back." "
 assert_not_contains "Warning: Requires check" "$output_file"
 
 setup_case system-aur-update-work-failure-is-partial
+declare_system_update_version_guard_oracle
 foreign_inventory=$case_dir/foreign-inventory.state
 printf 'system-update-a 0.9-1 explicit\n' > "$foreign_inventory"
 export MOGUET_TEST_FOREIGN_PACKAGE_INVENTORY_STATE_FILE=$foreign_inventory

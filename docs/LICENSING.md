@@ -46,7 +46,7 @@ Moguetへ取り込まれたproject-authored contributionは、Moguetの一部と
 
 jpacker v1.15.0で導入された、Arch Linux `pacman` packageが提供する`libalpm` APIへの直接dynamic linkをMoguetも継続しています。Arch package metadataは`libalpm`を含む`pacman`を`GPL-2.0-or-later`としており、GNU GPL FAQはGPL-covered libraryへlinkするprogramをcombined programとして扱う立場を示しています。
 
-このためMoguetは、linked combination全体をGPL-covered workとして扱う保守的なproject compliance policyを採用し、later-version optionとの互換性と将来の明確さを優先して`GPL-3.0-or-later`を選択します。libalpmをread-only metadataへ限定し、transactionを`pacman`へ任せるarchitecture上のowner分離は維持しますが、その責務分離とlibrary linkのlicense分類は別の話です。
+このためMoguetは、linked combination全体をGPL-covered workとして扱う保守的なproject compliance policyを採用し、later-version optionとの互換性と将来の明確さを優先して`GPL-3.0-or-later`を選択します。libalpmの利用をmetadataの読み取りとバージョン比較に限定し、transactionを`pacman`へ任せるarchitecture上のowner分離は維持しますが、その責務分離とlibrary linkのlicense分類は別の話です。
 
 GPLは商用利用を禁止するlicenseではありません。実行、調査、改変、originalまたはmodified copyの再配布を認めつつ、covered copyを配布する場合のsource提供、license・copyright noticeの保持、同じlicense上の権利の継承、追加制限の禁止などを定めます。正確な条件は必ずsource treeの[`LICENSE`](https://github.com/seekerkrt/moguet/blob/develop/LICENSE)、またはinstall済みの`${PREFIX}/share/licenses/moguet/LICENSE`にある正式全文で確認してください。
 

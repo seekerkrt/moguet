@@ -135,10 +135,10 @@ actual build/install; neither guarantees the safety of upstream code or packages
 - Run `moguet` as a normal user. It invokes `sudo pacman` only for operations
   that require a system package transaction; AUR source retrieval, review, and
   builds do not run as root.
-- `pacman` owns package transactions; Moguet's libalpm use is limited to
-  read-only package metadata and relationships. `makepkg` evaluates PKGBUILDs
-  and builds packages, and `git` retrieves AUR repositories. Moguet does not
-  reimplement those tools.
+- `pacman` owns package transactions. Moguet uses libalpm to read package
+  metadata and relationships and to compare versions for AUR update checks.
+  `makepkg` evaluates PKGBUILDs and builds packages, and `git` retrieves AUR
+  repositories. Moguet does not reimplement those tools.
 - `deps` and `plan` only inspect and present information. They do not clone,
   build, or install. `fetch` clones missing repositories or runs only
   `git fetch origin` for an existing clone; it does not pull, merge, reset,

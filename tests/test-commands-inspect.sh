@@ -63,7 +63,7 @@ extra'
     export MOGUET_TEST_PACMAN_CONF_REPOSITORY_LIST
     export MOGUET_TEST_PACMAN_EXIT_CODE=1
     export MOGUET_TEST_SUDO_EXIT_CODE=99
-    export MOGUET_TEST_VERCMP_OUTPUT=1
+    unset MOGUET_TEST_INSPECTION_FOREIGN_VERSION MOGUET_TEST_ALPM_VERCMP_LOG
     unset MOGUET_TEST_INSPECTION_SCENARIO
     unset MOGUET_TEST_INSPECTION_REPOSITORY_FAILURE_PACKAGES
     unset MOGUET_TEST_PACMAN_INSTALLED_PACKAGES
@@ -89,6 +89,7 @@ extra'
     unset MOGUET_TEST_ALPM_VERCMP_EXPECTED_LHS
     unset MOGUET_TEST_ALPM_VERCMP_EXPECTED_RHS
     unset MOGUET_TEST_ALPM_VERCMP_RESULT
+    unset MOGUET_TEST_ALPM_VERCMP_EXPECTED_LHS_2 MOGUET_TEST_ALPM_VERCMP_EXPECTED_RHS_2 MOGUET_TEST_ALPM_VERCMP_RESULT_2
 }
 
 expect_constrained_provider_version_match() {
@@ -414,13 +415,25 @@ assert_cache_root_absent() {
 }
 
 assert_no_foreign_update_mutation() {
+    assert_not_contains "vercmp " "$command_log"
     if grep -E '^(git|makepkg|sudo)( |$)' "$command_log" >/dev/null ||
        grep -E '^pacman( |$)' "$command_log" >/dev/null; then
         fail_case "foreign update query unexpectedly ran a forbidden command"
     fi
 }
 
+expect_foreign_versions() {
+    export MOGUET_TEST_ALPM_VERCMP_LOG=$command_log
+    export MOGUET_TEST_ALPM_VERCMP_EXPECTED_LHS=2.0-1
+    export MOGUET_TEST_ALPM_VERCMP_EXPECTED_RHS=1.0-1
+    export MOGUET_TEST_ALPM_VERCMP_RESULT=1
+    export MOGUET_TEST_ALPM_VERCMP_EXPECTED_LHS_2=2.0-1
+    export MOGUET_TEST_ALPM_VERCMP_EXPECTED_RHS_2=2.0-1
+    export MOGUET_TEST_ALPM_VERCMP_RESULT_2=0
+}
+
 set_foreign_inventory() {
+    expect_foreign_versions
     inventory_state=$case_dir/foreign-inventory.state
     printf '%s\n' "$1" > "$inventory_state"
     export MOGUET_TEST_FOREIGN_PACKAGE_INVENTORY_STATE_FILE=$inventory_state
@@ -433,6 +446,7 @@ set_empty_foreign_inventory() {
 }
 
 set_foreign_packages_101() {
+    expect_foreign_versions
     inventory_state=$case_dir/foreign-inventory.state
     : > "$inventory_state"
     expected_updates_file=$case_dir/expected-updates
@@ -1552,7 +1566,7 @@ assert_not_contains "Checking package" "$stdout_file"
 assert_no_foreign_update_mutation
 echo "  ok: empty foreign inventory returns success without AUR queries"
 
-# inventory failureは正常emptyへ落とさず、AUR RPCとvercmpを開始しない。
+# inventory failureは正常emptyへ落とさず、AUR RPCと版比較を開始しない。
 setup_case foreign-inventory-failure
 set_foreign_inventory 'foreign-never-queried 1.0-1 explicit'
 export MOGUET_TEST_PACKAGE_METADATA_INITIALIZE_FAILURE=1
@@ -1562,7 +1576,7 @@ assert_file_line_count 1 "$stdout_file"
 assert_file_line_count 1 "$stderr_file"
 assert_not_contains "No foreign packages found." "$stdout_file"
 assert_not_contains "aur " "$command_log"
-assert_not_contains "vercmp " "$command_log"
+assert_not_contains "alpm-compare " "$command_log"
 assert_not_contains "Checking package" "$stdout_file"
 assert_no_foreign_update_mutation
 echo "  ok: foreign inventory failure stops before AUR query"
@@ -1680,12 +1694,11 @@ setup_case foreign-classification
 export MOGUET_TEST_INSPECTION_SCENARIO=foreign-classification
 set_foreign_inventory 'foreign-up-to-date 2.0-1 dependency
 foreign-non-aur 1.0-1'
-export MOGUET_TEST_VERCMP_OUTPUT=0
 run_ok -Qua
 assert_exact_line_count 0 "pacman -Qm" "$command_log"
 assert_exact_line_count 1 "aur info-many 2 foreign-up-to-date foreign-non-aur" "$command_log"
 assert_not_contains "aur info-strict foreign-" "$command_log"
-assert_exact_line "vercmp 2.0-1 2.0-1" "$command_log"
+assert_exact_line_count 1 "alpm-compare 2.0-1 2.0-1" "$command_log"
 assert_not_contains "foreign-up-to-date 2.0-1 ->" "$stdout_file"
 assert_contains "Foreign package not found in AUR: foreign-non-aur" "$stdout_file"
 assert_file_line_count 4 "$stdout_file"
@@ -1701,7 +1714,6 @@ export MOGUET_TEST_INSPECTION_SCENARIO=foreign-devel-requires-check
 set_foreign_inventory 'split-cli 2.0-1 explicit
 split-child-git 2.0-1 dependency
 non-aur-git 2.0-1 explicit'
-export MOGUET_TEST_VERCMP_OUTPUT=0
 run_ok -Qua --devel
 assert_contains \
     "split-cli: devel package update status requires check (suffix candidate only: PackageBase split-suite-git; authoritative build provenance is unavailable)." \
@@ -1721,7 +1733,6 @@ for decision in different same requires-check unsupported unknown; do
     setup_case "foreign-authoritative-$decision"
     export MOGUET_TEST_INSPECTION_SCENARIO="foreign-authoritative-$decision"
     set_foreign_inventory 'observed-git 2.0-1 explicit'
-    export MOGUET_TEST_VERCMP_OUTPUT=0
     if [ "$decision" = unknown ]; then run_fail -Qua --devel; else run_ok -Qua --devel; fi
     assert_not_contains 'observed-git 2.0-1 ->' "$stdout_file"
     case $decision in
@@ -1740,7 +1751,6 @@ for configured in missing false true; do
         setup_case "devel-policy-$configured-${cli#--}"
         export MOGUET_TEST_INSPECTION_SCENARIO=foreign-authoritative-different
         set_foreign_inventory 'observed-git 2.0-1 explicit'
-        export MOGUET_TEST_VERCMP_OUTPUT=0
         if [ "$configured" != missing ]; then
             mkdir -p "$XDG_CONFIG_HOME/moguet"
             printf 'schema_version = 1\n[updates]\ndevel = %s\n' "$configured" > "$XDG_CONFIG_HOME/moguet/config.toml"
@@ -1764,7 +1774,6 @@ done
 setup_case devel-off-version-update
 export MOGUET_TEST_INSPECTION_SCENARIO=foreign-authoritative-unknown
 set_foreign_inventory 'observed-git 1.0-1 explicit'
-export MOGUET_TEST_VERCMP_OUTPUT=1
 run_ok -Qua --no-devel
 assert_contains 'observed-git 1.0-1 -> 2.0-1' "$stdout_file"
 assert_not_contains 'tracking observation' "$command_log"
@@ -1774,7 +1783,6 @@ for operation in -Qau '-Qua observed-git' '-Qua --needed'; do
     setup_case "devel-config-delegated-$operation"
     export MOGUET_TEST_INSPECTION_SCENARIO=foreign-authoritative-different
     set_foreign_inventory 'observed-git 2.0-1 explicit'
-    export MOGUET_TEST_VERCMP_OUTPUT=0
     mkdir -p "$XDG_CONFIG_HOME/moguet"
     printf 'schema_version = 1\n[updates]\ndevel = true\n' > "$XDG_CONFIG_HOME/moguet/config.toml"
     # Intentional word splitting expresses the existing broad query grammar.
@@ -1784,28 +1792,21 @@ for operation in -Qau '-Qua observed-git' '-Qua --needed'; do
     assert_no_foreign_update_mutation
 done
 
-# vercmp parse failureはwarningを出し、fail-closedでupdateに分類しない。
-setup_case foreign-invalid-vercmp
-export MOGUET_TEST_INSPECTION_SCENARIO=foreign-classification
-set_foreign_inventory 'foreign-up-to-date 1.0-1 unknown
+# #547 / #714: an unavailable comparison stays recoverable, with no update arrow.
+for version in -h --help; do
+    setup_case "foreign-unavailable-$version"
+    export MOGUET_TEST_INSPECTION_SCENARIO=foreign-classification
+    export MOGUET_TEST_INSPECTION_FOREIGN_VERSION=$version
+    set_foreign_inventory 'foreign-up-to-date 1.0-1 unknown
 foreign-non-aur 1.0-1'
-export MOGUET_TEST_VERCMP_OUTPUT=invalid
-run_ok -Qua
-assert_exact_line "vercmp 2.0-1 1.0-1" "$command_log"
-assert_contains "Failed to compare versions: 1.0-1 -> 2.0-1" "$stdout_file"
-assert_not_contains "foreign-up-to-date 1.0-1 ->" "$stdout_file"
-assert_contains "Foreign package not found in AUR: foreign-non-aur" "$stdout_file"
-assert_no_foreign_update_mutation
-echo "  ok: foreign version parse failure remains fail-closed"
-
-# Issue #547: numeric stdout cannot override subprocess failure; -Qua stays recoverable.
-export MOGUET_TEST_VERCMP_OUTPUT=1
-export MOGUET_TEST_VERCMP_EXIT_CODE=7
-run_ok -Qua
-assert_contains "Failed to compare versions: 1.0-1 -> 2.0-1" "$stdout_file"
-assert_not_contains "foreign-up-to-date 1.0-1 ->" "$stdout_file"
-assert_no_foreign_update_mutation
-unset MOGUET_TEST_VERCMP_EXIT_CODE
+    run_ok -Qua
+    assert_not_contains "alpm-compare " "$command_log"
+    assert_contains "Failed to compare versions: 1.0-1 -> $version" "$stdout_file"
+    assert_not_contains "foreign-up-to-date 1.0-1 ->" "$stdout_file"
+    assert_contains "Foreign package not found in AUR: foreign-non-aur" "$stdout_file"
+    assert_no_foreign_update_mutation
+done
+echo "  ok: unavailable foreign version comparison remains fail-closed"
 
 # Issue #353 Slice 5: typed relation results are localized only at
 # presentation time and retain the same readiness authority.
@@ -1849,7 +1850,6 @@ export MOGUET_TEST_INSPECTION_SCENARIO=foreign-devel-requires-check
 set_foreign_inventory 'split-cli 2.0-1 explicit
 split-child-git 2.0-1 dependency
 non-aur-git 2.0-1 explicit'
-export MOGUET_TEST_VERCMP_OUTPUT=0
 LOCPATH=$locale_root \
 LANG=en_US.UTF-8 \
 LC_ALL=en_US.UTF-8 \
