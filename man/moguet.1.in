@@ -1240,6 +1240,15 @@ It does not use
 .B --noconfirm
 to cross such a guard.
 .
+.PP
+Each AUR RPC request has 10 seconds to connect and 30 seconds in total,
+including connection time. Even a response that keeps arriving slowly can
+time out. An update check marks the affected batch as unavailable and
+continues with later batches. Multiple requests can take more than 30 seconds
+altogether. Press
+.B Ctrl+C
+to interrupt the wait.
+.
 .SS "INTERACTIVE CONFIRMATION"
 Moguet-owned boolean prompts use
 .B [Y/n]

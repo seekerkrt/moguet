@@ -123,6 +123,10 @@ AUR publicationは別の判断として残します。packageは`jpacker` comman
   確認できた場合だけAURへfallbackし、取得失敗targetをdiagnostic付きで除外して独立targetを
   続行します。`revert`は対象ごとのmetadata確認をpreference削除前に行い、失敗targetの
   preferenceを保持し、成功したrepository targetを既存のgrouped reinstallへ渡します。
+- AUR RPCの接続期限は10秒、接続時間を含む1要求全体の期限は30秒です。
+  低速で受信が続いていても期限を超えると通信に失敗します。更新確認では、
+  そのバッチを取得不能として後続のバッチを照会します。複数の要求を送る操作は
+  合計で30秒を超えることがあります。応答待ちは `Ctrl+C` で中断できます。
 - AUR infoはinstalled stateを取得できない場合、`no`ではなく取得不能表示とwarningを出します。
   Auto searchの`[installed]`は成功したforeign inventoryへの所属だけで付け、取得不能時は
   warningとともにannotationを省略します。これらのoptional表示だけではsearch / infoの

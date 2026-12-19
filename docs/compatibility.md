@@ -878,6 +878,8 @@ RepoOnly `-Syu --repo`ではcompatible pacman pass-throughの一部としてrepo
 
 ## Exit code、partial completion、failure
 
+- AUR RPCの接続期限は10秒、接続時間を含む1要求全体の期限は30秒。低速でも受信が続いている応答が期限を超えた場合は通信失敗とし、受信途中の本文は使わない。検索語、バッチ、個別確認などで複数回要求する操作は合計30秒を超え得る。端末で応答待ちを中断するには `Ctrl+C` を使う。
+- AUR更新照会で通信に失敗したバッチは全件を取得不能として扱い、後続バッチの照会を続ける。取得不能のパッケージは版比較・更新の対象にしない。正常な全件空の場合だけ個別確認し、その途中で通信に失敗した場合も同じバッチの途中結果を破棄する。正常な部分応答を補う追加照会は行わず、応答の構造・意味の違反では照会を停止する。
 - pacmanへ直接委譲したcommandはpacmanの終了codeを返す。
 - AURの単一package infoはquery failureと正常応答による不存在を区別する。transport / configuration / HTTP / 空応答 / parse / RPC errorはcallerへ例外として伝え、`-Si`のAurOnly / Autoやsource buildでpackage not foundへ変換しない。不存在とfailureはいずれも既存のnon-zero終了を維持する。`info_strict`の追加envelope検証とsearchのmatch policyは変更しない。
 - exact target-less Auto `-Syu`はrepository + normal AUR aggregateのtyped resultを使い、complete successは0とする。independent devel `RequiresCheck`だけはwarning / attention付きsuccessを許すが、repository failure、required `RequiresCheck`を含むrepository完了後のAUR blocker / failure、inconsistent resultはnon-zeroとする。
