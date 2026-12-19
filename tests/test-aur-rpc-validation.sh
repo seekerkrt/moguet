@@ -737,6 +737,7 @@ set_foreign_inventory 'multi-present 1.0-1
 multi-missing 1.0-1'
 run_ok -Qua
 assert_contains "Foreign package not found in AUR: multi-missing" "$output_file"
+assert_not_contains "AUR metadata unavailable for foreign package:" "$output_file"
 assert_request_count 1
 assert_no_mutation_commands
 assert_no_pacman_command
@@ -751,6 +752,10 @@ unset MOGUET_TEST_AUR_RPC_ENCODE_FAILURE_PACKAGE
 assert_contains \
     "Failed to fetch AUR info: Failed to encode AUR package name: arrays-null" \
     "$output_file"
+assert_not_contains "Foreign package not found in AUR:" "$output_file"
+for package in valid-minimal arrays-null arrays-empty; do
+    assert_contains "AUR metadata unavailable for foreign package: $package" "$output_file"
+done
 assert_request_count 0
 assert_no_version_comparison
 assert_no_mutation_commands

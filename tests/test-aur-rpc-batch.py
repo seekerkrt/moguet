@@ -131,6 +131,17 @@ class BatchTest(unittest.TestCase):
                 self.assertNotIn(FALLBACK, out)
                 self.assertEqual([line for line in out.splitlines() if " -> " in line], [TAIL_UPDATE])
 
+    def test_unavailable_then_update_and_confirmed_absence(self):
+        tail = TAIL + ["missing"]
+        exchanges = [(BATCH, reply(status=503)), (tail, reply(TAIL))]
+        out, err = self.check_cli(BATCH + tail, exchanges, ["3.0-1"], 1, "-Qua")
+        self.assertEqual(err.count(FETCH_ERROR), 1)
+        self.assertNotIn("Warning:", err)
+        rows = [line.partition("Warning: ")[2] if "Warning: " in line else line
+                for line in out.splitlines() if "Warning: " in line or " -> " in line]
+        self.assertEqual(rows, [f"AUR metadata unavailable for foreign package: {name}" for name in BATCH]
+                         + [TAIL_UPDATE, "Foreign package not found in AUR: missing"])
+
     def test_invalid_response_stops_entire_query(self):
         cases = {
             "json": reply(body="{"),

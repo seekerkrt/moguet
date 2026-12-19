@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Moguet 2.13.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-04 11:18+0900\n"
+"POT-Creation-Date: 2026-12-19 17:41+0900\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3424,6 +3424,11 @@ msgstr ""
 
 #, c++-format
 msgid "Foreign package not found in {}: {}"
+msgstr ""
+
+#. TRANSLATORS: The placeholders are the AUR project identity and an installed package name.
+#, c++-format
+msgid "{} metadata unavailable for foreign package: {}"
 msgstr ""
 
 #, c++-format

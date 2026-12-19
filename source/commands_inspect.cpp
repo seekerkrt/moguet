@@ -1693,11 +1693,15 @@ int cmd_query_foreign_updates(PresentationDetail detail, AurUpdateQueryPolicy po
 
         switch(project_aur_update_effective_state(entry)) {
             case AurUpdateEffectiveState::NonAurForeign:
-            case AurUpdateEffectiveState::MetadataUnavailable:
-                // POLICY(#266): failed batchも従来のnot-found warningを維持するが、
-                // pure modelではconfirmed absenceとquery failureを同一視しない。
                 Logger::warn(localization::format_translated_message(
                     "Foreign package not found in {}: {}",
+                    "AUR", entry.installed_name));
+                break;
+            case AurUpdateEffectiveState::MetadataUnavailable:
+                // POLICY(#266, #706): batchの取得失敗と、確認済みの不存在を個別警告でも区別する。
+                Logger::warn(localization::format_translated_message(
+                    // TRANSLATORS: The placeholders are the AUR project identity and an installed package name.
+                    "{} metadata unavailable for foreign package: {}",
                     "AUR", entry.installed_name));
                 break;
             case AurUpdateEffectiveState::UpdateAvailable:

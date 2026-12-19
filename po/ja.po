@@ -3418,6 +3418,11 @@ msgstr "パッケージを確認中 {}/{}: {}"
 msgid "Foreign package not found in {}: {}"
 msgstr "{}に外部パッケージが見つかりません: {}"
 
+#. TRANSLATORS: The placeholders are the AUR project identity and an installed package name.
+#, c++-format
+msgid "{} metadata unavailable for foreign package: {}"
+msgstr "外部パッケージ {1} の {0} メタデータを取得できませんでした"
+
 #, c++-format
 msgid "Failed to compare versions: {} -> {}"
 msgstr "バージョンを比較できませんでした: {} -> {}"

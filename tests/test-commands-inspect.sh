@@ -1623,9 +1623,16 @@ if grep -E '^aur info(-strict)? ' "$command_log" >/dev/null; then
     fail_case "ordinary batch failure unexpectedly entered per-package fallback"
 fi
 assert_not_contains "Checking package" "$stdout_file"
-assert_contains "Foreign package not found in AUR: foreign-001" "$stdout_file"
-assert_before "Foreign package not found in AUR: foreign-001" "foreign-101 1.0-1 -> 2.0-1" "$stdout_file"
-assert_exact_line "foreign-101 1.0-1 -> 2.0-1" "$stdout_file"
+assert_details_parity fail -Qua
+assert_contains "Checking package 1/101: foreign-001" "$stdout_file"
+assert_not_contains "AUR metadata unavailable for foreign package:" "$stderr_file"
+for output in "$case_dir/normal.stdout" "$stdout_file"; do
+    assert_contains_count 100 "AUR metadata unavailable for foreign package:" "$output"
+    assert_not_contains "Foreign package not found in AUR:" "$output"
+    assert_before "AUR metadata unavailable for foreign package: foreign-001" "foreign-101 1.0-1 -> 2.0-1" "$output"
+    assert_exact_line "foreign-101 1.0-1 -> 2.0-1" "$output"
+done
+assert_no_foreign_update_mutation
 echo "  ok: foreign ordinary batch failure continues with aggregate failure"
 
 # schema/semantic response errorはordinary failureとして握らず、後続batchへ進めない。
@@ -1807,6 +1814,36 @@ command -v localedef >/dev/null 2>&1 ||
 locale_root=$tmp_dir/locale
 mkdir -p "$locale_root"
 localedef --no-archive -i en_US -f UTF-8 "$locale_root/en_US.UTF-8"
+(
+    export LOCPATH=$locale_root LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 LANGUAGE=ja
+    setup_case foreign-ordinary-failure-ja
+    export MOGUET_TEST_INSPECTION_SCENARIO=foreign-ordinary-failure
+    set_foreign_packages_101
+    run_fail -Qua
+    assert_details_parity fail -Qua
+    assert_contains "AUR 情報を取得できませんでした: ordinary batch failure" "$stderr_file"
+    assert_not_contains "AUR メタデータを取得できませんでした" "$stderr_file"
+    assert_contains "パッケージを確認中 1/101: foreign-001" "$stdout_file"
+    for output in "$case_dir/normal.stdout" "$stdout_file"; do
+        assert_contains_count 100 "AUR メタデータを取得できませんでした" "$output"
+        assert_not_contains "AURに外部パッケージが見つかりません" "$output"
+        assert_before "外部パッケージ foreign-100 の AUR メタデータを取得できませんでした" "foreign-101 1.0-1 -> 2.0-1" "$output"
+    done
+    assert_no_foreign_update_mutation
+
+    setup_case foreign-absence-ja
+    export MOGUET_TEST_INSPECTION_SCENARIO=foreign-order
+    set_foreign_inventory 'foreign-order-z 1.0-1
+foreign-order-missing 1.0-1
+foreign-order-a 1.0-1'
+    run_ok -Qua
+    assert_details_parity ok -Qua
+    for output in "$case_dir/normal.stdout" "$stdout_file"; do
+        assert_not_contains "AUR メタデータを取得できませんでした" "$output"
+        assert_before "AURに外部パッケージが見つかりません: foreign-order-missing" "foreign-order-a 1.0-1 -> 2.0-1" "$output"
+    done
+    assert_no_foreign_update_mutation
+)
 setup_case foreign-devel-requires-check-ja
 export MOGUET_TEST_INSPECTION_SCENARIO=foreign-devel-requires-check
 set_foreign_inventory 'split-cli 2.0-1 explicit
