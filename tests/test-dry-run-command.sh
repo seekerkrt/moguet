@@ -166,12 +166,19 @@ setup_case() {
     unset MOGUET_TEST_REPOSITORY_METADATA_STATE_FILE
     unset MOGUET_TEST_MAKEPKG_PRINTSRCINFO_EXIT_CODE
     unset MOGUET_TEST_MAKEPKG_SRCINFO_OUTPUT_FILE
-    unset MOGUET_TEST_VERCMP_OUTPUT
+    unset MOGUET_TEST_ALPM_VERCMP_EXPECTED_LHS MOGUET_TEST_ALPM_VERCMP_EXPECTED_RHS MOGUET_TEST_ALPM_VERCMP_RESULT
+    unset MOGUET_TEST_ALPM_VERCMP_EXPECTED_LHS_2 MOGUET_TEST_ALPM_VERCMP_EXPECTED_RHS_2 MOGUET_TEST_ALPM_VERCMP_RESULT_2
     unset MOGUET_TEST_INSPECTION_SCENARIO
     unset PKGDEST
 }
 
 set_foreign_inventory() {
+    export MOGUET_TEST_ALPM_VERCMP_EXPECTED_LHS=1.0-1
+    export MOGUET_TEST_ALPM_VERCMP_EXPECTED_RHS=0.9-1
+    export MOGUET_TEST_ALPM_VERCMP_RESULT=1
+    export MOGUET_TEST_ALPM_VERCMP_EXPECTED_LHS_2=1.0-1
+    export MOGUET_TEST_ALPM_VERCMP_EXPECTED_RHS_2=1.0-1
+    export MOGUET_TEST_ALPM_VERCMP_RESULT_2=0
     inventory_state=$case_dir/foreign-inventory.state
     printf '%s\n' "$1" > "$inventory_state"
     MOGUET_TEST_FOREIGN_PACKAGE_INVENTORY_STATE_FILE=$inventory_state
@@ -305,8 +312,6 @@ assert_read_only_commands() {
             'pacman-conf --repo-list'|\
             'pacman -Si clean-root'|\
             'pacman -Qm'|\
-            'vercmp 1.0-1 0.9-1'|\
-            'vercmp 1.0-1 1.0-1'|\
             'alpm initialize'|\
             'alpm sync-register core'|\
             'alpm sync-valid core'|\
@@ -497,9 +502,8 @@ run_supported \
 for sync_operation in -Syu -Su; do
     setup_case "sync-system-aur-update-$sync_operation"
     set_foreign_inventory 'clean-root 0.9-1 explicit'
-    MOGUET_TEST_VERCMP_OUTPUT=1
     MOGUET_TEST_PACKAGE_METADATA_EVENT_LOG=$command_log
-    export MOGUET_TEST_VERCMP_OUTPUT MOGUET_TEST_PACKAGE_METADATA_EVENT_LOG
+    export MOGUET_TEST_PACKAGE_METADATA_EVENT_LOG
     : > "$command_log"
     start_mutation_sentinel
     if (cd "$case_work_dir" &&
@@ -531,9 +535,8 @@ for sync_operation in -Syu -Su; do
 
     setup_case "sync-system-aur-no-updates-not-whole-noop-$sync_operation"
     set_foreign_inventory 'clean-root 1.0-1 explicit'
-    MOGUET_TEST_VERCMP_OUTPUT=0
     MOGUET_TEST_PACKAGE_METADATA_EVENT_LOG=$command_log
-    export MOGUET_TEST_VERCMP_OUTPUT MOGUET_TEST_PACKAGE_METADATA_EVENT_LOG
+    export MOGUET_TEST_PACKAGE_METADATA_EVENT_LOG
     : > "$command_log"
     start_mutation_sentinel
     if (cd "$case_work_dir" &&
@@ -901,8 +904,6 @@ assert_read_only_commands
 # only and does not initialize persistent logging.
 setup_case upgrade-aur-current-noop
 set_foreign_inventory 'clean-root 1.0-1 explicit'
-MOGUET_TEST_VERCMP_OUTPUT=0
-export MOGUET_TEST_VERCMP_OUTPUT
 : > "$command_log"
 start_mutation_sentinel
 if (cd "$case_work_dir" &&
@@ -932,8 +933,6 @@ assert_read_only_commands
 # pre-log diagnostics must follow Started in both console and persistent log.
 setup_case upgrade-aur-normal-executable-log
 set_foreign_inventory 'clean-root 0.9-1 explicit'
-MOGUET_TEST_VERCMP_OUTPUT=1
-export MOGUET_TEST_VERCMP_OUTPUT
 : > "$command_log"
 if (cd "$case_work_dir" &&
         "$repository_test_binary" --noedit --nodiff --noconfirm upgrade-aur) \
@@ -988,8 +987,6 @@ fi
 # not turn RequiresCheck into a rebuild approval.
 setup_case upgrade-aur-devel-requires-check
 set_foreign_inventory 'foo-git 1.0-1 explicit'
-MOGUET_TEST_VERCMP_OUTPUT=0
-export MOGUET_TEST_VERCMP_OUTPUT
 : > "$command_log"
 start_mutation_sentinel
 if (cd "$case_work_dir" &&
@@ -1032,8 +1029,6 @@ assert_read_only_commands
 
 setup_case dry-run-upgrade-aur-devel-requires-check
 set_foreign_inventory 'foo-git 1.0-1 explicit'
-MOGUET_TEST_VERCMP_OUTPUT=0
-export MOGUET_TEST_VERCMP_OUTPUT
 : > "$command_log"
 start_mutation_sentinel
 if (cd "$case_work_dir" &&
@@ -1065,8 +1060,6 @@ assert_read_only_commands
 
 setup_case dry-run-upgrade-all-devel-requires-check
 set_foreign_inventory 'foo-git 1.0-1 explicit'
-MOGUET_TEST_VERCMP_OUTPUT=0
-export MOGUET_TEST_VERCMP_OUTPUT
 : > "$command_log"
 start_mutation_sentinel
 if (cd "$case_work_dir" &&
@@ -1101,9 +1094,8 @@ for route in -Syu upgrade-aur upgrade-all; do
         for policy in --devel --no-devel; do
             setup_case "tracking-projection-$route-$decision-$policy"
             set_foreign_inventory 'foo-git 1.0-1 explicit'
-            MOGUET_TEST_VERCMP_OUTPUT=0
             MOGUET_TEST_INSPECTION_SCENARIO=foreign-authoritative-$decision
-            export MOGUET_TEST_VERCMP_OUTPUT MOGUET_TEST_INSPECTION_SCENARIO
+            export MOGUET_TEST_INSPECTION_SCENARIO
             : > "$command_log"
             start_mutation_sentinel
             if (cd "$case_work_dir" && "$repository_test_binary" "$policy" --details --dry-run "$route") \
@@ -1159,8 +1151,6 @@ for route in '-Syu' '-Su' 'upgrade-aur' 'upgrade-all' '-S --aur clean-root'; do
     setup_case "compact-$route"
     set_foreign_inventory 'clean-root 1.0-1 explicit
 non-aur-package 1.0-1 explicit'
-    MOGUET_TEST_VERCMP_OUTPUT=0
-    export MOGUET_TEST_VERCMP_OUTPUT
     : > "$command_log"
     start_mutation_sentinel
     (cd "$case_work_dir" && "$repository_test_binary" $devel_option --dry-run $route) \
@@ -1196,8 +1186,6 @@ done
 setup_case compact-foreign-query
 set_foreign_inventory 'clean-root 1.0-1 explicit
 non-aur-package 1.0-1 explicit'
-MOGUET_TEST_VERCMP_OUTPUT=0
-export MOGUET_TEST_VERCMP_OUTPUT
 : > "$command_log"
 (cd "$case_work_dir" && "$repository_test_binary" -Qua) > "$output_file" 2>&1
 if grep -F 'Checking package' "$output_file" >/dev/null; then

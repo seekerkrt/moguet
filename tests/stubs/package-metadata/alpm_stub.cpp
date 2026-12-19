@@ -2215,6 +2215,13 @@ alpm_pkgreason_t alpm_pkg_get_reason(alpm_pkg_t* package) {
 }
 
 int alpm_pkg_vercmp(const char* lhs, const char* rhs) {
+    // Observation never authorizes a comparison. Keep the exact fixture
+    // oracles below (including the independent artifact guards).
+    if(const auto* path = std::getenv("MOGUET_TEST_ALPM_VERCMP_LOG")) {
+        std::ofstream log(path, std::ios::app);
+        if(!lhs || !rhs || !(log << "alpm-compare " << lhs << ' ' << rhs << std::endl))
+            std::abort();
+    }
     if(!g_version_comparisons.empty()) {
         const auto expected = std::move(g_version_comparisons.front());
         g_version_comparisons.pop_front();

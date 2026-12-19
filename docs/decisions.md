@@ -65,7 +65,7 @@ Moguetは、既存componentが所有するpackage-management機能の不完全�
 * source repository の取得と更新は git へ任せる。
 * Moguet は、orchestration、source-build policy、execution order、安全境界、diagnostic、および user intent の保全を所有する。
 
-重要: 現在採用している libalpm の scope は read-only package metadata に限る。Moguet は libalpm transaction を開始、準備、commit せず、system package transaction の owner は引き続き pacman である。metadata の authority を libalpm へ寄せることは、transaction ownership の移行を意味しない。
+重要: 現在採用している libalpm の scope は package metadata の読み取りとバージョン比較に限る。Moguet は libalpm transaction を開始、準備、commit せず、system package transaction の owner は引き続き pacman である。metadata の authority を libalpm へ寄せることは、transaction ownership の移行を意味しない。
 
 <a id="decision-5"></a>
 
@@ -90,7 +90,7 @@ user intent は、command 名、指定された target と option、元 tool の
 
 | Component | 所有する責務 |
 | --- | --- |
-| libalpm | 対応範囲内の authoritative な Arch package metadata と package relationships。現在は read-only metadata に限り、transaction は所有しない |
+| libalpm | 対応範囲内の authoritative な Arch package metadata と package relationships。metadata の読み取りとバージョン比較に限り、transaction は所有しない |
 | pacman | system package transactionsと検証済みsource artifactのinstall transactions |
 | makepkg | source package artifactsのbuild |
 | git | source repository retrieval と update |
@@ -209,7 +209,7 @@ Moguet must not accumulate incomplete reimplementations of package-management ca
 * Source repository retrieval and updates remain delegated to git.
 * Moguet owns orchestration, source-build policy, execution order, safety boundaries, diagnostics, and preservation of user intent.
 
-Important: the currently adopted libalpm scope is limited to read-only package metadata. Moguet does not initiate, prepare, or commit libalpm transactions; pacman remains the owner of system package transactions. Treating libalpm as the metadata authority does not transfer transaction ownership to libalpm.
+Important: the currently adopted libalpm scope is limited to reading package metadata and comparing versions. Moguet does not initiate, prepare, or commit libalpm transactions; pacman remains the owner of system package transactions. Treating libalpm as the metadata authority does not transfer transaction ownership to libalpm.
 
 <a id="decision-5-en"></a>
 
@@ -234,7 +234,7 @@ User intent is inferred from the command name, explicit targets and options, con
 
 | Component | Owned responsibility |
 | --- | --- |
-| libalpm | Authoritative Arch package metadata and package relationships where supported. Its current scope is read-only metadata; it does not own transactions |
+| libalpm | Authoritative Arch package metadata and package relationships where supported. Its scope covers metadata queries and version comparisons. It does not own transactions |
 | pacman | System package transactions and validated source-artifact installation transactions |
 | makepkg | Source package artifact builds |
 | git | Source repository retrieval and updates |

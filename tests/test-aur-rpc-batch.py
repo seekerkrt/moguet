@@ -47,7 +47,7 @@ class BatchHandler(Handler):
 
 
 class BatchTest(unittest.TestCase):
-    def check_cli(self, names, exchanges, comparisons, status, *args):
+    def check_cli(self, names, exchanges, comparisons, status, *args, interactive=False):
         with tempfile.TemporaryDirectory() as tmp, HTTPServer(("127.0.0.1", 0), BatchHandler) as server:
             directory = Path(tmp)
             env = dict(LANG="C", LC_ALL="C", PATH=f"{ROOT}/tests/stubs:/usr/bin:/bin",
@@ -55,7 +55,13 @@ class BatchTest(unittest.TestCase):
                        MOGUET_TEST_AUR_RPC_BASE_URL=f"http://127.0.0.1:{server.server_port}/rpc/",
                        MOGUET_TEST_PACMAN_CONF_REPOSITORY_LIST="core",
                        MOGUET_TEST_PACMAN_EXIT_CODE="1", MOGUET_TEST_SUDO_EXIT_CODE="99",
-                       MOGUET_TEST_VERCMP_OUTPUT="1")
+                       MOGUET_TEST_VERCMP_OUTPUT="invalid", MOGUET_TEST_VERCMP_EXIT_CODE="7",
+                       MOGUET_TEST_ALPM_VERCMP_EXPECTED_LHS="2.0-1",
+                       MOGUET_TEST_ALPM_VERCMP_EXPECTED_RHS="1.0-1",
+                       MOGUET_TEST_ALPM_VERCMP_RESULT="1",
+                       MOGUET_TEST_ALPM_VERCMP_EXPECTED_LHS_2="3.0-1",
+                       MOGUET_TEST_ALPM_VERCMP_EXPECTED_RHS_2="1.0-1",
+                       MOGUET_TEST_ALPM_VERCMP_RESULT_2="1")
             for command in ("git", "sudo", "pacman", "pacman-conf", "makepkg", "vercmp"):
                 stub = ROOT / "tests/stubs" / command
                 self.assertFalse(stub.is_symlink())
@@ -70,22 +76,26 @@ class BatchTest(unittest.TestCase):
             commands.touch()
             env["MOGUET_TEST_FOREIGN_PACKAGE_INVENTORY_STATE_FILE"] = str(inventory)
             env["MOGUET_TEST_COMMAND_LOG"] = str(commands)
+            env["MOGUET_TEST_ALPM_VERCMP_LOG"] = str(commands)
             server.requests = []
             server.replies = [response for _, response in exchanges]
             worker = threading.Thread(target=server.serve_forever, args=(0.01,))
             worker.start()
+            command = [BINARY, *args]
+            if interactive:
+                command = [sys.executable, ROOT / "tests/run-with-pty.py", "--", *command]
             try:
-                result = subprocess.run([BINARY, *args], cwd=tmp, env=env, input="",
+                result = subprocess.run(command, cwd=tmp, env=env, input="y\n" if interactive else "",
                                         text=True, capture_output=True, timeout=30)
             finally:
                 server.shutdown()
                 worker.join()
             log = commands.read_text().splitlines()
-            self.assertFalse([line for line in log if line.split()[0] in ("git", "sudo", "pacman", "makepkg")])
+            self.assertFalse([line for line in log if line.split()[0] in ("git", "sudo", "pacman", "makepkg", "vercmp")])
             expected = [{"v": ["5"], "type": ["info"], "arg[]": batch} for batch, _ in exchanges]
             self.assertEqual(server.requests, expected)
-            self.assertEqual([line for line in log if line.startswith("vercmp ")],
-                             [f"vercmp {version} 1.0-1" for version in comparisons])
+            self.assertEqual([line for line in log if line.startswith("alpm-compare ")],
+                             [f"alpm-compare {version} 1.0-1" for version in comparisons])
             self.assertEqual(result.returncode, status, result.stdout + result.stderr)
             return result.stdout, result.stderr
 
@@ -101,6 +111,27 @@ class BatchTest(unittest.TestCase):
                 self.assertEqual([line.split()[0] for line in out.splitlines() if " -> " in line], names)
                 self.assertNotIn(FALLBACK, out)
                 self.assertEqual(err, "")
+
+    def test_inventory_order_and_unavailable_comparison(self):
+        names = ["zeta", "missing", "held-git", "alpha"]
+        rows = [{"Name": name, "PackageBase": name, "Version": version}
+                for name, version in [("alpha", "2.0-1"), ("held-git", "--help"), ("zeta", "3.0-1")]]
+        for policy in ("--devel", "--no-devel"):
+            out, _ = self.check_cli(names, [(names, (rows, 200, None, None))],
+                                    ["3.0-1", "2.0-1"], 0, "-Qua", policy)
+            self.assertIn("Failed to compare versions: 1.0-1 -> --help", out)
+            self.assertNotIn("held-git 1.0-1 ->", out)
+            self.assertIn("Foreign package not found in AUR: missing", out)
+            held = ["held-git"]
+            for options, interactive in [(("--noconfirm",), False), (("--dry-run",), False),
+                                         ((), False), ((), True)]:
+                out, err = self.check_cli(held, [(held, ([rows[1]], 200, None, None))],
+                                          [], 1, "upgrade-aur", policy, *options, interactive=interactive)
+                self.assertIn("version comparison unavailable", out + err)
+                self.assertNotIn("held-git 1.0-1 ->", out)
+                if "--dry-run" in options:
+                    self.assertIn("Status: Blocked", out)
+                    self.assertIn("Build units: 0; required artifacts: 0; transaction intents: 0", out)
 
     def test_only_valid_empty_batch_falls_back(self):
         names = ["zeta", "alpha"]
@@ -151,6 +182,14 @@ class BatchTest(unittest.TestCase):
             "invalid entry": reply(override={"set": {"results": [None], "resultcount": 1}}),
             "rpc empty": reply(override={"set": {"type": "error", "error": "limit"}}),
         }
+        # These fail before the comparison boundary, even after a valid batch.
+        for version in ("", "1\x00x"):
+            rows = [{"Name": TAIL[0], "PackageBase": TAIL[0], "Version": version}]
+            _, err = self.check_cli(BATCH + TAIL, [(BATCH, reply(BATCH)), (TAIL, (rows, 200, None, None))],
+                                    [], 1, "-Qua")
+            self.assertIn("field Version", err)
+            self.assertNotIn(FETCH_ERROR, err)
+
         for key in ("error-string", "error-null", "version-unsupported", "type-wrong",
                     "resultcount-missing", "resultcount-string", "resultcount-negative", "resultcount-mismatch"):
             cases[key] = reply(BATCH[:2], override=OVERRIDES["strict-" + key])

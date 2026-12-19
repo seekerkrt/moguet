@@ -113,8 +113,8 @@ AUR publicationは別の判断として残します。packageは`jpacker` comman
 
 - `moguet`は通常ユーザーで実行します。system package transactionが必要な操作だけ
   `sudo pacman`を呼び、AUR sourceの取得・review・buildをrootでは実行しません。
-- package transactionは`pacman`が所有し、Moguetのlibalpm利用はpackage metadataと
-  relationshipのread-only取得に限ります。PKGBUILDの評価とpackage buildは`makepkg`、
+- package transactionは`pacman`が所有し、Moguetはlibalpmでpackage metadataと
+  relationshipを読み取り、AUR更新確認の版を比較します。PKGBUILDの評価とpackage buildは`makepkg`、
   AUR repository取得は`git`が所有し、Moguetはこれらを再実装しません。
 - `deps`と`plan`は調査・表示だけを行い、clone、build、installしません。`fetch`は
   未取得repositoryをcloneし、既存cloneでは`git fetch origin`だけを実行します。

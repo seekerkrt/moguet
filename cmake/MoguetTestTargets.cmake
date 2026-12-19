@@ -999,6 +999,7 @@ moguet_add_cpp_test(
         source/srcinfo_source_metadata.cpp
         source/source_entry_parser.cpp
         source/local_package_metadata.cpp
+        source/dependency_constraint.cpp
         source/aur_update_query.cpp
         source/aur_update_plan.cpp
         source/shell_words.cpp
@@ -1575,6 +1576,7 @@ set(_moguet_recipe_acquisition_test_sources
     tests/invocation_owned_recipe_acquisition_test.cpp
     source/invocation_owned_recipe_acquisition.cpp
     source/aur_devel_update.cpp
+    source/dependency_constraint.cpp
     source/aur_update_query.cpp
     source/aur_update_plan.cpp
     source/package_metadata.cpp
@@ -2630,8 +2632,11 @@ moguet_add_cpp_test(
 
 moguet_add_cpp_test(
     aur-update-query-test
+    ALPM_COMPILE REAL_ALPM
+    LINK_OPTIONS LINKER:--wrap=alpm_pkg_vercmp
     SOURCES
         tests/aur_update_query_test.cpp
+        source/dependency_constraint.cpp
         source/aur_update_query.cpp
         tests/stubs/aur-devel-update/query_stub.cpp
         source/aur_update_plan.cpp
@@ -2640,7 +2645,6 @@ moguet_add_cpp_test(
         source/vcs_source_identity.cpp
         source/source_package_identity.cpp
         source/package_identifier.cpp
-        source/shell_words.cpp
         source/logging.cpp
     INCLUDE_DIRECTORIES "${_moguet_test_source_include_dir}"
 )
@@ -2933,6 +2937,7 @@ moguet_add_cpp_test(
         MOGUET_ENABLE_AUR_UPDATE_EXECUTION_PREPARATION_TEST_HOOKS
         MOGUET_ENABLE_AUR_UPDATE_EXECUTION_RUNNER_TEST_HOOKS
     INCLUDE_DIRECTORIES "${_moguet_test_source_include_dir}"
+    LINK_OPTIONS LINKER:--wrap=alpm_pkg_vercmp
     FORBIDDEN_SOURCES
         ${_moguet_filtered_aur_update_operation_forbidden_sources}
 )
@@ -3001,7 +3006,7 @@ moguet_add_cpp_test(
         MOGUET_ENABLE_SYSTEM_SOURCE_UPGRADE_TEST_HOOKS
     INCLUDE_DIRECTORIES "${_moguet_test_source_include_dir}"
     COMPILE_OPTIONS -ffunction-sections -fdata-sections
-    LINK_OPTIONS LINKER:--gc-sections
+    LINK_OPTIONS LINKER:--gc-sections LINKER:--wrap=alpm_pkg_vercmp
     FORBIDDEN_SOURCES ${_moguet_upgrade_all_operation_forbidden_sources}
 )
 
@@ -3772,8 +3777,8 @@ set(
     aur-update-execution-preflight-test=167eca6cef76a54712dd3281a015d38e406ae9fde1a264919d69b115a743cfd3
     aur-update-execution-runner-test=6d1b6fe458cc8deda8d86e0c7e2be424efe727653e062bf18b69f4a6dbae7ed8
     aur-update-operation-result-test=407614edbc98c79f1e66774eb04893c2c33cadfa1842e028c91397a07861dd25
-    filtered-aur-update-operation-test=5aef02c439fad10f1c97963481ebe5d08f0872ad4265fcf6ad0a068d1518cacd
-    upgrade-all-operation-test=fdee3dbd5a69f2567c6e5fb36439b4857e8235d4d5be6c9bf7dfc846e9514afa
+    filtered-aur-update-operation-test=221b9d12eaecd5edf976676091783dd9c420b3e6a9c054a9ea83b65b3adc55d2
+    upgrade-all-operation-test=5ac309acca9dcb8ea06c714fd3efd4d788cf79b887ae452510540375fe8ac335
     cli-diagnostic-model-test=be7b73f629178e693ceb89de4beb743d2d7fa435dc6f7000bebcca92e5e6c122
     runtime-cli-connection-test=5dd5934198dca33d1a21d138d962feafb817273a53c0e9334c9870b3ce8b37cf
     dependency-plan-model-test=f049c25bbb1b6441a805db2fb156432a6076c6e2c2db23f4127ebe1c22cc0734
