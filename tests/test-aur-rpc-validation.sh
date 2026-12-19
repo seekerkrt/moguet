@@ -714,7 +714,7 @@ assert_validation_error "search[query=\"search-invalid-query\"]"
 assert_contains "field Description expected string or null, got object" "$output_file"
 assert_command_log_empty
 
-python3 -B "$repo_root/tests/test-aur-rpc-batch.py" "$test_binary"
+python3 -B "$repo_root/tests/test-aur-rpc-batch.py" "$test_binary" "$envelope_test_binary"
 
 # info_manyはrequested setとのmappingとduplicateを厳格に確認する。
 setup_case multi-duplicate
