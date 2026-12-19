@@ -22,6 +22,7 @@
 namespace {
 #ifdef MOGUET_ENABLE_AUR_DEVEL_UPDATE_TEST_HOOKS
 std::optional<PacmanDatabasePaths> test_paths;
+AurDevelRefinementTestHooks refinement_hooks;
 #endif
 DevelPackageAssessment assess(const PackageBaseIdentity& base, const std::string& child,
                               const InstalledPackageStateSnapshot& inventory) {
@@ -45,6 +46,9 @@ DevelPackageAssessment assess(const PackageBaseIdentity& base, const std::string
         result.issue = DevelPackageAssessmentIssue::InvalidTarget;
         return result;
     }
+#ifdef MOGUET_ENABLE_AUR_DEVEL_UPDATE_TEST_HOOKS
+    if(refinement_hooks.target) refinement_hooks.target(target);
+#endif
     return assess_current_devel_package(target);
 }
 std::filesystem::path comparable_path(std::filesystem::path path) {
@@ -58,6 +62,9 @@ PacmanDatabasePaths configured_database_paths() {
     return resolve_pacman_database_paths();
 }
 AurDevelUpdateContextObservation observe_context() {
+#ifdef MOGUET_ENABLE_AUR_DEVEL_UPDATE_TEST_HOOKS
+    if(refinement_hooks.context) return refinement_hooks.context();
+#endif
     AurDevelUpdateContextObservation out;
     out.configured_paths = configured_database_paths();
     out.trusted_world = resolve_trusted_installed_database_world();
@@ -134,6 +141,9 @@ AurUpdateQueryResult query_registered_aur_devel_update(const PackageBaseIdentity
 }
 
 #ifdef MOGUET_ENABLE_AUR_DEVEL_UPDATE_TEST_HOOKS
+void set_aur_devel_refinement_test_hooks(AurDevelRefinementTestHooks hooks) {
+    refinement_hooks = std::move(hooks);
+}
 void set_aur_devel_update_database_paths_for_test(std::optional<PacmanDatabasePaths> paths) {
     test_paths = std::move(paths);
 }

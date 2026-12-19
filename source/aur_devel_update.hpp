@@ -20,6 +20,12 @@ AurUpdateQueryResult query_registered_aur_devel_update(const PackageBaseIdentity
                                                        AurUpdateQueryPolicy policy = AurUpdateQueryPolicy::TrackingEnabled);
 
 #ifdef MOGUET_ENABLE_AUR_DEVEL_UPDATE_TEST_HOOKS
+#include <functional>
+struct AurDevelRefinementTestHooks {
+    std::function<AurDevelUpdateContextObservation()> context;
+    std::function<void(const DevelPackageAssessmentTarget&)> target;
+};
+void set_aur_devel_refinement_test_hooks(AurDevelRefinementTestHooks hooks);
 void set_aur_devel_update_database_paths_for_test(std::optional<PacmanDatabasePaths> paths);
 #endif
 
