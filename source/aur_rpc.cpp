@@ -889,11 +889,11 @@ std::map<std::string, AurPackageInfo> AurClient::info_many(const std::vector<std
         curl_free(escaped);
     }
 
-    std::string response = get_url(url);
-    if(response.empty()) return results;
-
+    // Only a valid empty multiinfo response may trigger per-package fallback.
+    std::string response = get_url_strict(url);
     std::string context = "multiinfo";
-    std::vector<AurPackageInfo> aur_results = parse_aur_rpc_package_results(response, context);
+    std::vector<AurPackageInfo> aur_results = parse_strict_aur_rpc_package_results(
+        response, context, AUR_RPC_INFO_RESPONSE_TYPE);
     for(const auto& pkg_info : aur_results) {
         if(!requested_names.contains(pkg_info.Name)) {
             throw_aur_rpc_validation_error(

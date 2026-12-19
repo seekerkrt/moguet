@@ -8,11 +8,6 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 
-fixture_path = Path(sys.argv[1])
-port_path = Path(sys.argv[2])
-request_log_path = Path(sys.argv[3]) if len(sys.argv) >= 4 else None
-user_agent_log_path = Path(sys.argv[4]) if len(sys.argv) >= 5 else None
-fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
 info_sequence_group_counts = {}
 info_sequence_group_lock = threading.Lock()
 request_log_lock = threading.Lock()
@@ -104,6 +99,10 @@ class Handler(BaseHTTPRequestHandler):
             results = sequenced_results
         else:
             results = [packages[name] for name in names if name in packages]
+        self.send_rpc_response(response_type, results, response_status, response_override, body_override)
+
+    def send_rpc_response(self, response_type, results, response_status=200,
+                          response_override=None, body_override=None):
         response = {
             "version": 5,
             "type": response_type,
@@ -124,6 +123,12 @@ class Handler(BaseHTTPRequestHandler):
         return
 
 
-server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-port_path.write_text(str(server.server_port), encoding="utf-8")
-server.serve_forever()
+if __name__ == "__main__":
+    fixture_path = Path(sys.argv[1])
+    port_path = Path(sys.argv[2])
+    request_log_path = Path(sys.argv[3]) if len(sys.argv) >= 4 else None
+    user_agent_log_path = Path(sys.argv[4]) if len(sys.argv) >= 5 else None
+    fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    port_path.write_text(str(server.server_port), encoding="utf-8")
+    server.serve_forever()

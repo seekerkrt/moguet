@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Loopback RPC through the real update query and CLI, with fixture-only inventory."""
+
+from http.server import HTTPServer
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from urllib.parse import parse_qs, urlsplit
+
+from aur_rpc_fixture_server import Handler
+
+
+ROOT = Path(__file__).resolve().parent.parent
+OVERRIDES = json.loads((ROOT / "tests/fixtures/aur-rpc-validation.json").read_text())["info_response_overrides"]
+BATCH = [f"pkg-{i:03}" for i in range(100)]
+TAIL = ["next-pkg"]
+TAIL_UPDATE = "next-pkg 1.0-1 -> 3.0-1"
+FETCH_ERROR = "Failed to fetch AUR info:"
+FALLBACK = "Falling back to per-package checks"
+
+
+def reply(names=(), *, status=200, override=None, body=None):
+    results = [{"Name": name, "PackageBase": name,
+                "Version": "3.0-1" if name in TAIL else "2.0-1"} for name in names]
+    return results, status, override, body
+
+
+class BatchHandler(Handler):
+    def do_GET(self):
+        # A singleton batch and its fallback can have identical URLs.
+        index = len(self.server.requests)
+        self.server.requests.append(parse_qs(urlsplit(self.path).query))
+        if index >= len(self.server.replies):
+            self.send_error(500, "Unexpected RPC")
+            return
+        response = self.server.replies[index]
+        if response is None:
+            self.close_connection = True
+            return
+        self.send_rpc_response("multiinfo", *response)
+
+
+class BatchTest(unittest.TestCase):
+    def check_cli(self, names, exchanges, comparisons, status, *args):
+        with tempfile.TemporaryDirectory() as tmp, HTTPServer(("127.0.0.1", 0), BatchHandler) as server:
+            directory = Path(tmp)
+            env = dict(LANG="C", LC_ALL="C", PATH=f"{ROOT}/tests/stubs:/usr/bin:/bin",
+                       NO_PROXY="127.0.0.1", no_proxy="127.0.0.1",
+                       MOGUET_TEST_AUR_RPC_BASE_URL=f"http://127.0.0.1:{server.server_port}/rpc/",
+                       MOGUET_TEST_PACMAN_CONF_REPOSITORY_LIST="core",
+                       MOGUET_TEST_PACMAN_EXIT_CODE="1", MOGUET_TEST_SUDO_EXIT_CODE="99",
+                       MOGUET_TEST_VERCMP_OUTPUT="1")
+            for command in ("git", "sudo", "pacman", "pacman-conf", "makepkg", "vercmp"):
+                stub = ROOT / "tests/stubs" / command
+                self.assertFalse(stub.is_symlink())
+                self.assertEqual(shutil.which(command, path=env["PATH"]), str(stub))
+            for key in ("HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"):
+                path = directory / key
+                path.mkdir(mode=0o700)
+                env[key] = str(path)
+            inventory = directory / "inventory"
+            inventory.write_text("".join(f"{name} 1.0-1\n" for name in names))
+            commands = directory / "commands"
+            commands.touch()
+            env["MOGUET_TEST_FOREIGN_PACKAGE_INVENTORY_STATE_FILE"] = str(inventory)
+            env["MOGUET_TEST_COMMAND_LOG"] = str(commands)
+            server.requests = []
+            server.replies = [response for _, response in exchanges]
+            worker = threading.Thread(target=server.serve_forever, args=(0.01,))
+            worker.start()
+            try:
+                result = subprocess.run([BINARY, *args], cwd=tmp, env=env, input="",
+                                        text=True, capture_output=True, timeout=30)
+            finally:
+                server.shutdown()
+                worker.join()
+            log = commands.read_text().splitlines()
+            self.assertFalse([line for line in log if line.split()[0] in ("git", "sudo", "pacman", "makepkg")])
+            expected = [{"v": ["5"], "type": ["info"], "arg[]": batch} for batch, _ in exchanges]
+            self.assertEqual(server.requests, expected)
+            self.assertEqual([line for line in log if line.startswith("vercmp ")],
+                             [f"vercmp {version} 1.0-1" for version in comparisons])
+            self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+            return result.stdout, result.stderr
+
+    def test_success(self):
+        self.check_cli([], [], [], 0, "-Qua")
+        for names in (BATCH, BATCH + TAIL):
+            with self.subTest(count=len(names)):
+                exchanges = [(BATCH, reply(reversed(BATCH)))]
+                if names != BATCH:
+                    exchanges.append((TAIL, reply(TAIL)))
+                versions = ["2.0-1"] * 100 + (["3.0-1"] if names != BATCH else [])
+                out, err = self.check_cli(names, exchanges, versions, 0, "-Qua")
+                self.assertEqual([line.split()[0] for line in out.splitlines() if " -> " in line], names)
+                self.assertNotIn(FALLBACK, out)
+                self.assertEqual(err, "")
+
+    def test_only_valid_empty_batch_falls_back(self):
+        names = ["zeta", "alpha"]
+        exchanges = [(names, reply()), (["zeta"], reply(["zeta"])), (["alpha"], reply())]
+        out, _ = self.check_cli(names, exchanges, ["2.0-1"], 0, "-Qua")
+        self.assertIn(FALLBACK, out)
+        self.assertIn("zeta 1.0-1 -> 2.0-1", out)
+        self.assertIn("Foreign package not found in AUR: alpha", out)
+        out, _ = self.check_cli(TAIL, [(TAIL, reply()), (TAIL, reply(TAIL))], ["3.0-1"], 0, "-Qua")
+        self.assertIn(TAIL_UPDATE, out)
+
+    def test_unavailable_batch_continues(self):
+        responses = {
+            "disconnect": None,
+            "zero bytes": reply(body=""),
+            "204": reply(status=204),
+            "302": reply(BATCH[:1], status=302),
+            "404 empty": reply(status=404, body=""),
+            "429": reply(status=429, override={"set": {"type": "error", "error": "limit"}}),
+            "500 HTML": reply(status=500, body="<html>unavailable</html>"),
+            "503 newer": reply(BATCH[:1], status=503),
+        }
+        for case, response in responses.items():
+            with self.subTest(case=case):
+                out, err = self.check_cli(BATCH + TAIL, [(BATCH, response), (TAIL, reply(TAIL))],
+                                          ["3.0-1"], 1, "-Qua")
+                self.assertEqual(err.count(FETCH_ERROR), 1)
+                self.assertNotIn(FALLBACK, out)
+                self.assertEqual([line for line in out.splitlines() if " -> " in line], [TAIL_UPDATE])
+
+    def test_invalid_response_stops_entire_query(self):
+        cases = {
+            "json": reply(body="{"),
+            "whitespace": reply(body="  "),
+            "duplicate": reply([BATCH[0]] * 2),
+            "unrequested": reply(TAIL),
+            "invalid entry": reply(override={"set": {"results": [None], "resultcount": 1}}),
+            "rpc empty": reply(override={"set": {"type": "error", "error": "limit"}}),
+        }
+        for key in ("error-string", "error-null", "version-unsupported", "type-wrong",
+                    "resultcount-missing", "resultcount-string", "resultcount-negative", "resultcount-mismatch"):
+            cases[key] = reply(BATCH[:2], override=OVERRIDES["strict-" + key])
+        for case, response in cases.items():
+            with self.subTest(case=case):
+                out, err = self.check_cli(BATCH + TAIL, [(BATCH, response)], [], 1, "-Qua", "--details")
+                self.assertIn("failed for multiinfo", err)
+                self.assertNotIn(FETCH_ERROR, err)
+                self.assertNotIn("Checking package ", out)
+                self.assertNotIn(FALLBACK, out)
+
+        bad_tail = reply(TAIL, override=OVERRIDES["strict-type-wrong"])
+        out, err = self.check_cli(BATCH + TAIL, [(BATCH, reply(BATCH)), (TAIL, bad_tail)],
+                                  [], 1, "-Qua", "--details")
+        self.assertIn("failed for multiinfo", err)
+        self.assertNotIn("Checking package ", out)
+
+    def test_fallback_failure_discards_partial_batch(self):
+        start = [(BATCH, reply()), (BATCH[:1], reply(BATCH[:1]))]
+        exchanges = start + [(BATCH[1:2], reply(status=503)), (TAIL, reply(TAIL))]
+        out, err = self.check_cli(BATCH + TAIL, exchanges, ["3.0-1"], 1, "-Qua")
+        self.assertEqual(err.count(FETCH_ERROR), 1)
+        self.assertIn(TAIL_UPDATE, out)
+        invalid = reply(override=OVERRIDES["strict-version-unsupported"])
+        _, err = self.check_cli(BATCH + TAIL, start + [(BATCH[1:2], invalid)], [], 1, "-Qua")
+        self.assertIn("failed for info[", err)
+
+
+if __name__ == "__main__":
+    BINARY = Path(sys.argv.pop(1)).resolve()
+    unittest.main()
