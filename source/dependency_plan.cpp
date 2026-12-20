@@ -302,7 +302,9 @@ ConstraintEvaluation evaluate_dependency_requirement(
         ConstraintInvalidReason::InternalInvariantViolation);
 }
 
-RepositoryExactPackage repository_candidate(
+} // namespace
+
+RepositoryExactPackage project_repository_candidate(
     const RepositoryPackagePresent& present,
     const std::string& package_name) {
     const ObservedVersion observed_version =
@@ -318,6 +320,8 @@ RepositoryExactPackage repository_candidate(
         observed_version,
         present.provides, present.architecture};
 }
+
+namespace {
 
 AurResolvedDependencyCandidate aur_candidate(
     const AurPackageInfo& package) {
@@ -953,7 +957,7 @@ PackageRelationRootAttribution relation_root_attribution(
 void add_planned_relation_observation(
     BuildPlan& plan,
     PlannedPackageRelationObservation observation,
-    const RootTargetIdentity& root) {
+    const RootTargetIdentity& root, bool explicit_repository_root = false) {
     if(observation.package.role !=
        PackageRelationObservationRole::PlannedTarget) {
         throw std::logic_error(
@@ -975,6 +979,15 @@ void add_planned_relation_observation(
     if(existing == plan.planned_relation_observations.end()) {
         plan.planned_relation_observations.push_back(std::move(observation));
         return;
+    }
+    // A transaction root and an already planned dependency must describe
+    // the same repository snapshot before their attributions can be merged.
+    if(explicit_repository_root) {
+        auto package = observation.package;
+        package.roots = existing->package.roots;
+        if(package != existing->package)
+            throw std::runtime_error(localization::translate_message(
+                "Repository authority changed during sync build-plan resolution."));
     }
     // POLICY(#353): Existing BuildPlan metadata uses the first package
     // snapshot as its invocation authority. Observation collection must not
@@ -1514,7 +1527,7 @@ void resolve_build_plan_dependency(
             require_constructible_build_plan_constraints(plan);
             return;
         }
-        RepositoryExactPackage candidate = repository_candidate(
+        RepositoryExactPackage candidate = project_repository_candidate(
             present_repository_package.value(), dep_name);
         add_planned_relation_observation(
             plan,
@@ -2379,6 +2392,32 @@ std::vector<BuildPlanMetadataRisk> collect_build_plan_metadata_risks(const AurPa
     BuildPlan plan;
     add_build_plan_metadata_risk(plan, pkg);
     return std::move(plan.metadata_risks);
+}
+
+BuildPlan resolve_sync_build_plan(
+    const std::vector<std::string>& targets,
+    const ProviderSelectionCallback& select_provider,
+    const std::vector<std::size_t>& invocation_indices,
+    const std::function<std::vector<SyncRelationRoot>()>& observe_repository_roots) {
+    auto plan = resolve_with_provider_interaction([&](const ProviderSelectionCallback& selector) {
+        return resolve_build_plan_once(targets, BuildPlanResolutionMode::Legacy, selector);
+    },
+                                                  select_provider);
+    bool has_declarations = false;
+    for(auto& observation : plan.planned_relation_observations) {
+        has_declarations |= !observation.declarations.empty();
+        for(auto& root : observation.package.roots) {
+            root.invocation_index = invocation_indices.at(root.invocation_index);
+        }
+    }
+    if(has_declarations) {
+        for(const auto& root : observe_repository_roots()) {
+            auto observation = project_repository_planned_relation_observation(root.package, {});
+            add_planned_relation_observation(plan, std::move(observation), root.root, true);
+        }
+    }
+    finalize_build_plan_relation_assessments(plan);
+    return plan;
 }
 
 BuildPlan resolve_build_plan(const std::string& target) {

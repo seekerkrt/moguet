@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Moguet 2.13.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-20 10:16+0900\n"
+"POT-Creation-Date: 2026-12-20 10:22+0900\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -4238,6 +4238,10 @@ msgstr ""
 msgid "Prepared source work belongs to a different review policy invocation."
 msgstr ""
 
+#, c++-format
+msgid "Repository authority changed while preparing sync target {}."
+msgstr ""
+
 msgid "Package selection query must not be empty."
 msgstr ""
 
@@ -4303,10 +4307,6 @@ msgstr ""
 
 #, c++-format
 msgid "Missing {} package target."
-msgstr ""
-
-#, c++-format
-msgid "Repository authority changed while preparing sync target {}."
 msgstr ""
 
 #, c++-format

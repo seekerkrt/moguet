@@ -797,6 +797,31 @@ void report_sync_install_preparation_failure(
     }
 }
 
+namespace {
+SyncRelationRoot observe_selected_repository_root(
+    const RepositoryRootPackageRouteTarget& target,
+    const RootPackageSearchSnapshot& snapshot) {
+    const auto& identity = target.identity();
+    const auto configuration = resolve_pacman_repository_configuration();
+    const auto result = observe_repository_exact_package(configuration, identity.package_name);
+    const auto* observation = std::get_if<RepositoryExactPackageObservation>(&result);
+    // The first same-name package may be from a different repository.
+    if(observation && observation->configured_repository_order == configuration.repository_names &&
+       snapshot.repository_order == configuration.repository_names) {
+        for(const auto& source : observation->source_results) {
+            const auto* package = std::get_if<RepositoryExactPackage>(&source);
+            if(!package || package->repository.repository_name != identity.repository_name) continue;
+            if(package->package_name != identity.package_name ||
+               package->repository.configured_order >= configuration.repository_names.size() ||
+               configuration.repository_names[package->repository.configured_order] != identity.repository_name) break;
+            return {{target.selection_index(), identity.package_name}, *package};
+        }
+    }
+    throw std::runtime_error(localization::format_translated_message(
+        "Repository authority changed while preparing sync target {}.", target.exact_package_target()));
+}
+} // namespace
+
 RootPackageInstallPreparation prepare_root_package_install(
     const ParsedCliArguments& parsed,
     RootPackageSelectionInvocation invocation,
@@ -1009,9 +1034,16 @@ RootPackageInstallPreparation prepare_root_package_install(
     bool plan_resolved = false;
     try {
         require_supported_production_source_build_options(config);
-        plan = resolve_build_plan(
-            aur_package_names,
-            provider_selection_callback(config));
+        std::vector<std::size_t> invocation_indices;
+        for(const auto& target : projection.aur_targets())
+            invocation_indices.push_back(target.selection_index());
+        plan = resolve_sync_build_plan(aur_package_names, provider_selection_callback(config), invocation_indices, [&] {
+            std::vector<SyncRelationRoot> roots;
+            for(const auto& target : projection.repository_targets()) {
+                roots.push_back(observe_selected_repository_root(target, *prepared.discovery_snapshot));
+            }
+            return roots;
+        });
         plan_resolved = true;
         require_selected_aur_root_plan_correlation(
             projection.aur_targets(), plan);
@@ -1434,9 +1466,24 @@ SyncInstallPreparation prepare_sync_install(
 
     if(!aur_plan_targets.empty()) {
         try {
-            aur_build_plan.emplace(resolve_build_plan(
-                aur_plan_targets,
-                provider_selection_callback(config)));
+            std::vector<std::size_t> invocation_indices;
+            for(const auto& pending : pending_aur_roots)
+                invocation_indices.push_back(pending.target_index);
+            aur_build_plan.emplace(resolve_sync_build_plan(
+                aur_plan_targets, provider_selection_callback(config), invocation_indices, [&] {
+                    std::vector<SyncRelationRoot> observed;
+                    for(const auto& slot : root_slots) {
+                        if(!slot) continue;
+                        std::visit([&](const auto& root) {
+                            if constexpr(!std::is_same_v<std::decay_t<decltype(root)>, SyncAurRoot>) {
+                                observed.push_back({root.invocation_correlation,
+                                                    project_repository_candidate(root.package, root.invocation_correlation.requested_name)});
+                            }
+                        },
+                                   *slot);
+                    }
+                    return observed;
+                }));
         } catch(const std::exception& error) {
             return fail(make_sync_install_issue(
                 SyncInstallPreparationIssueKind::

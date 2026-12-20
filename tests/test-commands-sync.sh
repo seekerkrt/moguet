@@ -2083,6 +2083,71 @@ assert_event_count 1 "$repository_group_transaction"
 assert_event_pattern_count 1 '^sudo pacman -S '
 assert_event_prefix_absent '^(pacman|pacman-conf|git|makepkg|aur) '
 
+setup_case mixed-conflict-dry
+write_repository_package repo-a
+export MOGUET_TEST_MIXED_CONFLICT=repo-a
+run_status 1 --details --dry-run -S repo-a mixed-aur
+assert_contains "Planned-target conflict confirmed" "$output_file"
+assert_no_mutation_events
+assert_cache_root_absent
+
+setup_case mixed-conflict-actual
+write_repository_package repo-a
+run_status 1 --noconfirm -S --needed mixed-aur repo-a
+assert_contains "Planned-target conflict confirmed" "$output_file"
+assert_no_mutation_events
+
+setup_case mixed-conflict-installed
+write_repository_package repo-a
+printf 'repo-a 1-1 explicit\n' > "$package_metadata_state"
+export MOGUET_TEST_FOREIGN_PACKAGE_INVENTORY_STATE_FILE=$package_metadata_state
+run_status 1 --details --dry-run -S repo-a mixed-aur
+assert_contains "Installed conflict" "$output_file"
+assert_no_mutation_events
+
+setup_case mixed-unknown-version
+write_repository_package repo-a
+export MOGUET_TEST_MIXED_CONFLICT='repo-a>=2'
+run_status 1 --details --dry-run -S repo-a mixed-aur
+assert_no_mutation_events
+unset MOGUET_TEST_MIXED_CONFLICT
+
+setup_case mixed-replaces
+write_repository_package repo-a
+export MOGUET_TEST_MIXED_REPLACES=repo-a
+run_status 1 --noconfirm -S repo-a mixed-aur
+assert_contains "Potential replacement impact" "$output_file"
+assert_no_mutation_events
+unset MOGUET_TEST_MIXED_REPLACES
+
+setup_case mixed-no-match
+write_repository_package repo-a
+export MOGUET_TEST_MIXED_CONFLICT=unrelated
+run_status 0 --details --dry-run -S repo-a mixed-aur
+assert_no_mutation_events
+
+setup_case mixed-selected-exact
+export MOGUET_TEST_MIXED_CONFLICT='mixed-virtual=2'
+export MOGUET_TEST_PACMAN_CONF_REPOSITORY_LIST='core
+extra'
+printf 'core mixed-repo 1 1\nextra mixed-repo 1 1\n' > "$repository_metadata_state"
+export MOGUET_TEST_ALPM_VERCMP_EXPECTED_LHS=2
+export MOGUET_TEST_ALPM_VERCMP_EXPECTED_RHS=2
+export MOGUET_TEST_ALPM_VERCMP_RESULT=0
+run_status_pty 1 '1 2\n' -S --select --needed select-mixed
+assert_contains "Planned-target conflict confirmed" "$output_file"
+assert_no_mutation_events
+run_status_pty 1 '1 2\n' --details --dry-run -S --select select-mixed
+assert_contains "Planned-target conflict confirmed" "$output_file"
+assert_no_mutation_events
+
+setup_case mixed-selected-missing
+write_repository_package mixed-repo
+run_status_pty 1 '1 2\n' -S --select select-mixed
+assert_contains "Repository authority changed" "$output_file"
+assert_no_mutation_events
+unset MOGUET_TEST_MIXED_CONFLICT
+
 setup_case select-mixed-repository-before-aur
 run_status_pty 0 '1 2\n' --noedit --nodiff -S --select --needed select-mixed
 mixed_repository_transaction='sudo pacman -S --needed -- extra/mixed-repo'

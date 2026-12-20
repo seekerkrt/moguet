@@ -86,11 +86,17 @@ std::optional<AurPackageInfo> fixture_info(const std::string& package_name) {
         return std::nullopt;
     }
 
+    if(package_name == "mixed-aur") {
+        auto info = package_info(package_name);
+        if(const auto* conflict = std::getenv("MOGUET_TEST_MIXED_CONFLICT")) info.Conflicts = {conflict};
+        if(const auto* replaces = std::getenv("MOGUET_TEST_MIXED_REPLACES")) info.Replaces = {replaces};
+        return info;
+    }
     if(package_name == "info-a" || package_name == "info-b" ||
        package_name == "info-installed" || package_name == "info-uninstalled" ||
        package_name == "plan-a" || package_name == "plan-b" ||
        package_name == "source-a" || package_name == "source-b" ||
-       package_name == "forced-official" || package_name == "mixed-aur" ||
+       package_name == "forced-official" ||
        package_name == "aur-presented" || package_name == "scope-aur" ||
        package_name == "system-update-a" ||
        package_name == "system-devel-git" ||
