@@ -38,7 +38,7 @@ preference filesystem操作はdescriptor基準とし、final symlinkを拒否し
 
 `list-src`はsnapshot全体を検証してから出力し、不正entryがある場合にpartial listingを表示しない。edit failureで入力中の一時内容を安全に保持できる場合は、そのdiagnostic locationを示す。
 
-同じstoreを使うMoguet process同士はdirectory descriptorのcooperative flockに従う。writerはmutation全体で`LOCK_EX`、strict single-entry readとsnapshot / list readerはread / validation全体で`LOCK_SH`を保持する。正常なreaderはwriterのinternal temporary / tombstoneを観測しない。crash後などに残ったinternal artifactはskipせずhard errorにする。strict単件読取では対象packageの内部名（package名、PID、連番の完全一致）を検査し、別packageの残留物を当該対象へ帰属させない。一覧では引き続き全件を検査する。
+同じstoreを使うMoguet process同士はdirectory descriptorのcooperative flockに従う。writerはmutation全体で`LOCK_EX`、strict single-entry readとsnapshot / list readerはread / validation全体で`LOCK_SH`を保持する。正常なreaderはwriterのinternal temporary / tombstoneを観測しない。crash後などに残ったinternal artifactはskipせずhard errorにする。strict単件読取では対象packageの内部名（package名、PID、連番の完全一致）を検査し、別packageの残留物を当該対象へ帰属させない。一覧では引き続き全件を検査する。既存登録を成功と判断する前にも同じ対象別検査を行う。新規作成・追記・編集・明示保存では排他ロック取得後、自身の一時名を作る前に対象の残留物を検査し、異常時は正規名と残留物を変更せず停止する。
 
 非協調same-euid processまたはrootがfinal identity checkとpathname syscallの間で行うreplacementまで完全なrace-freeとはしない。ただし、identity mismatchを観測した後は正体を証明できないnameをunlink、exchange、restoreしない。safe cleanupを証明できないartifactは保持し、typed errorで停止する。
 

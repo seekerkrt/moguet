@@ -1708,6 +1708,17 @@ void test_deterministic_descriptor_races_fail_closed() {
                "Strict read hid or removed a tombstone");
     }
     expect(std::holds_alternative<SourcePreferenceAbsent>(read_source_preference_strict("race-remove")), "Tombstone affected another package");
+    // An append can arrive after registration succeeded but another
+    // process left a tombstone. Exercise the publication guard directly.
+    try {
+        append_source_preference_assignment(remove_package, "NEW=value");
+        throw std::runtime_error("Append published over an interrupted removal");
+    } catch(const SourcePreferenceError& error) {
+        expect(error.failure().kind == SourcePreferenceFailureKind::InvalidEntryName &&
+                   !fs::exists(source_preference_entry_path(remove_package)) &&
+                   fs::exists(removal_artifacts.front()),
+               "Append did not preserve the interrupted removal");
+    }
     fs::remove(removal_artifacts.front());
     expect(std::holds_alternative<SourcePreferenceAbsent>(read_source_preference_strict(remove_package)), "Clean absence rejected after recovery");
 

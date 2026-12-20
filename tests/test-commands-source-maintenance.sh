@@ -1604,6 +1604,34 @@ for package in alpha beta gamma; do
     fi
 done
 
+setup_case add-src-interrupted
+entry=$preference_dir/demo
+residue=$preference_dir/-.moguet-source-preference-demo-123-7
+printf 'recovery\n' > "$residue"
+printf 'recovery\n' > "$case_dir/recovery"
+run_fail add-src demo X=1
+[ ! -e "$entry" ]
+assert_contains "Invalid source preference entry name" "$output_file"
+printf 'Y=old' > "$entry"
+chmod 600 "$entry"
+original=$(stat -c '%d:%i:%a' "$entry")
+run_fail add-src demo
+run_fail add-src demo demo-other X=1
+[ "$(stat -c '%d:%i:%a' "$entry")" = "$original" ]
+printf 'Y=old' > "$case_dir/original"
+assert_file_equals "$case_dir/original" "$entry"
+assert_file_equals "$case_dir/recovery" "$residue"
+printf 'X=1\n' > "$case_dir/other"
+assert_file_equals "$case_dir/other" "$preference_dir/demo-other"
+mv "$residue" "$case_dir/recovered"
+for suffix in other-123-7 1-2-3 1- 1-x 12x-3 1-2x; do
+    : > "$preference_dir/-.moguet-source-preference-demo-$suffix"
+done
+run_ok add-src demo X=1
+printf 'Y=old\nX=1\n' > "$case_dir/retry"
+assert_file_equals "$case_dir/retry" "$entry"
+assert_total_command_count 0
+
 setup_case add-src-no-final-lf
 printf 'CFLAGS=-O2' > "$preference_dir/demo"
 chmod 600 "$preference_dir/demo"
