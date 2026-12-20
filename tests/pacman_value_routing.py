@@ -119,4 +119,17 @@ with tempfile.TemporaryDirectory() as temp, HTTPServer(("127.0.0.1", 0), Rpc) as
         check(args.split(), 43, "sudo")
     for args in ("-Ss -b/tmp/mydb keyword", "-Ssb/tmp/mydb keyword"):
         check(args.split(), 0, "pacman", [[]])
+    for default, names, alternate in (("D", DEFAULT, "A"), ("A", ALT, "D")):
+        for args in ("-Qua", "-Qau", "--details -Qua --noconfirm", "-Qua --no-devel", "-Qua --devel"):
+            check(args.split(), 0, requests=[names], default=default)
+        db = str(root / alternate / "var/lib/pacman")
+        for option, value in (("--dbpath", db), ("--config", str(root / alternate / "etc/pacman.conf")),
+                              ("--sysroot", str(root / alternate)), ("--root", str(root / alternate)), ("-b", db)):
+            check(["-Qua", option, value], 1, default=default)
+    for args in ("-Qua --needed", "-Qua default-alpha", "-Qua --", "-Qua -- target", "-Quaq",
+                 "-Qau --details", "-Qau --devel", "-Qau --no-devel", "-Quab/tmp/db", "-Qua -r/tmp",
+                 "-Qau --noconfirm", "-Qua --dbpath=/tmp/db", "-Quua"):
+        check(args.split(), 1)
+    for args in ("-Q -u -a", "-Qu -a", "--query --upgrades --foreign"):
+        check(args.split(), 37, "pacman")
     server.shutdown()

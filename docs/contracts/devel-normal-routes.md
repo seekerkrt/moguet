@@ -32,6 +32,9 @@ copyはsnapshot copyであり、fresh query/leaseではない。
 `upgrade` / `upgrade-aur` / `upgrade-all`と既存対応dry-runに限定し、対象外ではOFF指定も副作用前に拒否する。
 dry-runとの併用はこの5 update routeだけで、`-Qua --dry-run`は非対応。
 `-Qua`はpacman tail/`--` markerなしのexact formに限り、既存Moguet `--details`/`--noconfirm`は利用できる。
+既定のDBを照会します。対象、DBや設定の変更、追加の修飾子、終端記号は
+DB照会やRPCの前に終了1で拒否します。単独の`-Qau`は追跡設定にかかわらず
+版だけを比較します。`-Qu -a` などの分離形は引き続きpacmanに委譲します。
 `--repo` / `--aur`、target-bearing、alternate `-Qau`/generic delegated form、build/inspection/source maintenance
 への明示指定はexit 1。help/versionの実際のoption occurrenceもconfig/XDG/logging前のearly pathで拒否する。
 pacman option valueや`--`後のopaque operandはMoguet policyへ転用しない。

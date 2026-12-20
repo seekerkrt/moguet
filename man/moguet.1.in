@@ -673,8 +673,11 @@ preflight.
 .
 .TP
 .B "-Qua"
-Ask pacman for foreign-package updates, including installed packages that may
-have AUR updates.
+Check installed foreign packages for AUR updates.
+The query uses the default database. Targets, database or configuration overrides,
+extra modifiers and the end-of-options marker fail with status 1 before database
+access or RPC. Bare -Qau checks versions only, even with tracking enabled.
+Separate forms such as -Qu -a still go to pacman.
 The default is package-version comparison; an unobserved Git revision is not
 reported as Git UpToDate. --devel adds Git revision assessment. With tracking ON,
 conventional exact-AUR devel suffix candidates without a newer normal version

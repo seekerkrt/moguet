@@ -215,6 +215,9 @@ ONでは下記の既存P/I/R・GitRevision assessmentを追加する。
 
 明示optionはexact target-less Auto `-Syu` / `-Su`、exact target-less `-Qua`、`upgrade` / `upgrade-aur` /
 `upgrade-all`だけに対応する。5 update routeのdry-runにも対応するが、`-Qua --dry-run`は非対応。
+既定のDBを照会します。対象、DBや設定の変更、追加の修飾子、終端記号は
+DB照会やRPCの前に終了1で拒否します。単独の`-Qau`は追跡設定にかかわらず
+版だけを比較します。`-Qu -a` などの分離形は引き続きpacmanに委譲します。
 同値反復は可、ON/OFF併用はusage error（exit 1）。`--repo` / `--aur`、target-bearing、alternate `-Qau`や
 delegated tail、build/inspection/source maintenanceではOFF指定も含め副作用前に拒否する。
 help/versionの実際のoption occurrenceはconfig/XDG/logging前に拒否するが、pacman option valueや`--`後の

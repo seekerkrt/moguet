@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Moguet 2.13.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-20 10:51+0900\n"
+"POT-Creation-Date: 2026-12-20 14:39+0900\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -6235,6 +6235,11 @@ msgstr ""
 msgid "The combined system and {} update request is incompatible."
 msgstr ""
 
+#. TRANSLATORS: The placeholders are a CLI operation, tool name and CLI operation.
+#, c++-format
+msgid "Unsupported foreign update query. Use {} without targets or {} options, or {} alone."
+msgstr ""
+
 #, c++-format
 msgid "Started {} v{}."
 msgstr ""
@@ -6434,6 +6439,11 @@ msgstr ""
 #. TRANSLATORS: The placeholder is the AUR project identity.
 #, c++-format
 msgid "Check {} and foreign-package updates"
+msgstr ""
+
+#. TRANSLATORS: The placeholders are a tool name and CLI operation.
+#, c++-format
+msgid "No targets or {} options. {} alone checks versions only."
 msgstr ""
 
 msgid "OPTIONS"

@@ -420,6 +420,18 @@ int run_moguet(int argc, char* argv[]) {
         return 1;
     }
 
+    const auto modifiers = cli_authority::pacman_short_options(parsed.operation);
+    const bool is_foreign_updates = modifiers.starts_with("-Q") && modifiers.find('u') != std::string_view::npos &&
+                                    modifiers.find('a') != std::string_view::npos;
+    const bool canonical_query = parsed.operation == cli_authority::PACMAN_FOREIGN_UPDATES_SYNTAX;
+    if(is_foreign_updates && !(canonical_query && supports_devel_update_query(parsed)) &&
+       !(parsed.operation == "-Qau" && parsed.tokens.size() == 1)) {
+        Logger::error(localization::format_translated_message(
+            // TRANSLATORS: The placeholders are a CLI operation, tool name and CLI operation.
+            "Unsupported foreign update query. Use {} without targets or {} options, or {} alone.", "-Qua", "pacman", "-Qau"));
+        return 1;
+    }
+
     std::optional<PreparedRootPackageInstall>
         prepared_root_package_install;
     if(parsed.root_package_selection_requested) {
@@ -752,11 +764,8 @@ int run_moguet(int argc, char* argv[]) {
                     repo_only->ordered_pacman_args, g_config);
             }
 
-            const auto modifiers = cli_authority::pacman_short_options(operation);
             bool requests_refresh = pacman_operation_requests_refresh(parsed);
             bool is_sync = operation.starts_with("-S");
-            bool is_query = operation.starts_with("-Q");
-            bool is_foreign_updates = (is_query && modifiers.find('u') != std::string::npos && modifiers.find('a') != std::string::npos);
             SourceSelectableSyncOperation selected_sync_operation = source_selectable_sync_operation(parsed);
             bool is_search = parsed.source_selection == PackageSourceSelection::Auto
                                  ? (is_sync && modifiers.find('s') != std::string::npos)
@@ -772,7 +781,7 @@ int run_moguet(int argc, char* argv[]) {
 
             if(is_foreign_updates) return cmd_query_foreign_updates(
                 g_config.presentation_detail,
-                supports_devel_update_query(parsed) ? aur_update_query_policy(g_config.user_config) : AurUpdateQueryPolicy::VersionOnly);
+                canonical_query ? aur_update_query_policy(g_config.user_config) : AurUpdateQueryPolicy::VersionOnly);
 
             if(is_search) {
                 return cmd_sync_search(
@@ -1124,6 +1133,9 @@ void print_help() {
         localization::format_translated_message(
             // TRANSLATORS: The placeholder is the AUR project identity.
             "Check {} and foreign-package updates", "AUR"));
+    print_help_continuation(localization::format_translated_message(
+        // TRANSLATORS: The placeholders are a tool name and CLI operation.
+        "No targets or {} options. {} alone checks versions only.", "pacman", "-Qau"));
     std::cout << std::endl;
     print_help_section(localization::translate_message("OPTIONS"));
     print_help_entry(

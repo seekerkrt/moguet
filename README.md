@@ -690,6 +690,10 @@ target-less `-Qua`, and `upgrade`, `upgrade-aur`, `upgrade-all`. The five update
 routes also support them with `--dry-run`; `-Qua --dry-run` is unsupported.
 The supported `-Qua` form has no pacman tail or `--` marker; existing Moguet
 `--details` and `--noconfirm` remain accepted.
+The query uses the default database. Targets, database or configuration overrides,
+extra modifiers and the end-of-options marker fail with status 1 before database
+access or RPC. Bare `-Qau` checks versions only, even with tracking enabled.
+Separate forms such as `-Qu -a` still go to pacman.
 Explicit options, including OFF, reject `--repo` / `--aur`, target-bearing
 forms, `-Qau` and other delegated pacman forms, `build`, inspection and source
 maintenance routes before mutation. Help/version reject an actual option

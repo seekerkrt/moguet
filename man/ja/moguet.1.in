@@ -587,8 +587,10 @@ assessmentをplan / build preflightへ延期したことを明示します。
 .
 .TP
 .B "-Qua"
-pacmanへforeign-package updateを問い合わせ、AUR update候補になり得るinstalled
-packageも表示します。
+導入済みの外部パッケージについてAURの更新を確認します。
+既定のDBを照会します。対象、DBや設定の変更、追加の修飾子、終端記号は
+DB照会やRPCの前に終了1で拒否します。単独の-Qauは追跡設定にかかわらず
+版だけを比較します。-Qu -a などの分離形は引き続きpacmanに委譲します。
 既定はpackage version比較で、未観測のGit revisionをGit UpToDateと表示しません。
 --develはGit revision assessmentを追加します。tracking ON時にnormal versionが新しくないconventionalなexact AUR devel suffix candidateは、version
 update arrowではなく確認が必要なreason付きで表示します。

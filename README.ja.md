@@ -594,6 +594,9 @@ last-one-winsにせずusage error（exit 1）とします。対象はexact targe
 5つのupdate routeでは`--dry-run`との併用も対応しますが、`-Qua --dry-run`は非対応です。
 対応する`-Qua`はpacman tailや`--` markerを伴わないformで、既存のMoguet `--details`と
 `--noconfirm`は引き続き利用できます。
+既定のDBを照会します。対象、DBや設定の変更、追加の修飾子、終端記号は
+DB照会やRPCの前に終了1で拒否します。単独の`-Qau`は追跡設定にかかわらず
+版だけを比較します。`-Qu -a` などの分離形は引き続きpacmanに委譲します。
 明示optionはOFF指定も含め、`--repo` / `--aur`、target-bearing form、`-Qau`等のdelegated
 pacman form、`build`、inspection、source maintenance routeでmutation前に拒否します。
 help/versionでも実際のoption指定はconfig読込み・XDG/logging初期化前に拒否します。

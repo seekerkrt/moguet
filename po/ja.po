@@ -11227,3 +11227,13 @@ msgstr "不明な状態ログエラーコードです。"
 #, c++-format
 #~ msgid "Failed to remove {}"
 #~ msgstr "{}を削除できませんでした"
+
+#. TRANSLATORS: The placeholders are a CLI operation, tool name and CLI operation.
+#, c++-format
+msgid "Unsupported foreign update query. Use {} without targets or {} options, or {} alone."
+msgstr "未対応の外部パッケージ更新照会です。{} には対象や {} オプションを付けずに使うか、{} を単独で指定してください。"
+
+#. TRANSLATORS: The placeholders are a tool name and CLI operation.
+#, c++-format
+msgid "No targets or {} options. {} alone checks versions only."
+msgstr "対象や {} オプションは指定できません。{} 単独では版だけを比較します。"

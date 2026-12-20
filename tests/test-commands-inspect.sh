@@ -1816,16 +1816,20 @@ assert_contains 'observed-git 1.0-1 -> 2.0-1' "$stdout_file"
 assert_not_contains 'tracking observation' "$command_log"
 assert_no_foreign_update_mutation
 
-for operation in -Qau '-Qua observed-git' '-Qua --needed'; do
-    setup_case "devel-config-delegated-$operation"
-    export MOGUET_TEST_INSPECTION_SCENARIO=foreign-authoritative-different
-    set_foreign_inventory 'observed-git 2.0-1 explicit'
-    mkdir -p "$XDG_CONFIG_HOME/moguet"
-    printf 'schema_version = 1\n[updates]\ndevel = true\n' > "$XDG_CONFIG_HOME/moguet/config.toml"
-    # Intentional word splitting expresses the existing broad query grammar.
-    run_ok $operation
+# #719 Q01 narrows #673: only bare -Qau retains the version-only compatibility route.
+setup_case devel-config-reverse
+export MOGUET_TEST_INSPECTION_SCENARIO=foreign-authoritative-different
+set_foreign_inventory 'observed-git 2.0-1 explicit'
+mkdir -p "$XDG_CONFIG_HOME/moguet"
+printf 'schema_version = 1\n[updates]\ndevel = true\n' > "$XDG_CONFIG_HOME/moguet/config.toml"
+run_ok -Qau
+assert_not_contains 'tracking observation' "$command_log"
+assert_not_contains '[Git revision update available]' "$stdout_file"
+assert_no_foreign_update_mutation
+for arg in observed-git --needed; do
+    run_fail -Qua "$arg"
+    assert_contains "Unsupported foreign update query" "$stderr_file"
     assert_not_contains 'tracking observation' "$command_log"
-    assert_not_contains '[Git revision update available]' "$stdout_file"
     assert_no_foreign_update_mutation
 done
 

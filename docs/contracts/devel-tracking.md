@@ -18,6 +18,9 @@ VCS packageを更新対象から除外せず、installed full versionとAUR RPC 
 Auto `-Syu` / `-Su`、exact target-less `-Qua`、`upgrade` / `upgrade-aur` / `upgrade-all`。
 5つのupdate routeでは既存dry-runにも対応するが、`-Qua --dry-run`には対応しない。
 対応する`-Qua`はpacman tail/`--` markerなしで、既存Moguet `--details`/`--noconfirm`は利用できる。
+既定のDBを照会します。対象、DBや設定の変更、追加の修飾子、終端記号は
+DB照会やRPCの前に終了1で拒否します。単独の`-Qau`は追跡設定にかかわらず
+版だけを比較します。`-Qu -a` などの分離形は引き続きpacmanに委譲します。
 `--repo` / `--aur`併用、target-bearing form、alternate `-Qau`とその他delegated route、build、
 inspection/source maintenance routeはOFF明示も含め副作用前に拒否する。help/versionは実際の
 option occurrenceをconfig/XDG/logging初期化前に拒否する。pacman optionの値や`--`後の
