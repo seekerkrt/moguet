@@ -188,6 +188,7 @@ source-buildやtarget grammarの一般policyを変更しない。
   query index順にdefault-No確認を行う。declined/changed/unavailable rootだけに属するwork itemとproviderを
   実行対象から除き、元のindex/root attributionとtyped skipを結果へ残す。名前で再検索/replanningしない。
 - bootstrap確認前、Yes後、source実行開始時に既存local/source観測を再検証する。Missing snapshotをleaseとしない。
+  Git観測の親signalによる取消は、確認入力の取消・任意skipとは別にsignalと子の終了結果を保持し、後続を停止する。
   source reviewはtrialと同じexact recipeを要求し、変化時はfail closed。新global lockやretryは作らない。
 - accepted intentは専用full-review purposeを要求する。元R observed record/CASを保持し、same/changed revisionでも
   full inventoryを提示する。--noeditはeditor省略だけ。review bypass/declineからlegacy buildへfallbackしない。

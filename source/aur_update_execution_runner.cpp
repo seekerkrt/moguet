@@ -1,5 +1,6 @@
 #include "review_recipe_patch_save.hpp"
 #include "aur_update_execution_runner.hpp"
+#include "git_remote_revision_observer.hpp"
 #include "app_config.hpp"
 #include "devel_tracking_bootstrap.hpp"
 #include <unistd.h>
@@ -771,6 +772,13 @@ execute_prepared_aur_update_source_build_invocation(
     std::sort(bootstrap_items.begin(), bootstrap_items.end(), [&](auto left, auto right) {
         return attributions[left].affected_update_plan_indices.front() < attributions[right].affected_update_plan_indices.front();
     });
+    const auto cancel_observation = [&](AurUpdateWorkItemExecutionResult& item, const GitObservationCancelled& error) {
+        item.status = AurUpdateWorkItemExecutionStatus::Cancelled;
+        item.failure_kind = AurUpdateWorkItemFailureKind::None;
+        item.observation_cancellation = AurUpdateGitObservationCancellation{error.signal_number(), error.outcome()};
+        result.status = AurUpdateInvocationExecutionStatus::StoppedOnWorkItemCancellation;
+        return AurUpdateExecutionCancelled(std::move(result));
+    };
     std::vector<std::size_t> skipped_roots;
     if(!bootstrap_items.empty()) result.phase = AurUpdateInvocationExecutionPhase::BootstrapDecisions;
     for(const auto index : bootstrap_items) {
@@ -778,7 +786,15 @@ execute_prepared_aur_update_source_build_invocation(
         const auto& trial = *production_invocation.work_items[index].request.devel_tracking_bootstrap;
         AurUpdateBootstrapDecision decision{AurUpdateBootstrapDecisionState::InteractionUnavailable, std::nullopt};
         if(!config.no_confirm && config.user_config.review.diff == ReviewPolicy::Prompt && isatty(STDIN_FILENO) == 1) {
-            if(!revalidate_devel_tracking_bootstrap(trial)) {
+            const auto revalidate = [&] {
+                try {
+                    return revalidate_devel_tracking_bootstrap(trial);
+                } catch(const GitObservationCancelled& error) {
+                    if(decision.state == AurUpdateBootstrapDecisionState::Accepted) item_result.bootstrap_decision = decision;
+                    throw cancel_observation(item_result, error);
+                }
+            };
+            if(!revalidate()) {
                 decision.state = AurUpdateBootstrapDecisionState::ObservationChanged;
             } else {
                 auto answer = request_confirmation(localization::format_translated_message(
@@ -802,7 +818,7 @@ execute_prepared_aur_update_source_build_invocation(
                     throw ConfirmationOperationStopped(std::move(answer));
                 }
                 decision.confirmation = std::move(answer);
-                if(decision.state == AurUpdateBootstrapDecisionState::Accepted && !revalidate_devel_tracking_bootstrap(trial))
+                if(decision.state == AurUpdateBootstrapDecisionState::Accepted && !revalidate())
                     decision.state = AurUpdateBootstrapDecisionState::ObservationChanged;
             }
         }
@@ -1084,6 +1100,8 @@ execute_prepared_aur_update_source_build_invocation(
             // Aggregate ownerがcache authorityのtyped payloadを転写できるよう、
             // ordinary work-item failureへcontainせずrethrowする。
             throw;
+        } catch(const GitObservationCancelled& error) {
+            throw cancel_observation(work_item_result, error);
         } catch(const ConfirmationOperationStopped& stop) {
             const auto* cancellation = std::get_if<ConfirmationCancelled>(&stop.result());
             if(cancellation == nullptr) throw;

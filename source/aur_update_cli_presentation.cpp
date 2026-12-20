@@ -404,14 +404,7 @@ void require_coherent_work_item(
             "Unknown {} work-item execution status.", "AUR"));
     }
     const bool cancelled = work_item.status == AurUpdateWorkItemExecutionStatus::Cancelled;
-    const bool acquisition_cancelled = work_item.recipe_acquisition_failure &&
-                                       work_item.recipe_acquisition_failure->reason == RecipeAcquisitionFailureReason::Cancelled;
-    const bool valid_cancellation = !(work_item.cancellation && acquisition_cancelled) &&
-                                    cancelled == (work_item.cancellation.has_value() || acquisition_cancelled) &&
-                                    (!work_item.cancellation ||
-                                     work_item.cancellation->reason == ConfirmationCancellationReason::ExplicitToken ||
-                                     work_item.cancellation->reason == ConfirmationCancellationReason::EndOfInput);
-    if(!valid_cancellation ||
+    if(!has_consistent_cancellation_origin(work_item) ||
        (cancelled && (work_item.production_outcome || work_item.devel_execution || work_item.diagnostic) &&
         !has_consistent_closure_review_cancellation(work_item)) ||
        work_item.package_base.empty() || work_item.child_results.empty() ||

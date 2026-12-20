@@ -512,7 +512,7 @@ std::optional<Reason> bootstrap_source_unavailable_reason(const PackageChildIden
             const auto& selector = *source.vcs->selector;
             if(source.vcs->component_order != ParsedSourceVcsComponentOrder::FragmentOnly ||
                selector.recognized_role != ParsedSourceSelectorRole::Branch || selector.key != "branch" ||
-               !std::holds_alternative<ValidatedExactGitBranch>(validate_exact_git_branch(selector.value))) return Reason::UnsupportedSource;
+               !std::holds_alternative<ValidatedExactGitBranch>(validate_observed_git_branch(selector.value))) return Reason::UnsupportedSource;
         } else if(source.vcs->component_order != ParsedSourceVcsComponentOrder::None)
             return Reason::UnsupportedSource;
         try {

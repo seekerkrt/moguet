@@ -578,6 +578,15 @@ GitRemoteRevisionObservationResult execute_git_remote_revision_observer(
 
 } // namespace
 
+ExactGitBranchValidationResult validate_observed_git_branch(std::string_view branch_name) {
+    auto result = validate_exact_git_branch(branch_name);
+    if(const auto* failure = std::get_if<ExactGitBranchValidationProcessFailure>(&result);
+       failure && failure->reason == ExactGitBranchValidationProcessFailureReason::Cancelled) {
+        throw GitObservationCancelled({{}, failure->process_outcome.value(), failure->cancellation_signal});
+    }
+    return result;
+}
+
 GitObservationCancelled::GitObservationCancelled(const BoundedCapturedProcessResult& result)
     : std::runtime_error(localization::translate_message("Remote revision observation was cancelled.")),
       signal_(result.cancellation_signal.value()), outcome_(result.outcome) {

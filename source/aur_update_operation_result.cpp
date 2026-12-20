@@ -553,16 +553,10 @@ bool failure_payload_is_consistent(
     const AurUpdateWorkItemExecutionResult& work_item) noexcept {
     if(work_item.failure_detail.valueless_by_exception()) return false;
     const bool cancelled = work_item.status == AurUpdateWorkItemExecutionStatus::Cancelled;
-    const bool acquisition_cancelled = work_item.recipe_acquisition_failure &&
-                                       work_item.recipe_acquisition_failure->reason == RecipeAcquisitionFailureReason::Cancelled;
-    if(work_item.cancellation && acquisition_cancelled) return false;
-    if(cancelled != (work_item.cancellation.has_value() || acquisition_cancelled)) return false;
+    if(!has_consistent_cancellation_origin(work_item)) return false;
     if(work_item.recipe_acquisition_failure &&
        (!work_item.bootstrap_decision || work_item.bootstrap_decision->state != AurUpdateBootstrapDecisionState::Accepted ||
         (work_item.status != AurUpdateWorkItemExecutionStatus::Failed && !cancelled))) return false;
-    if(work_item.cancellation &&
-       work_item.cancellation->reason != ConfirmationCancellationReason::ExplicitToken &&
-       work_item.cancellation->reason != ConfirmationCancellationReason::EndOfInput) return false;
     if(cancelled && (work_item.production_outcome || work_item.devel_execution || work_item.diagnostic) &&
        !has_consistent_closure_review_cancellation(work_item)) return false;
     const bool has_no_detail =
@@ -634,7 +628,7 @@ AurUpdateOperationExecutionContribution make_contribution(
         work_item.failure_kind,
         work_item.failure_detail,
         work_item.diagnostic, work_item.cancellation, work_item.bootstrap_decision, work_item.bootstrap_skipped_roots,
-        work_item.recipe_acquisition_failure};
+        work_item.recipe_acquisition_failure, work_item.observation_cancellation};
 }
 
 AurUpdateOperationExecutionContribution make_planned_contribution(
@@ -698,6 +692,7 @@ void retain_decisive_contribution(
     AurUpdateOperationTargetResult& target,
     const AurUpdateOperationExecutionContribution& contribution) {
     target.cancellation = contribution.cancellation;
+    target.observation_cancellation = contribution.observation_cancellation;
     target.recipe_acquisition_failure = contribution.recipe_acquisition_failure;
     if(contribution.bootstrap_decision) target.bootstrap_decision = contribution.bootstrap_decision;
     if(!contribution.bootstrap_skipped_roots.empty()) target.bootstrap_skipped_roots = contribution.bootstrap_skipped_roots;
@@ -1197,7 +1192,7 @@ AurUpdateOperationStatus map_invocation_status(
 bool is_valid_success_target_snapshot(
     const AurUpdateOperationTargetResult& target,
     DevelRequiresCheckPolicy policy) noexcept {
-    if(target.cancellation.has_value() || target.recipe_acquisition_failure) return false;
+    if(target.cancellation.has_value() || target.recipe_acquisition_failure || target.observation_cancellation) return false;
     switch(target.status) {
         case AurUpdateOperationTargetStatus::Updated:
         case AurUpdateOperationTargetStatus::NoChange:
@@ -1245,6 +1240,7 @@ bool bootstrap_execution_snapshots_are_consistent(
     };
     for(const auto& item : execution.work_item_results) {
         const auto* target = owner(item);
+        if(item.observation_cancellation && !target) return false;
         if(item.bootstrap_decision) {
             if(!target || preflight.devel_requires_check_policy != DevelRequiresCheckPolicy::SkipIndependentTarget) return false;
             const auto& decision = *item.bootstrap_decision;

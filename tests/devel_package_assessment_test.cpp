@@ -1,9 +1,9 @@
 #include "devel_package_assessment.hpp"
+#include <csignal>
 #ifdef MOGUET_TEST_AUR_DEVEL_ROUTING
 #include "aur_devel_update.hpp"
 #include "app_config.hpp"
 #include "devel_tracking_bootstrap.hpp"
-#include <csignal>
 #include <curl/curl.h>
 #include "aur_rpc.hpp"
 #include "system_source_upgrade.hpp"
@@ -264,6 +264,20 @@ void counts(Fixture& fixture, unsigned p, unsigned i, unsigned r, unsigned remot
             "I/O count/retry mismatch");
 }
 void positive_matrix() {
+    {
+        Fixture fixture(40, "https://example.invalid/upstream.git", VcsSelector::branch("exact/branch"));
+        set_exact_git_branch_validation_process_test_hook([](const auto&, const auto&) {
+            return BoundedCapturedProcessResult{"exact/branch\n", BoundedProcessExited{0}, SIGINT};
+        });
+        bool cancelled = false;
+        try {
+            static_cast<void>(fixture.assess());
+        } catch(const GitObservationCancelled& error) {
+            cancelled = error.signal_number() == SIGINT;
+        }
+        set_exact_git_branch_validation_process_test_hook({});
+        require(cancelled && fixture.remote_calls == 0, "Cancelled branch validation became a recoverable assessment");
+    }
     for(unsigned length : {40U, 64U})
         for(bool branch : {false, true})
             for(const std::string mode : {"same", "different", "format", "source"}) {

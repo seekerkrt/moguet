@@ -4,6 +4,7 @@
 
 #include "aur_update_execution_preparation.hpp"
 #include "interactive_confirmation.hpp"
+#include "process.hpp"
 
 #include <cstddef>
 #include <optional>
@@ -149,6 +150,11 @@ struct AurUpdateChildExecutionResult {
         AurUpdateChildExecutionStatus::NotAttempted;
 };
 
+struct AurUpdateGitObservationCancellation {
+    int signal_number;
+    BoundedProcessOutcome outcome;
+};
+
 // 1 PackageBaseのexecution outcomeと、次段のtarget-level reducerに必要な
 // update target/root attributionをowned snapshotとして保持する。
 struct AurUpdateWorkItemExecutionResult {
@@ -187,7 +193,24 @@ struct AurUpdateWorkItemExecutionResult {
     // Acquisition process cancellation is not a confirmation token. Also retains
     // cleanup consequences accompanying review failure/cancellation or S3.
     std::optional<RecipeAcquisitionFailure> recipe_acquisition_failure = std::nullopt;
+    std::optional<AurUpdateGitObservationCancellation> observation_cancellation = std::nullopt;
 };
+
+// An observation can be cancelled before the prompt, after explicit
+// approval, or at work entry. It never supplies a confirmation decision.
+inline bool has_consistent_cancellation_origin(const AurUpdateWorkItemExecutionResult& item) noexcept {
+    const bool cancelled = item.status == AurUpdateWorkItemExecutionStatus::Cancelled;
+    if(item.observation_cancellation) {
+        return cancelled && item.observation_cancellation->signal_number > 0 &&
+               !item.cancellation && !item.recipe_acquisition_failure &&
+               (!item.bootstrap_decision || item.bootstrap_decision->state == AurUpdateBootstrapDecisionState::Accepted);
+    }
+    const bool acquisition = item.recipe_acquisition_failure &&
+                             item.recipe_acquisition_failure->reason == RecipeAcquisitionFailureReason::Cancelled;
+    return !(item.cancellation && acquisition) && cancelled == (item.cancellation.has_value() || acquisition) &&
+           (!item.cancellation || item.cancellation->reason == ConfirmationCancellationReason::ExplicitToken ||
+            item.cancellation->reason == ConfirmationCancellationReason::EndOfInput);
+}
 
 // Shared structural rule for reducer and presentation. Only this pre-build
 // review stop may retain the original execution owner and prior review facts.

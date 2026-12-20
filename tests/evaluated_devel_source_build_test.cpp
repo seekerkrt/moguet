@@ -4202,6 +4202,10 @@ done
             }
             std::map<std::string, unsigned> recipe_counts;
             unsigned trial_calls = 0;
+            unsigned metadata_calls = 0;
+            const unsigned cancel_at = mode == "observation-cancel-before" ? 2 : mode == "observation-cancel-approved" ? 3
+                                                                             : mode == "observation-cancel-execution"  ? 4
+                                                                                                                       : 0;
             set_devel_tracking_bootstrap_test_hooks({[&](const PackageChildIdentity& requested) -> std::optional<DevelTrackingBootstrapRecipeObservation> {
                                                          ++trial_calls;
                                                          const auto calls = ++recipe_counts[requested.package_name()];
@@ -4226,7 +4230,9 @@ done
                         if(mode == "advance-before-revalidation" && trial_calls == 3) fixture.advance_recipe_for_bootstrap_test();
                         require(invocation.arguments.back() == "HEAD", "Supplemental trial did not observe recipe HEAD");
                         const auto record = (mode == "advance-before-revalidation" && trial_calls >= 3 ? fixture.recipe_oid() : recipe_x) + "\tHEAD\n";
+                        if(cancel_at == trial_calls) return BoundedCapturedProcessResult{record + record, BoundedProcessExited{0}, SIGINT};
                         return BoundedCapturedProcessResult{record + record, BoundedProcessExited{0}}; }, [&](const std::string& url) -> std::optional<std::string> {
+                        ++metadata_calls;
                         require(url == "https://aur.archlinux.org/cgit/aur.git/plain/.SRCINFO?h=" + fixture.package_base() + "&id=" + (mode == "advance-before-revalidation" && trial_calls >= 3 ? fixture.recipe_oid() : recipe_x),
                                 "Supplemental trial lost exact recipe metadata URL");
                         auto metadata = authoritative_metadata;
@@ -4383,6 +4389,26 @@ done
                         targets[bootstrap_index].update.installed_name == fixture.package_name(),
                     "bootstrap lost original query target correlation");
             const auto& target = targets[bootstrap_index];
+            if(cancel_at) {
+                require(!result.is_success() && filtered.execution && filtered.reduced_operation_result.reduction_issues.empty() &&
+                            filtered.reduced_operation_result.status == AurUpdateOperationStatus::StoppedOnWorkItemCancellation &&
+                            target.status == AurUpdateOperationTargetStatus::Cancelled && !target.cancellation &&
+                            trial_calls == cancel_at && metadata_calls == cancel_at - 1 && build_entries == 0 && execute_calls == 0 && g_bridge_publication_entries == 0,
+                        "Bootstrap Git cancellation did not preserve the terminal state");
+                require(result.status == SystemAurUpdateOperationStatus::StoppedOnAurCancellation && target.observation_cancellation && target.observation_cancellation->signal_number == SIGINT &&
+                            std::get<BoundedProcessExited>(target.observation_cancellation->outcome).exit_code == 0 &&
+                            target.bootstrap_decision.has_value() == (cancel_at > 2),
+                        "Lost signal, child status or approval");
+                auto forged = *filtered.execution;
+                forged.work_item_results.at(bootstrap_index).cancellation = ConfirmationCancelled{ConfirmationCancellationReason::ExplicitToken};
+                require(reduce_aur_update_operation_result(filtered.preflight, filtered.preparation,
+                                                           DevelRequiresCheckPolicy::SkipIndependentTarget, forged)
+                                .status == AurUpdateOperationStatus::InconsistentResult,
+                        "Confirmation and observation cancellation were accepted together");
+                present_filtered_aur_update_execution_result(filtered);
+                std::cout << "S553 production " << case_name << " PASS\n";
+                continue;
+            }
             if(version_update) {
                 require(config.user_config.updates.devel == tracking_version && trial_calls == 0 && acquisition_creations == 0 &&
                             target.update.devel_assessment_origin == (tracking_version ? AurDevelAssessmentOrigin::Conservative : AurDevelAssessmentOrigin::DisabledByPolicy) &&

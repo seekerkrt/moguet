@@ -336,6 +336,9 @@ public:
     }
 };
 
+// Observation callers must abort the enclosing query on parent cancellation.
+[[nodiscard]] ExactGitBranchValidationResult validate_observed_git_branch(std::string_view branch_name);
+
 struct GitRemoteRevisionProcessFailure {
     GitRemoteRevisionObservationKey key;
     std::variant<

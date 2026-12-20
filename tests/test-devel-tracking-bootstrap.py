@@ -82,6 +82,9 @@ def main():
         "acquire-metadata": b"y\n",
         "acquire-unavailable": b"y\n",
         "acquire-unsafe": b"y\n",
+        "observation-cancel-before": b"",
+        "observation-cancel-approved": b"y\n",
+        "observation-cancel-execution": b"y\n",
         "advance-before-revalidation": b"y\n",
         "review-eof": b"y\n\x04",
         "review-decline-cleanup": b"y\nn\n",
@@ -295,7 +298,7 @@ def main():
             if case in ("non-tty", "noconfirm"):
                 if "Requires check: skipped: devel update requires check" not in output or "devel tracking bootstrap interaction was unavailable" in output or "AUR update: Cancelled" in output or "Error:" in output:
                     raise SystemExit(f"ineligible bootstrap invented a decision or failed: {case}")
-            if case in ("cancel", "eof"):
+            if case in ("cancel", "eof") or case.startswith("observation-cancel-"):
                 if "AUR update: Cancelled" not in output or any(reason in output for reason in bootstrap_reasons.values()):
                     raise SystemExit(f"bootstrap cancellation became an optional skip: {case}")
             if case in ("acquire-cleanup", "review-decline-cleanup", "review-cancel-cleanup", "multi-pinned-review-q-cleanup"):
