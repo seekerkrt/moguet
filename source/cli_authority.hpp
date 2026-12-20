@@ -207,8 +207,24 @@ constexpr const PacmanValueOptionSpec* find_pacman_value_option(
     return nullptr;
 }
 
+// A short value option ends the cluster even if its attached value looks like modifiers.
+constexpr std::string_view pacman_short_options(std::string_view argument) noexcept {
+    if(!argument.starts_with("-") || argument.starts_with("--")) return {};
+    for(std::size_t i = 1; i < argument.size(); ++i) {
+        for(const auto& spec : PACMAN_VALUE_OPTIONS) {
+            if(spec.token.size() == 2 && spec.token[1] == argument[i]) return argument.substr(0, i + 1);
+        }
+    }
+    return argument;
+}
+
 constexpr bool pacman_option_needs_following_value(
     std::string_view argument) noexcept {
+    const auto cluster = pacman_short_options(argument);
+    if(cluster.size() >= 2 && cluster == argument) {
+        for(const auto& spec : PACMAN_VALUE_OPTIONS)
+            if(spec.token.size() == 2 && spec.token[1] == cluster.back()) return true;
+    }
     return argument.find('=') == std::string_view::npos &&
            find_pacman_value_option(argument) != nullptr;
 }

@@ -137,8 +137,7 @@ SyncInvocationRouteClassification classify_sync_invocation_route(
 // nulloptならvalid。messageの表示と終了statusはrunnerが所有する。
 std::optional<std::string> validate_source_selection_operation(
     const ParsedCliArguments& parsed);
-bool pacman_operation_requests_refresh(
-    const std::string& operation, const std::vector<std::string>& flags);
+bool pacman_operation_requests_refresh(const ParsedCliArguments& parsed);
 std::optional<std::string> unsupported_source_sync_option(
     const ParsedCliArguments& parsed);
 

@@ -253,7 +253,8 @@ SourceSelectableSyncOperation source_selectable_sync_operation(const ParsedCliAr
     bool has_info = false;
     bool has_unsupported_modifier = false;
 
-    auto inspect_short_modifiers = [&](const std::string& option, size_t first_modifier) {
+    auto inspect_short_modifiers = [&](std::string_view option, size_t first_modifier) {
+        option = cli_authority::pacman_short_options(option);
         if(option.size() <= first_modifier || option[0] != '-' || option.starts_with("--")) return;
         for(size_t i = first_modifier; i < option.size(); ++i) {
             switch(option[i]) {
@@ -322,28 +323,12 @@ SyncInvocationRouteClassification classify_sync_invocation_route(
         "Unknown package source selection."));
 }
 
-bool pacman_operation_requests_refresh(
-    const std::string& operation, const std::vector<std::string>& flags) {
-    auto short_option_requests_refresh = [](const std::string& option) {
-        if(option.size() < 2 || option[0] != '-' || option[1] == '-') return false;
-        return std::find(option.begin() + 1, option.end(), 'y') != option.end();
-    };
-
-    if(short_option_requests_refresh(operation)) return true;
-
-    bool option_value_expected = false;
-    // POLICY(#172): flags[0] は operation。残りは元の option 順で、値を取る option の次は判定対象外にする。
-    for(size_t i = 1; i < flags.size(); ++i) {
-        const std::string& flag = flags[i];
-        if(option_value_expected) {
-            option_value_expected = false;
-            continue;
-        }
-        if(flag == "--") break;
-        if(flag == "--refresh" || short_option_requests_refresh(flag)) return true;
-        option_value_expected = pacman_option_takes_value(flag);
-    }
-    return false;
+bool pacman_operation_requests_refresh(const ParsedCliArguments& parsed) {
+    return std::any_of(parsed.tokens.begin(), parsed.tokens.end(), [](const auto& token) {
+        if(token.role != CliTokenRole::Operation && token.role != CliTokenRole::PacmanOption) return false;
+        return token.value == "--refresh" ||
+               cli_authority::pacman_short_options(token.value).find('y') != std::string_view::npos;
+    });
 }
 
 std::optional<std::string> validate_source_selection_operation(
@@ -360,7 +345,7 @@ std::optional<std::string> validate_source_selection_operation(
     }
 
     const std::string selector = package_source_selection_option(parsed.source_selection);
-    const bool requests_refresh = pacman_operation_requests_refresh(parsed.operation, parsed.flags);
+    const bool requests_refresh = pacman_operation_requests_refresh(parsed);
     SourceSelectableSyncOperation sync_operation = source_selectable_sync_operation(parsed);
 
     if(parsed.source_selection == PackageSourceSelection::AurOnly && requests_refresh) {

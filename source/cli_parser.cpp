@@ -267,6 +267,8 @@ std::optional<ParsedCliArguments> parse_cli_arguments(int argc, char* argv[]) {
 
             has_operation = true;
             parsed.operation = arg;
+            if(arg.size() >= 2 && arg[0] == '-' && std::string_view("DFQRSTU").find(arg[1]) != std::string_view::npos &&
+               pacman_option_takes_value(arg)) parsed.pending_option = arg;
             parsed.tokens.push_back(
                 ParsedCliToken{arg, static_cast<std::size_t>(i), CliTokenRole::Operation});
             parsed.ordered_pacman_args.push_back(arg);

@@ -752,19 +752,20 @@ int run_moguet(int argc, char* argv[]) {
                     repo_only->ordered_pacman_args, g_config);
             }
 
-            bool requests_refresh = pacman_operation_requests_refresh(operation, flags);
+            const auto modifiers = cli_authority::pacman_short_options(operation);
+            bool requests_refresh = pacman_operation_requests_refresh(parsed);
             bool is_sync = operation.starts_with("-S");
             bool is_query = operation.starts_with("-Q");
-            bool is_foreign_updates = (is_query && operation.find('u') != std::string::npos && operation.find('a') != std::string::npos);
+            bool is_foreign_updates = (is_query && modifiers.find('u') != std::string::npos && modifiers.find('a') != std::string::npos);
             SourceSelectableSyncOperation selected_sync_operation = source_selectable_sync_operation(parsed);
             bool is_search = parsed.source_selection == PackageSourceSelection::Auto
-                                 ? (is_sync && operation.find('s') != std::string::npos)
+                                 ? (is_sync && modifiers.find('s') != std::string::npos)
                                  : selected_sync_operation == SourceSelectableSyncOperation::Search;
             bool is_info = parsed.source_selection == PackageSourceSelection::Auto
-                               ? (is_sync && operation.find('i') != std::string::npos)
+                               ? (is_sync && modifiers.find('i') != std::string::npos)
                                : selected_sync_operation == SourceSelectableSyncOperation::Info;
-            bool is_clean = (is_sync && operation.find('c') != std::string::npos);
-            bool is_sys_upgrade = (is_sync && (operation.find('u') != std::string::npos || operation.find('y') != std::string::npos));
+            bool is_clean = (is_sync && modifiers.find('c') != std::string::npos);
+            bool is_sys_upgrade = (is_sync && (modifiers.find('u') != std::string::npos || modifiers.find('y') != std::string::npos));
             bool needs_sudo =
                 is_sync || operation.starts_with("-R") || operation.starts_with("-U") ||
                 operation.starts_with("-D") || (operation.starts_with("-F") && requests_refresh);
