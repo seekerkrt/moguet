@@ -899,7 +899,7 @@ configによるONも含め、当回のGit revision trackingを無効化します
 .PP
 対象はexact target-less Auto -Syu / -Su、exact target-less -Qua、upgrade、upgrade-aur、upgrade-allです。
 5 update routeでは--dry-runとも併用できますが、-Qua --dry-runは非対応です。--repo / --aur、target-bearing
-form、alternate -Qau等のdelegated pacman form、build、inspection、source maintenance routeはOFF指定も
+form、単独の-Qau、pacmanへの委譲形、build、inspection、source maintenance routeはOFF指定も
 mutation前に拒否します。help/versionの実際のoption occurrenceはconfig/XDG/logging初期化前に拒否します。
 対応する-Quaはpacman tailや-- markerを伴わず、既存Moguet --details / --noconfirmは利用できます。
 pacman option valueや--後のopaque operandは値/operandのままです。config trueだけではscope外へtrackingを追加しません。

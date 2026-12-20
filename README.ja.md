@@ -604,8 +604,7 @@ last-one-winsにせずusage error（exit 1）とします。対象はexact targe
 既定のDBを照会します。対象、DBや設定の変更、追加の修飾子、終端記号は
 DB照会やRPCの前に終了1で拒否します。単独の`-Qau`は追跡設定にかかわらず
 版だけを比較します。`-Qu -a` などの分離形は引き続きpacmanに委譲します。
-明示optionはOFF指定も含め、`--repo` / `--aur`、target-bearing form、`-Qau`等のdelegated
-pacman form、`build`、inspection、source maintenance routeでmutation前に拒否します。
+明示optionはOFF指定も含め、`--repo` / `--aur`、target-bearing form、`-Qau`、pacmanへの委譲形、`build`、inspection、source maintenance routeでmutation前に拒否します。
 help/versionでも実際のoption指定はconfig読込み・XDG/logging初期化前に拒否します。
 pacman optionの値や`--`後のoperandとして消費される同名tokenは、Moguetのpolicy指定へ
 変えません。config trueだけでは対象外routeへtrackingを追加しません。

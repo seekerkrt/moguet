@@ -704,7 +704,7 @@ extra modifiers and the end-of-options marker fail with status 1 before database
 access or RPC. Bare `-Qau` checks versions only, even with tracking enabled.
 Separate forms such as `-Qu -a` still go to pacman.
 Explicit options, including OFF, reject `--repo` / `--aur`, target-bearing
-forms, `-Qau` and other delegated pacman forms, `build`, inspection and source
+forms, `-Qau` and delegated pacman forms, `build`, inspection and source
 maintenance routes before mutation. Help/version reject an actual option
 occurrence before reading config or initializing XDG/logging. A token consumed
 as a pacman option value or after `--` remains a value/operand, rather than
