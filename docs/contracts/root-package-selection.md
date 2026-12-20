@@ -20,6 +20,10 @@ root package discoveryの正式入口は`moguet -S --select [--needed] <query>`�
 
 `--needed`はselection自体をskipせず、planningやbuildもskipしない。supported routeでselectionとpreflightを完了した後、そのrouteが所有するfinal installにだけ適用する。
 
+検索候補の順位はUsageがSearchとInstallの両方を許可するrepoの順序に従う。
+依存候補のindex、設定変更の照合、設定順の表示には検索対象外を含む全設定順を使う。
+検索でrepoを観測しない場合も、依存解決で観測した全順があればその順序を表示する。
+
 official searchとArch package groupはread-only libalpm metadata、AUR searchはtyped AUR responseをauthorityとする。pacmanのhuman-readable search outputやsync database formatをroot candidateへparseしない。Autoで一方のsource queryがfailureした場合、failureをempty resultへflattenした不完全なsnapshotからselectionを続行しない。
 
 ### Search candidate ranking

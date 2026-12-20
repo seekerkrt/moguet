@@ -1783,8 +1783,7 @@ PacmanRepositoryConfiguration resolve_pacman_repository_configuration(
     return PacmanRepositoryConfiguration{std::move(paths), std::move(names)};
 }
 
-PacmanRepositoryConfiguration
-resolve_pacman_root_search_repository_configuration() {
+RootSearchRepositoryConfiguration resolve_pacman_root_search_repository_configuration() {
     PacmanRepositoryConfiguration configuration =
         resolve_pacman_repository_configuration();
 
@@ -1808,18 +1807,19 @@ resolve_pacman_root_search_repository_configuration() {
         }
     }
 
-    configuration.repository_names = std::move(eligible_repository_names);
-    return configuration;
+    return {{std::move(configuration.database_paths), std::move(eligible_repository_names)},
+            std::move(configuration.repository_names)};
 }
 
 RepositoryPackageSearchResult query_repository_root_package_search(
     const std::string& query) {
     try {
-        PacmanRepositoryConfiguration configuration =
-            resolve_pacman_root_search_repository_configuration();
-        RepositoryPackageMetadataSession session =
-            RepositoryPackageMetadataSession::open(configuration);
-        return session.query_root_package_search(query);
+        auto configuration = resolve_pacman_root_search_repository_configuration();
+        auto session = RepositoryPackageMetadataSession::open(configuration.searchable);
+        auto result = session.query_root_package_search(query);
+        if(auto* snapshot = std::get_if<RepositoryPackageSearchSnapshot>(&result))
+            snapshot->configured_order = std::move(configuration.configured_order);
+        return result;
     } catch(const PackageMetadataError& error) {
         return error.failure();
     }

@@ -804,13 +804,15 @@ SyncRelationRoot observe_selected_repository_root(
     const auto& identity = target.identity();
     // Selection sees only Search+Install repositories. Exact observations
     // retain the full configured order, including sync-only repositories.
-    const auto search = resolve_pacman_root_search_repository_configuration();
+    const auto current = resolve_pacman_root_search_repository_configuration();
+    const auto& search = current.searchable;
     const auto configuration = resolve_pacman_repository_configuration();
     const auto result = observe_repository_exact_package(configuration, identity.package_name);
     const auto* observation = std::get_if<RepositoryExactPackageObservation>(&result);
     // The first same-name package may be from a different repository.
     if(observation && observation->configured_repository_order == configuration.repository_names &&
-       snapshot.repository_order == search.repository_names &&
+       snapshot.repository_order == current.configured_order && current.configured_order == configuration.repository_names &&
+       snapshot.searchable_order == search.repository_names &&
        search.database_paths.root_dir == configuration.database_paths.root_dir &&
        search.database_paths.db_path == configuration.database_paths.db_path &&
        std::find(search.repository_names.begin(), search.repository_names.end(), identity.repository_name) != search.repository_names.end()) {
@@ -1051,6 +1053,10 @@ RootPackageInstallPreparation prepare_root_package_install(
             return roots;
         });
         plan_resolved = true;
+        if(prepared.discovery_snapshot->repository_order && plan.configured_repository_order &&
+           prepared.discovery_snapshot->repository_order != plan.configured_repository_order)
+            throw std::runtime_error(localization::translate_message(
+                "Repository authority changed during sync build-plan resolution."));
         require_selected_aur_root_plan_correlation(
             projection.aur_targets(), plan);
         require_executable_build_plan(

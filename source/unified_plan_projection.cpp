@@ -2130,6 +2130,8 @@ void append_blocked_root_preparation(
         }
         observation.configured_repository_order.emplace(
             std::cref(discovery_order));
+    } else if(plan_repository_order) {
+        observation.configured_repository_order.emplace(std::cref(*plan_repository_order));
     }
 
     if(!failure.routing_projection.has_value()) {
@@ -2549,6 +2551,8 @@ std::unique_ptr<UnifiedPlanProjection> project_root_package_unified_plan(
         }
         observation.configured_repository_order.emplace(
             std::cref(discovery.repository_order.value()));
+    } else if(plan_repository_order) {
+        observation.configured_repository_order.emplace(std::cref(*plan_repository_order));
     }
     observation.route_preflight_authorities.push_back(
         UnifiedPlanBorrowedAuthorityReference<

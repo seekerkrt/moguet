@@ -31,6 +31,9 @@ struct RootPackageSearchSnapshot {
     // authority; it is distinct from a queried configuration with no entries.
     std::optional<std::vector<std::string>> repository_order = std::nullopt;
 
+    // Ranking uses only Search+Install. Dependency indices refer to the full order above.
+    std::optional<std::vector<std::string>> searchable_order = std::nullopt;
+
     bool operator==(const RootPackageSearchSnapshot&) const = default;
 };
 

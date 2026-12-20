@@ -508,8 +508,8 @@ void test_root_search_repository_configuration_filters_usage_in_order() {
     enqueue_repository_usage_output(
         "'archive'", "Sync\nInstall\nUpgrade\n");
 
-    PacmanRepositoryConfiguration configuration =
-        resolve_pacman_root_search_repository_configuration();
+    auto search = resolve_pacman_root_search_repository_configuration();
+    const auto& configuration = search.searchable;
 
     expect(
         configuration.repository_names ==
@@ -551,8 +551,8 @@ void test_root_search_repository_usage_command_is_quoted() {
     set_repository_configuration_outputs("odd'repository\n");
     enqueue_repository_usage_output("'odd'\\''repository'", "All\n");
 
-    PacmanRepositoryConfiguration configuration =
-        resolve_pacman_root_search_repository_configuration();
+    auto search = resolve_pacman_root_search_repository_configuration();
+    const auto& configuration = search.searchable;
 
     expect(
         configuration.repository_names ==
@@ -2517,7 +2517,8 @@ void test_repository_root_search_free_function_uses_one_session() {
         require_result_alternative<RepositoryPackageSearchSnapshot>(
             result, "repository root search free function");
     expect(
-        snapshot.repository_order ==
+        snapshot.configured_order == std::vector<std::string>({"core", "extra", "disabled"}) &&
+            snapshot.repository_order ==
                 std::vector<std::string>({"core", "extra"}) &&
             snapshot.matches.size() == 1 &&
             snapshot.matches[0].repository_name == "extra",

@@ -2176,6 +2176,8 @@ archive
 extra'
 printf 'core mixed-repo 1 1\nextra mixed-repo 1 1\n' > "$repository_metadata_state"
 run_status_pty 0 '1 2\n' --details --dry-run -S --select select-mixed
+assert_contains "  2. archive" "$output_file"
+assert_contains "  3. extra" "$output_file"
 assert_no_mutation_events
 
 setup_case mixed-selected-missing

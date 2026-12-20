@@ -438,6 +438,7 @@ PreparedRootPackageInstall make_root_prepared(
     std::optional<std::vector<std::string>> repository_order) {
     RootPackageSearchSnapshot discovery;
     discovery.repository_order = std::move(repository_order);
+    if(discovery.repository_order) discovery.searchable_order = std::vector<std::string>{"core", "extra"};
     if(include_repository) {
         discovery.candidates.push_back(
             repository_candidate("core", "repo-root"));
@@ -1124,6 +1125,14 @@ void test_projection_lifetime_and_root_authorities() {
 }
 
 void test_root_repository_order_known_and_unknown() {
+    for(const auto& changed : std::vector<std::vector<std::string>>{
+            {"core", "extra"}, {"core", "extra", "multilib", "disabled"}, {"extra", "core", "multilib"}}) {
+        const auto drift = make_root_prepared(true, true, changed);
+        expect_invalid_argument([&] {
+            (void)project_root_package_unified_plan({std::cref(drift)});
+        },
+                                "full configured order drift despite unchanged search order");
+    }
     const PreparedRootPackageInstall repository_only = make_root_prepared(
         true, false, std::vector<std::string>{"core", "extra"});
     const std::unique_ptr<UnifiedPlanProjection> repository_projection =
@@ -1165,8 +1174,9 @@ void test_root_repository_order_known_and_unknown() {
     const UnifiedPlanObservation& aur_observation =
         require_observation(*aur_projection, "AUR-only root");
     expect(
-        aur_observation.configured_repository_order() == nullptr,
-        "unqueried repository authority was flattened to known empty");
+        !aur_only.discovery_snapshot->repository_order && aur_observation.configured_repository_order() &&
+            &aur_observation.configured_repository_order()->configured_order() == &*aur_only.aur_build_plan->configured_repository_order,
+        "AUR-only discovery must not hide the full order observed by dependency resolution");
     expect(
         has_phase(
             aur_observation,

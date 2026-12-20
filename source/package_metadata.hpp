@@ -48,6 +48,8 @@ struct RepositoryPackageSearchMatch {
 struct RepositoryPackageSearchSnapshot {
     std::vector<std::string> repository_order;
     std::vector<RepositoryPackageSearchMatch> matches;
+    // Session-only searches have no observation of excluded repositories.
+    std::optional<std::vector<std::string>> configured_order = std::nullopt;
 };
 
 // Installed package stateについて断言できる範囲を保持する。
@@ -382,8 +384,11 @@ PacmanRepositoryConfiguration resolve_pacman_repository_configuration();
 // process deadline. Existing general metadata callers retain their old path.
 PacmanRepositoryConfiguration resolve_pacman_repository_configuration(
     std::size_t configuration_capture_limit);
-PacmanRepositoryConfiguration
-resolve_pacman_root_search_repository_configuration();
+struct RootSearchRepositoryConfiguration {
+    PacmanRepositoryConfiguration searchable;
+    std::vector<std::string> configured_order;
+};
+RootSearchRepositoryConfiguration resolve_pacman_root_search_repository_configuration();
 
 RepositoryPackageSearchResult query_repository_root_package_search(
     const std::string& query);
