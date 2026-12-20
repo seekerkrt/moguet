@@ -2416,10 +2416,6 @@ SystemSourceUpgradeResult execute_prepared_system_source_upgrade(
                                   &preparation)) {
                         map_registered_unknown_skip(
                             source_result, *skipped);
-                        if(!skipped->diagnostic.empty()) {
-                            add_source_diagnostic(
-                                skipped->diagnostic, false);
-                        }
                     } else {
                         RegisteredSourcePackageBaseExecutionResult execution =
                             execute_prepared_package_base_source_build_work_item_typed(
@@ -2473,13 +2469,11 @@ SystemSourceUpgradeResult execute_prepared_system_source_upgrade(
                         result.stopped_phase = SystemSourceUpgradePhase::RegisteredSource;
                         return result;
                     }
-                    if(execution.status ==
-                           SourceBuildExecutionStatus::
-                               UpdateStatusUnknownSkipped &&
-                       !execution.diagnostic.empty()) {
-                        add_source_diagnostic(
-                            execution.diagnostic, false);
-                    }
+                }
+                // Both source paths have transferred their final diagnostic to this result.
+                if(source_result.failure_kind == RegisteredSourceUpgradeFailureKind::UpdateStatusUnknownSkipped &&
+                   source_result.diagnostic && !source_result.diagnostic->empty()) {
+                    add_source_diagnostic(*source_result.diagnostic, false);
                 }
             } catch(const RegisteredSourcePackageBaseCleanupError& error) {
                 if(auto failure = map_registered_package_base_result(

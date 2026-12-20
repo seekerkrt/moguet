@@ -24,6 +24,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -1334,7 +1335,11 @@ void print_system_reviewed_source_outcomes(
     }
 }
 
-void print_system_failures(const SystemSourceUpgradeResult& result) {
+// Keep equal messages for distinct registrations and phases.
+using SourceDiagnosticKey = std::tuple<SystemSourceUpgradePhase, std::optional<std::size_t>,
+                                       std::optional<std::string>, std::optional<std::string>, std::string>;
+
+void print_system_failures(const SystemSourceUpgradeResult& result, std::set<SourceDiagnosticKey>& printed) {
     if(result.system.diagnostic.has_value() &&
        !result.system.diagnostic->empty()) {
         Logger::error(localization::format_translated_message(
@@ -1349,6 +1354,9 @@ void print_system_failures(const SystemSourceUpgradeResult& result) {
             Logger::error(localization::format_translated_message(
                 "registered source failure: {}: {}",
                 source.preference_package_name, *source.diagnostic));
+            if(source.failure_kind == RegisteredSourceUpgradeFailureKind::UpdateStatusUnknownSkipped)
+                printed.emplace(SystemSourceUpgradePhase::RegisteredSource, source.original_preference_index,
+                                source.preference_package_name, source.resolved_package_base, *source.diagnostic);
         }
         if((source.status ==
                 RegisteredSourceUpgradeStatus::UpdatedCleanupFailed ||
@@ -1365,8 +1373,7 @@ void print_system_failures(const SystemSourceUpgradeResult& result) {
 }
 
 void print_system_issues_and_diagnostics(
-    const SystemSourceUpgradeResult& result) {
-    std::set<std::string> issue_diagnostics;
+    const SystemSourceUpgradeResult& result, std::set<SourceDiagnosticKey>& printed) {
     for(const SystemSourceUpgradeIssue& issue : result.issues) {
         const std::string kind = system_issue_kind_label(issue.kind);
         const std::string impact = system_issue_impact_label(issue.impact);
@@ -1429,16 +1436,15 @@ void print_system_issues_and_diagnostics(
         }
         report_runtime_diagnostic(RuntimeDiagnosticPresentation{
             system_issue_severity(issue.impact), std::move(message)});
-        issue_diagnostics.insert(diagnostic_key(
-            system_source_phase_label(issue.phase), issue.diagnostic));
+        printed.emplace(issue.phase, issue.original_preference_index, issue.preference_package_name,
+                        issue.resolved_package_base, issue.diagnostic);
     }
 
     for(const SystemSourceUpgradeDiagnostic& diagnostic :
         result.diagnostics) {
         if(diagnostic.diagnostic.empty() ||
-           issue_diagnostics.contains(diagnostic_key(
-               system_source_phase_label(diagnostic.phase),
-               diagnostic.diagnostic))) {
+           printed.contains({diagnostic.phase, diagnostic.original_preference_index, diagnostic.preference_package_name,
+                             diagnostic.resolved_package_base, diagnostic.diagnostic})) {
             continue;
         }
         Logger::error(localization::format_translated_message(
@@ -1825,8 +1831,9 @@ void print_details(
     const AurUpdateCliPresentation* presentation) {
     std::set<std::string> printed_warning_keys;
     print_system_warnings(result.system_source, printed_warning_keys);
-    print_system_failures(result.system_source);
-    print_system_issues_and_diagnostics(result.system_source);
+    std::set<SourceDiagnosticKey> printed_sources;
+    print_system_failures(result.system_source, printed_sources);
+    print_system_issues_and_diagnostics(result.system_source, printed_sources);
     print_adapter_issues(result);
 
     if(result.aur.operation_result.has_value()) {

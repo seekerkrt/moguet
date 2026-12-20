@@ -1540,6 +1540,16 @@ assert_exact_line "    診断: 未対応" "$stdout_file"
 assert_exact_line "    診断: 確認が必要" "$stdout_file"
 assert_contains "    実行を阻害" "$stdout_file"
 
+for language in en ja; do
+    for detail in '' --details; do
+        setup_case "unknown-$language-$detail" unknown-registered-sources
+        LOCPATH=$locale_root LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 LANGUAGE=$language run_status 1 upgrade-all $detail
+        assert_occurrence_count 2 "same skip reason" "$stderr_file"
+        assert_contains "unknown-1" "$stderr_file"
+        assert_contains "unknown-2" "$stderr_file"
+    done
+done
+
 setup_case localized-partial-failure stopped-on-source-failure
 LOCPATH=$locale_root \
 LANG=en_US.UTF-8 \
@@ -1610,7 +1620,7 @@ assert_exact_line "  操作結果: 不整合" "$stdout_file"
 assert_exact_line "  パッケージ状態の観測: 未検証" "$stdout_file"
 assert_exact_line "    診断: 内部不整合" "$stdout_file"
 
-if [ "$case_count" -ne 251 ]; then
+if [ "$case_count" -ne 255 ]; then
     echo "upgrade-all command test scenario count drifted: $case_count" >&2
     exit 1
 fi
