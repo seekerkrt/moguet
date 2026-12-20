@@ -1860,19 +1860,20 @@ void test_new_checkout_handoff() {
         }
         expect(fs::is_directory(root.path() / "another") && fs::is_directory(root.path() / "moved"),
                "rollback followed a replacement");
-        {
+        for(bool fail_before_lock : {false, true}) {
             int competing = -1;
             fs::path busy;
             StagedDirectoryHookScope hook([&](const fs::path& staged) {
                 busy = staged;
                 competing = open(staged.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
                 expect(competing >= 0 && flock(competing, LOCK_EX | LOCK_NB) == 0, "failed to simulate busy staging");
+                if(fail_before_lock) throw std::system_error(EIO, std::generic_category());
             });
             bool refused = false;
             try {
                 DirCleanupGuard guard(root, "busy");
             } catch(const std::system_error& error) {
-                refused = error.code().value() == EWOULDBLOCK;
+                refused = error.code().value() == (fail_before_lock ? EIO : EWOULDBLOCK);
             }
             expect(refused && fs::is_directory(busy) && !fs::exists(root.path() / "busy"), "busy directory removed or published");
             close(competing);

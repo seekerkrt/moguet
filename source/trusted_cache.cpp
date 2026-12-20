@@ -1960,6 +1960,10 @@ ValidatedCachePath create_cache_directory(
     const auto leaf_offset = staging_template.size() - staging_leaf.size();
     std::string final_leaf = TrustedCacheAccess::leaf(missing);
     OwnedFileDescriptor opened_staging;
+    // Detect an exhausted descriptor table before creating even a temporary
+    // checkout. An unexpected later open failure still grants no ownership.
+    OwnedFileDescriptor reserved;
+    if(checkout_descriptor) reserved = duplicate_descriptor(state->directory_descriptor, TrustedCacheStage::ChildCreation);
     char* created_path = mkdtemp(writable_template.data());
     if(created_path == nullptr) {
         const int creation_error = errno;
@@ -1988,7 +1992,7 @@ ValidatedCachePath create_cache_directory(
             metadata_error);
     }
 
-    bool rollback_required = true;
+    bool may_rollback = checkout_descriptor == nullptr;
     try {
         require_safe_direct_child_status(
             created_status, state->owner, state->device,
@@ -1999,6 +2003,7 @@ ValidatedCachePath create_cache_directory(
                 TrustedCacheErrorCode::UnsafePermissions);
         }
 
+        reserved = OwnedFileDescriptor{};
         const int staging_descriptor =
             open_child_directory_without_mount_crossing(
                 state->directory_descriptor, staging_leaf);
@@ -2026,6 +2031,14 @@ ValidatedCachePath create_cache_directory(
 #ifdef MOGUET_ENABLE_TRUSTED_CACHE_TEST_HOOKS
         notify_staged_directory_test_hook(root.path() / staging_leaf);
 #endif
+        if(checkout_descriptor) {
+            int status;
+            do {
+                status = flock(opened_staging.get(), LOCK_EX | LOCK_NB);
+            } while(status != 0 && errno == EINTR);
+            if(status != 0) throw std::system_error(errno, std::generic_category(), "Failed to lock staged checkout");
+            may_rollback = true;
+        }
         require_root_unchanged(root, TrustedCacheStage::ChildCreation);
         struct stat named_staging_status{};
         if(fstatat(
@@ -2054,21 +2067,6 @@ ValidatedCachePath create_cache_directory(
                 TrustedCacheStage::ChildCreation,
                 TrustedCacheErrorCode::UnsafePermissions);
         }
-        if(checkout_descriptor) {
-            int status;
-            do {
-                status = flock(opened_staging.get(), LOCK_EX | LOCK_NB);
-            } while(status != 0 && errno == EINTR);
-            if(status != 0) {
-                const int error = errno;
-                rollback_required = false;
-                Logger::warn_noexcept([&]() {
-                    return localization::format_translated_message(
-                        "Cannot lock staged checkout {} for {}. The directory was preserved.", staging_leaf, final_leaf);
-                });
-                throw std::system_error(error, std::generic_category(), "Failed to lock staged checkout");
-            }
-        }
         if(syscall(
                SYS_renameat2, state->directory_descriptor,
                staging_leaf.c_str(), state->directory_descriptor,
@@ -2093,10 +2091,14 @@ ValidatedCachePath create_cache_directory(
         created = revalidate_trusted_cache_path(
             created, CachePathRequirement::ExistingDirectory);
         if(checkout_descriptor) *checkout_descriptor = opened_staging.release();
-        rollback_required = false;
         return created;
     } catch(...) {
-        if(rollback_required) {
+        if(!may_rollback) {
+            Logger::warn_noexcept([&]() {
+                return localization::format_translated_message(
+                    "Cannot lock staged checkout {} for {}. The directory was preserved.", staging_leaf, final_leaf);
+            });
+        } else {
             rollback_staged_cache_directory_noexcept(
                 root, state->directory_descriptor, staging_leaf,
                 created_status);
