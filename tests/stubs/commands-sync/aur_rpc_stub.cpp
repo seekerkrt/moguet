@@ -151,7 +151,11 @@ std::optional<AurPackageInfo> fixture_info(const std::string& package_name) {
         return package_info_with_base(package_name, "resolved-base");
     }
     if(package_name == "split-one" || package_name == "split-two") {
-        return package_info_with_base(package_name, "split-suite");
+        auto info = package_info_with_base(package_name, "split-suite");
+        if(const char* mode = std::getenv("MOGUET_TEST_SPLIT_DEPENDENCY")) {
+            if(package_name == "split-two" || std::string(mode) == "shared") info.Depends = {"plan-b"};
+        }
+        return info;
     }
 
     return std::nullopt;

@@ -2199,6 +2199,28 @@ assert_cache_entry_absent selected-base
 assert_cache_entry_absent resolved-base
 assert_state_log_absent
 
+for mode in later earlier shared; do
+    setup_case "sync-split-dependency-$mode"
+    export MOGUET_TEST_SPLIT_DEPENDENCY=$mode
+    export MOGUET_TEST_MAKEPKG_ARTIFACT_IDENTITIES='split-suite|split-one|1.0-1
+split-suite|split-two|1.0-1
+plan-b|plan-b|1.0-1'
+    if [ "$mode" = earlier ]; then
+        run_status 0 --noedit --nodiff -S --aur split-two split-one
+    else
+        run_status 0 --noedit --nodiff -S --aur split-one split-two
+    fi
+    dependency_clone="git clone https://aur.archlinux.org/plan-b.git plan-b"
+    suite_clone="git clone https://aur.archlinux.org/split-suite.git split-suite"
+    assert_event_before "$dependency_clone" "$suite_clone"
+    assert_event_count 1 "$dependency_clone"
+    assert_event_count 1 "$suite_clone"
+    assert_event_count 2 "makepkg -sc"
+    assert_event_pattern_count 1 '^sudo pacman -U -- .*split-one-'
+    assert_event_pattern_count 1 '^sudo pacman -U -- .*split-two-'
+    unset MOGUET_TEST_SPLIT_DEPENDENCY
+done
+
 setup_case select-same-package-base-aggregates-one-build
 MOGUET_TEST_MAKEPKG_ARTIFACT_IDENTITIES='split-suite|split-one|1.0-1
 split-suite|split-two|1.0-1'

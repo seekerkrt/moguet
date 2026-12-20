@@ -1544,14 +1544,21 @@ SyncInstallPreparation prepare_sync_install(
                     aur_build_plan.value(),
                     source_selection == PackageSourceSelection::Auto,
                     source_sync_options.needed);
-            for(auto& work_item : aur_work_items) {
+            // A later child can introduce a dependency of an earlier split
+            // root. Keep the plan's Base order when interleaving repo work,
+            // without changing which roots actually require each child.
+            std::vector<std::size_t> slots(aur_work_items.size());
+            std::size_t next_slot = aur_plan_targets.size();
+            for(std::size_t i = aur_work_items.size(); i > 0; --i) {
+                next_slot = std::min(next_slot, earliest_root_index_for_source_build_work_item(
+                                                    *aur_build_plan, aur_work_items[i - 1]));
+                slots[i - 1] = next_slot;
+            }
+            for(std::size_t i = 0; i < aur_work_items.size(); ++i) {
+                auto& work_item = aur_work_items[i];
                 work_item.request.suppress_review_recipe_edit_capture =
                     source_selection == PackageSourceSelection::Auto;
-                const std::size_t root_index =
-                    earliest_root_index_for_source_build_work_item(
-                        aur_build_plan.value(), work_item);
-                aur_work_items_by_root[root_index].push_back(
-                    std::move(work_item));
+                aur_work_items_by_root[slots[i]].push_back(std::move(work_item));
             }
         } catch(const SourcePreferenceError& error) {
             return fail(error.failure());
