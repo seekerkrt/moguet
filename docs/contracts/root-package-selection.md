@@ -82,6 +82,11 @@ NormalのTTY配色はAUR `-Ss`のsource・package・version・installedのstyle 
 
 selected repository rootはexactな`repository/package`のbinary routeへ明示的にprojectする。selected AUR rootはpackage nameとPackageBaseを保持したAUR routeへprojectする。package nameだけをAuto routingへ戻し、sourceを再推定してはならない。
 
+公式とAURを混在選択した場合、provider選択後の実行準備で、競合・置換宣言の有無によらず
+選択した公式対象を再照合する。全設定順と検索可能な順序、Search・Installの適格性、同じrepo・名前の
+存在を確認できなければ、dry-runと実行の両方で変更前に停止する。同名の別repoには切り替えない。
+関係評価のため同じ対象を照合済みなら、この準備内で重複して照会しない。公式だけの選択は従来どおり。
+
 mixed selectionではrepository rootsとAUR rootsをcandidate orderを保ったまま分ける。repository transaction failureではAUR rootsを未実行とし、AUR failureでは完了済みrepository transactionをrollbackしない。cross-source unified transaction、automatic rollbackは追加しない。完了済み、失敗、未実行を区別し、partial completionやfailureをsuccessへflattenしない。
 
 `#631` Slice 2で数値selection expression parserを共通化し、Slice 5でprovider selectionのpublic promptにも接続した。root固有の`@group` selectorはproviderへ適用しない。TTY gate、cancel / retry / EOF、no-default、selection-before-mutationは引き続きroot/providerの各sessionが所有する。#268のsplit artifact selection、conflicts / replaces、version solverも別責務として維持する。

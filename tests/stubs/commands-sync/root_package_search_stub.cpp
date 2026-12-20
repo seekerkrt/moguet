@@ -161,13 +161,11 @@ RootPackageSearchSnapshot repository_snapshot(
 
 RootPackageSearchSnapshot mixed_snapshot(RootPackageSearchScope scope) {
     RootPackageSearchSnapshot snapshot;
-    if(includes_repository(scope) && std::getenv("MOGUET_TEST_MIXED_CONFLICT")) {
+    if(includes_repository(scope)) {
         snapshot.searchable_order = std::vector<std::string>{"core", "extra"};
         snapshot.repository_order = snapshot.searchable_order;
         if(const auto* names = std::getenv("MOGUET_TEST_PACMAN_CONF_REPOSITORY_LIST"); names && std::string_view(names) == "core\narchive\nextra")
             snapshot.repository_order = std::vector<std::string>{"core", "archive", "extra"};
-    }
-    if(includes_repository(scope)) {
         snapshot.candidates.push_back(repository_candidate(
             "extra", "mixed-repo", "1.0-1",
             "mixed repository fixture"));

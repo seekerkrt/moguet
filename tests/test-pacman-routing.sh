@@ -144,6 +144,7 @@ assert_log_empty() {
 }
 
 python3 "$repo_root/tests/pacman_value_routing.py" "$test_binary"
+python3 "$repo_root/tests/mixed_selection.py" "$test_binary"
 
 run_ok "$tmp_dir/files-refresh.out" -Fy
 assert_only_command "sudo pacman -Fy"

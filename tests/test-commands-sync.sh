@@ -2187,7 +2187,14 @@ assert_contains "Repository authority changed" "$output_file"
 assert_no_mutation_events
 unset MOGUET_TEST_MIXED_CONFLICT
 
-setup_case select-mixed-repository-before-aur
+setup_mixed_selection() {
+    setup_case "$1"
+    export MOGUET_TEST_PACMAN_CONF_REPOSITORY_LIST='core
+extra'
+    printf 'core mixed-repo 1 1\nextra mixed-repo 1 1\n' > "$repository_metadata_state"
+}
+
+setup_mixed_selection select-mixed-repository-before-aur
 run_status_pty 0 '1 2\n' --noedit --nodiff -S --select --needed select-mixed
 mixed_repository_transaction='sudo pacman -S --needed -- extra/mixed-repo'
 assert_event "root search all select-mixed"
@@ -2201,20 +2208,21 @@ assert_event_pattern_count 1 '^sudo pacman -U --needed -- .*/mixed-aur-1\.0-1-x8
 assert_event_absent "sudo pacman -S --needed -- extra/mixed-repo mixed-aur"
 assert_cache_entry_present mixed-aur
 
-setup_case select-repository-failure-stops-aur-and-cache
+setup_mixed_selection select-repository-failure-stops-aur-and-cache
 export MOGUET_TEST_SUDO_MAIN_STATUS=42
 run_status_pty 42 '1 2\n' --noedit --nodiff -S --select select-mixed
 failed_selected_repository_transaction='sudo pacman -S -- extra/mixed-repo'
 assert_event "$failed_selected_repository_transaction"
 assert_event_count 1 "$failed_selected_repository_transaction"
-assert_event_count 1 "pacman-conf --verbose RootDir DBPath"
-assert_event_before "pacman-conf --verbose RootDir DBPath" "$failed_selected_repository_transaction"
+# Search eligibility + full repository order, then the existing build preflight.
+assert_event_count 3 "pacman-conf --verbose RootDir DBPath"
+assert_event_count_before 3 "pacman-conf --verbose RootDir DBPath" "$failed_selected_repository_transaction"
 assert_event_prefix_absent '^(git|makepkg) '
 assert_event_pattern_count 0 '^sudo pacman -U '
 assert_contains "The selected repository package transaction failed; selected AUR packages were not executed." "$output_file"
 assert_cache_entry_absent mixed-aur
 
-setup_case select-aur-failure-keeps-completed-repository-transaction
+setup_mixed_selection select-aur-failure-keeps-completed-repository-transaction
 export MOGUET_TEST_MAKEPKG_EXIT_CODE=47
 export MOGUET_TEST_MAKEPKG_PACKAGELIST_EXIT_CODE=0
 run_status_pty 1 '1 2\n' --noedit --nodiff -S --select select-mixed

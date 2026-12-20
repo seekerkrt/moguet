@@ -1052,13 +1052,18 @@ RootPackageInstallPreparation prepare_root_package_install(
         std::vector<std::size_t> invocation_indices;
         for(const auto& target : projection.aur_targets())
             invocation_indices.push_back(target.selection_index());
-        plan = resolve_sync_build_plan(aur_package_names, provider_selection_callback(config), invocation_indices, [&] {
+        // Relation checks observe the selected roots after the final provider
+        // choice. The same revalidation is required even without declarations.
+        bool roots_observed = false;
+        const auto observe_selected_roots = [&] {
             std::vector<SyncRelationRoot> roots;
             for(const auto& target : projection.repository_targets()) {
                 roots.push_back(observe_selected_repository_root(target, *prepared.discovery_snapshot));
             }
+            roots_observed = true;
             return roots;
-        });
+        };
+        plan = resolve_sync_build_plan(aur_package_names, provider_selection_callback(config), invocation_indices, observe_selected_roots);
         plan_resolved = true;
         if(prepared.discovery_snapshot->repository_order && plan.configured_repository_order &&
            prepared.discovery_snapshot->repository_order != plan.configured_repository_order)
@@ -1068,6 +1073,9 @@ RootPackageInstallPreparation prepare_root_package_install(
             projection.aur_targets(), plan);
         require_executable_build_plan(
             join_root_package_names(projection.aur_targets()), plan);
+        // Do not start additional configuration reads after a cancelled
+        // provider choice or mask an existing preparation failure.
+        if(!roots_observed && !projection.repository_targets().empty()) static_cast<void>(observe_selected_roots());
     } catch(const std::exception& error) {
         Logger::error(error.what());
         RootPackageInstallPreparationFailure failure = issue_failure(
