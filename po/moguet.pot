@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Moguet 2.13.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-20 19:56+0900\n"
+"POT-Creation-Date: 2026-12-20 19:59+0900\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1193,12 +1193,12 @@ msgstr ""
 msgid "  required child: {} -> {} {}"
 msgstr ""
 
+msgid "not attempted: the shared devel tracking bootstrap did not proceed"
+msgstr ""
+
 #. TRANSLATORS: The placeholder is a package name.
 #, c++-format
 msgid "  required child: {}"
-msgstr ""
-
-msgid "not attempted: the shared devel tracking bootstrap did not proceed"
 msgstr ""
 
 msgid "input validation"
@@ -1364,6 +1364,12 @@ msgid "failure category unavailable"
 msgstr ""
 
 msgid "Failed selected repository provider transaction has no diagnostic."
+msgstr ""
+
+msgid "  selected repository provider transaction did not start: preflight blocked installation."
+msgstr ""
+
+msgid "  selected repository provider transaction outcome unknown: check the installed packages before retrying."
 msgstr ""
 
 #, c++-format
@@ -2689,6 +2695,9 @@ msgid "completed"
 msgstr ""
 
 msgid "blocked before execution"
+msgstr ""
+
+msgid "repository provider transaction outcome unknown"
 msgstr ""
 
 msgid "stopped after repository provider transaction failure"

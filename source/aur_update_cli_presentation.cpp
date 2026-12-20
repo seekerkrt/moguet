@@ -4,6 +4,7 @@
 #include "application_identity.hpp"
 #include "cross_source_version_lock_observation.hpp"
 #include "localization.hpp"
+#include "terminal_safe_text.hpp"
 #include "reviewed_source_production_failure.hpp"
 #include "reviewed_source_production_outcome.hpp"
 
@@ -645,7 +646,7 @@ std::string child_outcome_label(
         case AurUpdateChildExecutionStatus::NotAttempted:
             // Decisions are collected before dispatch. An accepted item may
             // be first in the plan when a later decision cancels the invocation.
-            if(work_item.bootstrap_decision) return localization::translate_message("not attempted");
+            if(work_item.status == AurUpdateWorkItemExecutionStatus::NotAttempted && work_item.bootstrap_decision) return localization::translate_message("not attempted");
             return work_item.status == AurUpdateWorkItemExecutionStatus::NotAttempted
                        ? localization::translate_message(
                              "not attempted: prior work item stopped")
@@ -658,7 +659,7 @@ std::string child_outcome_label(
 
 std::string child_summary_line(
     const AurUpdateWorkItemExecutionResult& work_item,
-    const AurUpdateChildExecutionResult& child, bool shared_not_attempted) {
+    const AurUpdateChildExecutionResult& child, bool shared_not_attempted, bool provider_stopped) {
     if(child.selected_artifact.has_value()) {
         return localization::format_translated_message(
                    // TRANSLATORS: Package names and version are runtime data.
@@ -669,11 +670,16 @@ std::string child_summary_line(
                " (" + install_reason_label(child.desired_install_reason) +
                "): " + child_outcome_label(work_item, child.status);
     }
+    const auto outcome = [&] {
+        if(shared_not_attempted) return localization::translate_message("not attempted: the shared devel tracking bootstrap did not proceed");
+        if(provider_stopped && child.status == AurUpdateChildExecutionStatus::NotAttempted) return localization::translate_message("not attempted");
+        return child_outcome_label(work_item, child.status);
+    };
     return localization::format_translated_message(
                // TRANSLATORS: The placeholder is a package name.
                "  required child: {}", child.required_package_name) +
            " (" + install_reason_label(child.desired_install_reason) +
-           "): " + (shared_not_attempted ? localization::translate_message("not attempted: the shared devel tracking bootstrap did not proceed") : child_outcome_label(work_item, child.status));
+           "): " + outcome();
 }
 
 bool should_print_failure(AurUpdateWorkItemFailureKind kind) {
@@ -796,7 +802,7 @@ void append_work_item_presentation(
                                                          skipped_shared_bootstrap(target);
                                               });
             presentation.summary_lines.push_back(
-                child_summary_line(work_item, child, shared_not_attempted));
+                child_summary_line(work_item, child, shared_not_attempted, !result.selected_repository_provider_transaction.is_success()));
         }
         for(const ArtifactPackageIdentity& identity :
             work_item.unselected_artifacts) {
@@ -875,22 +881,26 @@ bool skipped_shared_bootstrap(const AurUpdateOperationTargetResult& target) noex
 AurUpdateCliPresentation format_aur_update_cli_presentation(
     const AurUpdateOperationResult& result) {
     AurUpdateCliPresentation presentation;
-    if(result.review_policy_diagnostic) presentation.error_lines.push_back(*result.review_policy_diagnostic);
+    if(result.review_policy_diagnostic) presentation.error_lines.push_back(terminal_safe_text::escape_utf8(*result.review_policy_diagnostic));
     const SelectedRepositoryProviderTransactionResult& provider_transaction =
         result.selected_repository_provider_transaction;
-    if(provider_transaction.status ==
-           SelectedRepositoryProviderTransactionStatus::Failed ||
-       provider_transaction.status ==
-           SelectedRepositoryProviderTransactionStatus::OutcomeUnknown) {
-        if(!provider_transaction.diagnostic.has_value() ||
-           provider_transaction.diagnostic->empty()) {
-            throw std::logic_error(localization::translate_message(
-                "Failed selected repository provider transaction has no diagnostic."));
-        }
+    using ProviderStatus = SelectedRepositoryProviderTransactionStatus;
+    if(!provider_transaction.is_success() && (!provider_transaction.diagnostic || provider_transaction.diagnostic->empty()))
+        throw std::logic_error(localization::translate_message(
+            "Failed selected repository provider transaction has no diagnostic."));
+    if(provider_transaction.status == ProviderStatus::BlockedBeforeExecution) {
+        // A policy fence already owns the explanation when it blocked dispatch.
+        if(!result.review_policy_diagnostic)
+            presentation.error_lines.push_back(localization::translate_message(
+                "  selected repository provider transaction did not start: preflight blocked installation."));
+    } else if(provider_transaction.status == ProviderStatus::OutcomeUnknown) {
+        presentation.error_lines.push_back(localization::translate_message(
+            "  selected repository provider transaction outcome unknown: check the installed packages before retrying."));
+    } else if(provider_transaction.status == ProviderStatus::Failed) {
         presentation.error_lines.push_back(
             localization::format_translated_message(
                 "  selected repository provider transaction failed: {}",
-                *provider_transaction.diagnostic));
+                terminal_safe_text::escape_utf8(*provider_transaction.diagnostic)));
     }
     std::set<std::size_t> presented_failure_work_items;
     for(const AurUpdateWorkItemExecutionResult& work_item :

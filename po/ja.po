@@ -1349,6 +1349,12 @@ msgstr "失敗区分を利用できません"
 msgid "Failed selected repository provider transaction has no diagnostic."
 msgstr "失敗した選択済みリポジトリプロバイダーのトランザクションに診断情報がありません。"
 
+msgid "  selected repository provider transaction did not start: preflight blocked installation."
+msgstr "  事前確認で導入を見送ったため、選択したリポジトリのプロバイダー取引は開始していません。"
+
+msgid "  selected repository provider transaction outcome unknown: check the installed packages before retrying."
+msgstr "  選択したリポジトリのプロバイダー取引の結果が不明です。再試行の前に導入済みのパッケージを確認してください。"
+
 #, c++-format
 msgid "  selected repository provider transaction failed: {}"
 msgstr "  選択済みリポジトリプロバイダーのトランザクションに失敗しました: {}"
@@ -2592,6 +2598,9 @@ msgstr "完了"
 
 msgid "blocked before execution"
 msgstr "実行前に阻止"
+
+msgid "repository provider transaction outcome unknown"
+msgstr "リポジトリのプロバイダー取引の結果が不明です"
 
 msgid "stopped after repository provider transaction failure"
 msgstr "リポジトリプロバイダーのトランザクション失敗後に停止"

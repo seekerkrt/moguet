@@ -5052,7 +5052,7 @@ esac
                         "filtered provider transaction lost active provider or retained declined contribution");
             }
             if(mode == "provider-failure") {
-                const auto assert_provider_failure = [&](const AurUpdateSourceBuildExecutionResult& execution, SelectedRepositoryProviderTransactionStatus status) {
+                const auto assert_provider_failure = [&](const AurUpdateSourceBuildExecutionResult& execution, SelectedRepositoryProviderTransactionStatus status, std::string_view expected) {
                     const auto reduced = reduce_aur_update_operation_result(filtered.preflight, filtered.preparation,
                                                                             DevelRequiresCheckPolicy::SkipIndependentTarget, execution);
                     require(reduced.status == AurUpdateOperationStatus::StoppedOnProviderTransactionFailure &&
@@ -5065,16 +5065,35 @@ esac
                                 reduced.targets[2].status == AurUpdateOperationTargetStatus::NotAttempted &&
                                 execution.work_item_results[1].status == AurUpdateWorkItemExecutionStatus::BootstrapSkipped,
                             "provider failure lost declined target or executed source");
+                    const auto& transaction = reduced.selected_repository_provider_transaction;
+                    require(transaction.diagnostic == execution.selected_repository_provider_transaction.diagnostic &&
+                                transaction.package_state_change == execution.selected_repository_provider_transaction.package_state_change,
+                            "provider reduction lost the original diagnostic or changed the transaction evidence");
+                    const auto presentation = format_aur_update_cli_presentation(reduced);
+                    require(presentation.error_lines.size() == 1 && presentation.error_lines.front().find(expected) != std::string::npos &&
+                                presentation.error_lines.front().find("untrusted-provider-detail") == std::string::npos &&
+                                std::none_of(presentation.summary_lines.begin(), presentation.summary_lines.end(), [&](const auto& line) {
+                                    return line.find("untrusted-provider-detail") != std::string::npos || line.find(expected) != std::string::npos;
+                                }),
+                            "provider stop lost or duplicated its diagnostic or exposed untrusted detail");
                 };
                 require(filtered.execution->status == AurUpdateInvocationExecutionStatus::StoppedOnProviderTransactionFailure &&
                             filtered.reduced_operation_result.reduction_issues.empty() && sidecar_calls.empty() &&
                             build_entries == 0 && execute_calls == 0 && g_bridge_publication_entries == 0,
                         "provider failure did not stop before source execution");
-                assert_provider_failure(*filtered.execution, SelectedRepositoryProviderTransactionStatus::Failed);
+                require(filtered.execution->selected_repository_provider_transaction.command_exit_status == 42, "provider fixture never reached the failing transaction");
+                assert_provider_failure(*filtered.execution, SelectedRepositoryProviderTransactionStatus::Failed,
+                                        "selected repository provider transaction failed: Failed to install selected repository providers.");
+                // Inject only the terminal evidence. The active providers and the independent bootstrap skip come from the runner.
                 auto unknown = *filtered.execution;
                 unknown.selected_repository_provider_transaction.status = SelectedRepositoryProviderTransactionStatus::OutcomeUnknown;
                 unknown.selected_repository_provider_transaction.command_exit_status.reset();
-                assert_provider_failure(unknown, SelectedRepositoryProviderTransactionStatus::OutcomeUnknown);
+                unknown.selected_repository_provider_transaction.diagnostic = "untrusted-provider-detail\n\x1b[31m";
+                assert_provider_failure(unknown, SelectedRepositoryProviderTransactionStatus::OutcomeUnknown, "selected repository provider transaction outcome unknown");
+                auto blocked = unknown;
+                blocked.selected_repository_provider_transaction.status = SelectedRepositoryProviderTransactionStatus::BlockedBeforeExecution;
+                blocked.selected_repository_provider_transaction.package_state_change = PackageStateChange::NoChange;
+                assert_provider_failure(blocked, SelectedRepositoryProviderTransactionStatus::BlockedBeforeExecution, "selected repository provider transaction did not start");
                 for(const std::string corruption : {"decision", "origin", "intent", "accepted", "index", "root", "mapping", "updated", "completed", "cancelled"}) {
                     auto forged = unknown;
                     auto preflight = filtered.preflight;
@@ -5146,6 +5165,9 @@ esac
                                 filtered.execution->selected_repository_provider_transaction.status == (mode == "before-cache" ? SelectedRepositoryProviderTransactionStatus::NotRequired : SelectedRepositoryProviderTransactionStatus::BlockedBeforeExecution) &&
                                 !filtered.execution->selected_repository_provider_transaction.command_exit_status,
                             "pre-source policy stop lost decisions, remaining work, phase or provider result");
+                    require(format_aur_update_cli_presentation(filtered.reduced_operation_result).error_lines ==
+                                std::vector<std::string>{*filtered.reduced_operation_result.review_policy_diagnostic},
+                            "review refusal gained a duplicate provider diagnostic");
                     std::cout << mode << ": accepted/declined/accepted; system dispatch=1, source/install/provider dispatch=0; retained filtered result\n";
                 } else if(mode == "all-decline") {
                     require(result.is_success(), "all-decline did not complete with attention");
@@ -5175,9 +5197,12 @@ esac
                             aur_update_basis(target.update) == AurUpdateBasis::Version && trial_calls == 0 && build_entries == 1 && execute_calls == 1,
                         "normal version update was intercepted or executed twice");
                 require(!filtered.execution->work_item_results.front().bootstrap_decision, "normal version update gained bootstrap confirmation");
-                if(provider_case) require(sidecar_calls == std::vector<std::string>{first_name, last_name} &&
-                                              filtered.execution->selected_repository_provider_transaction.status == SelectedRepositoryProviderTransactionStatus::Succeeded,
-                                          "ordinary provider/source positive path did not complete");
+                if(provider_case) {
+                    require(sidecar_calls == std::vector<std::string>{first_name, last_name} &&
+                                filtered.execution->selected_repository_provider_transaction.status == SelectedRepositoryProviderTransactionStatus::Succeeded,
+                            "ordinary provider/source positive path did not complete");
+                    require(format_aur_update_cli_presentation(filtered.reduced_operation_result).error_lines.empty(), "successful provider transaction gained an error");
+                }
                 std::cout << "S553 production " << case_name << " PASS\n";
                 continue;
             }
