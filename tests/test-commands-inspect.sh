@@ -496,7 +496,10 @@ done
 setup_case deps-partial-failure
 export MOGUET_TEST_INSPECTION_SCENARIO=deps-partial-failure
 run_fail deps deps-first deps-fail deps-third
+assert_not_contains "Unknown dependencies:" "$stdout_file"
 assert_details_parity fail deps deps-first deps-fail deps-third
+assert_exact_line_count 1 "  deps-fail" "$stdout_file"
+assert_before "Unresolved dependencies:" "  deps-fail" "$stdout_file"
 assert_contains "Failed to inspect dependencies for deps-fail: fixture query failure" "$stderr_file"
 assert_before "Package         : deps-first" "Package         : deps-third" "$stdout_file"
 assert_not_contains "Package         : deps-fail" "$stdout_file"
@@ -1446,6 +1449,28 @@ assert_contains "AUR package metadata constraint projection failed: constraint-i
 
 # Issue #351 F5: an installed exact source is distinct from repository origin,
 # and local-database query failure remains a typed Unknown rather than absence.
+setup_case deps-direct-owner
+export MOGUET_TEST_INSPECTION_SCENARIO=deps-installed-source-classification
+run_ok deps deps-first installed-display-root
+assert_exact_line_count 1 "  foreign-installed" "$stdout_file"
+assert_before "Package         : installed-display-root" "Unknown dependencies:" "$stdout_file"
+assert_details_parity ok deps deps-first installed-display-root
+assert_exact_line_count 1 "  foreign-installed" "$stdout_file"
+
+setup_case deps-base-change
+export MOGUET_TEST_INSPECTION_SCENARIO=deps-base-change
+run_ok deps installed-display-root
+assert_contains "replacement-base" "$stdout_file"
+assert_not_contains "Unknown dependencies:" "$stdout_file"
+assert_contains "Unresolved dependencies:" "$stdout_file"
+
+setup_case deps-grandchild-owner
+export MOGUET_TEST_INSPECTION_SCENARIO=deps-installed-source-classification
+run_ok deps deps-parent deps-other
+assert_not_contains "Unknown dependencies:" "$stdout_file"
+assert_contains "Unresolved dependencies:" "$stdout_file"
+assert_exact_line_count 1 "  foreign-installed" "$stdout_file"
+
 setup_case deps-installed-source-classification
 export MOGUET_TEST_INSPECTION_SCENARIO=deps-installed-source-classification
 export MOGUET_TEST_PACMAN_INSTALLED_PACKAGES='foreign-installed'
