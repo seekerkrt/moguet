@@ -1653,6 +1653,7 @@ void test_multiple_selected_repository_providers() {
         return ProviderSelectionSet::from_candidate_indices(stale, {2, 1});
     };
     BuildPlan plan = resolve_build_plan("case8-app", select_both);
+    expect(plan.aur_root_observations.size() == 1 && plan.aur_root_observations.front().depends.size() == 1, "Provider expansion changed the declaration");
     expect(plan.provided.size() == 2, "Repository set lost a decision");
     expect(plan.provided[0].provider == case8_repository_provider_a() &&
                plan.provided[1].provider == case8_repository_provider_b(),
@@ -2650,6 +2651,15 @@ void test_supplemental_multi_root_contracts() {
         {{0, "case14-app"}});
     expect_legacy_order(repository_provider, {"case14-app"});
 
+    const auto ordered = resolve_build_plan_for_preflight({"ordered-roles"});
+    const auto shared_requirement = *parse_dependency_requirement("case3-shared").requirement();
+    const auto tool = *parse_dependency_requirement("case2-build-dep").requirement();
+    const auto& original = ordered.aur_root_observations.at(0);
+    expect(original.depends == std::vector{shared_requirement} &&
+               original.make_depends == std::vector{tool, shared_requirement, tool} &&
+               original.check_depends == std::vector{tool, shared_requirement} &&
+               ordered.dependency_edges.size() == 5,
+           "Role order or repeated declaration lost");
     BuildPlan all_roles = resolve_build_plan(
         std::vector<std::string>{"case15-app", "case15-shared"});
     const PlannedPackageTarget& shared = require_package_target(all_roles, "case15-shared");

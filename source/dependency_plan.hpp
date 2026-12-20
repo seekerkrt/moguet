@@ -247,6 +247,9 @@ struct BuildPlan {
     // repository configuration。nulloptはauthority未問い合わせを表す。
     std::optional<std::vector<std::string>> configured_repository_order =
         std::nullopt;
+    // Original root declarations precede grouping by specification and
+    // provider expansion. Execution edges cannot reproduce order or repeats.
+    std::vector<AurPackageConstraintMetadata> aur_root_observations = {};
 };
 
 enum class PlanConstruction {

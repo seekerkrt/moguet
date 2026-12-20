@@ -1925,6 +1925,7 @@ void collect_aur_build_plan(
         return;
     }
 
+    if(depth == 0) plan.aur_root_observations.push_back(info->constraint_metadata.value());
     // POLICY(#150): visited packageで再帰を打ち切る場合も、package単位のraw metadataは先に保持する。
     add_build_plan_metadata_risk(plan, info.value());
     // POLICY(#218/#268): role/rootとPackageBase child identityはpackage visitedより先にmergeする。

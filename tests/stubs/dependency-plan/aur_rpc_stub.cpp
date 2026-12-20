@@ -199,6 +199,9 @@ std::optional<AurPackageInfo> AurClient::info(const std::string& package_name) {
         return package_info(package_name);
     }
 
+    if(package_name == "ordered-roles") {
+        return package_info(package_name, {"case3-shared"}, {"case2-build-dep", "case3-shared", "case2-build-dep"}, {"case2-build-dep", "case3-shared"});
+    }
     if(package_name == "case3-app") {
         return package_info(package_name, {"case3-shared"}, {"case3-shared"});
     }
