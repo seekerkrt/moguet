@@ -280,6 +280,7 @@ actual build/install; neither guarantees the safety of upstream code or packages
   with no automatic rollback. Only a `ReadOnlyReady` plan on the actual Auto
   route offers this coordinated execution. Its required `[y/n]` confirmation
   accepts an explicit `yes`; `--noconfirm` and noninteractive input are not approval.
+  The replacement must be verifiably newer than the installed consumer both before confirmation and immediately before removal.
   After confirmation the complete observation is freshly rebuilt and must match
   the confirmed snapshot, including versions, requirements, reason and removal
   evidence. A changed state stops before mutation and requires a new invocation.

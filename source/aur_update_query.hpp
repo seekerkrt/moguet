@@ -9,6 +9,11 @@
 #include <cstddef>
 #include <vector>
 
+// Keep coordinated removal eligibility and the later update query on the
+// same comparison contract, including the legacy unavailable cases.
+AurVersionRelation compare_aur_versions(
+    const std::string& aur_version, const std::string& installed_version);
+
 // 継続可能なquery失敗を、external exception型から切り離したowned diagnostic。
 struct AurUpdateQueryFailure {
     std::vector<std::string> package_names;

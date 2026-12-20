@@ -225,6 +225,7 @@ refresh前の根拠によるexpected-state snapshotであり、execution authori
 automatic rollbackはありません。actualのtarget-less Auto経路でReadOnlyReadyの場合だけ
 coordinated executionへ進みます。defaultなし[y/n]の明示y/yesが必要で、--noconfirmや
 非対話入力は承認になりません。拒否や入力failureはmutation前に停止します。
+確認前と削除直前の両方で、再導入候補が導入済みの版より新しいと確認できる場合だけ処理を続けます。
 承認後に全根拠をfreshに再取得し、確認済みsnapshotと一致しなければ再実行を求めます。
 差分の自動承認やlegacy経路へのfallbackは行いません。
 通常のdependency checkを有効にした旧foreign consumerの単一削除後、既存のfull repository

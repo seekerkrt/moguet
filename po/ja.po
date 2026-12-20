@@ -8662,6 +8662,9 @@ msgstr "{}評価が不明な例外で失敗しました。"
 msgid "Prepared recipe policy work requires interactive review."
 msgstr "準備済みのレシピ受諾ポリシーを適用するには、対話形式でのレビューが必要です。"
 
+msgid "Cannot confirm a newer replacement version. No package mutation was attempted."
+msgstr "再導入候補が新版であることを確認できません。パッケージの変更は試みていません。"
+
 msgid "Cross-source state changed after confirmation; rerun required. No package mutation was attempted."
 msgstr "承認後にリポジトリとAURの遷移根拠が変わりました。再実行が必要です。パッケージ変更は開始していません。"
 

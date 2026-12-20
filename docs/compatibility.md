@@ -352,6 +352,8 @@ preflightのcorrelationに、ownedな`CrossSourceCoordinatedTransitionPlan`を�
 Auto `-Syu` / `-Su`でだけ明示確認付きexecutionへ進む。RepoOnlyには生成せず、target付きsyncや
 `upgrade-all`にも接続しない。non-readyまたはplanなしの場合は既存behaviorを維持する。
 
+確認前と削除直前の両方で、再導入候補が導入済みの版より新しいと確認できる場合だけ処理を続けます。構造上Readyでも同版・旧版・比較不能なら通常の公式更新にも進まない。
+
 Readyの条件は、refresh前の観測がCompleteでissueがなく、installed A / foreign B /
 repository candidate A / AUR replacement Bが一意、旧Bのdirect exact runtime requirementを
 旧Aが満たして新Aが破り、新Bのdirect exact requirementを新Aが満たすこと。

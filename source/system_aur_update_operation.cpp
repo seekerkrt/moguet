@@ -713,6 +713,12 @@ bool build_plan_matches_replacement(const BuildPlan& plan,
     return runtime == expected.depends && build == expected.make_depends && check == expected.check_depends;
 }
 
+bool replacement_is_newer(const CrossSourceCoordinatedTransitionPlan& plan) {
+    const auto& replacement = std::get<AurReplacementCandidateQuerySuccess>(plan.correlation.evidence.aur_replacement).candidates.at(0);
+    const auto* version = replacement.package_version.version();
+    return version && compare_aur_versions(*version, plan.installed_foreign.value().version) == AurVersionRelation::NewerThanInstalled;
+}
+
 CrossSourceTransitionExecutionResult execute_coordinated_transition(
     const CrossSourceCoordinatedTransitionPlan& plan,
     const std::vector<std::string>& repository_args, const AppConfig& config,
@@ -743,6 +749,12 @@ CrossSourceTransitionExecutionResult execute_coordinated_transition(
         return false;
     };
     try {
+        // A structurally ready plan must not fall back to an ordinary
+        // repository upgrade when its replacement cannot be reinstalled.
+        if(!replacement_is_newer(plan)) {
+            result.diagnostic = localization::translate_message("Cannot confirm a newer replacement version. No package mutation was attempted.");
+            return result;
+        }
         auto confirmation = confirm_cross_source_transition(plan, config);
         const auto* acceptance = std::get_if<ExplicitConfirmationAcceptance>(&confirmation);
         if(!acceptance || !acceptance->valid() || config.no_confirm) {
@@ -761,7 +773,7 @@ CrossSourceTransitionExecutionResult execute_coordinated_transition(
         result.revalidation = observe_cross_source_version_lock_correlation(
             CrossSourceVersionLockObservationBasis::BeforeRepositoryMutation);
         const auto* fresh = ready_transition(*result.revalidation);
-        if(!fresh || *fresh != plan) {
+        if(!fresh || !replacement_is_newer(*fresh) || *fresh != plan) {
             result.diagnostic = localization::translate_message("Cross-source state changed after confirmation; rerun required. No package mutation was attempted.");
             return result;
         }

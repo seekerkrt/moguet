@@ -48,6 +48,8 @@ bool fits_legacy_comparison_command(const std::string& remote, const std::string
     return true;
 }
 
+} // namespace
+
 AurVersionRelation compare_aur_versions(
     const std::string& aur_version, const std::string& installed_version) {
     // Only argv[1] selected vercmp help. Never compare a truncated C string.
@@ -64,6 +66,8 @@ AurVersionRelation compare_aur_versions(
     }
     return AurVersionRelation::Unavailable;
 }
+
+namespace {
 
 std::vector<AurUpdatePlanInput> make_plan_inputs(
     const ForeignPackageInventory& installed_packages,

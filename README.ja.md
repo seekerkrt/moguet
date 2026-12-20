@@ -233,6 +233,7 @@ AUR publicationは別の判断として残します。packageは`jpacker` comman
   freshなmutation-time revalidationが必要です。遷移はnon-atomicで、後続failureにより
   consumerが未installのまま残り得ます。automatic rollbackはありません。
   actual Auto経路の`ReadOnlyReady`だけが、このcoordinated executionを提示します。
+  確認前と削除直前の両方で、再導入候補が導入済みの版より新しいと確認できる場合だけ処理を続けます。
   defaultなしの`[y/n]`で明示的な`yes`が必要で、`--noconfirm`や非対話入力は承認になりません。
   確認後に全根拠をfreshに再取得し、version、requirement、reason、削除安全性を含む
   確認済みsnapshotと一致しなければ、mutation前に停止して再実行を求めます。
