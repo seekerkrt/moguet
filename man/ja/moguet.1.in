@@ -325,6 +325,9 @@ clone、build、install、build order計算は行いません。
 1件以上のpackageについてAUR build-order planとdirect official repository package
 sizeを表示します。
 unknown dependency、未選択のambiguous provider、cycleがあるplanはincompleteです。
+選択したproviderから新たな曖昧な依存が見つかると、対話時は候補が揃った要求について
+追加で質問し、既存の選択も再取得した候補と照合します。取消後は再探索しません。
+1回の依存解決で再計画は最大32回で、未解決のまま実行することはありません。
 unique resolve、user-selected provider、未選択のambiguous providerを区別します。
 size metadataが利用できなくてもplan bodyを省略しません。
 Unsatisfied / Unknownのdependency constraintはplanをincompleteとし、result / reasonを

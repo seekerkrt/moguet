@@ -774,6 +774,10 @@ directory snapshot、strict read、PackageBase fallback read、preference-derive
 
 ## Dependency provider compatibility
 
+選択したproviderから新たな曖昧な依存が見つかると、対話時は候補が揃った要求について
+追加で質問し、既存の選択も再取得した候補と照合します。取消後は再探索しません。
+1回の依存解決で再計画は最大32回で、未解決のまま実行することはありません。
+
 official exact、AUR exact、unique providerを先に扱い、複数providerはambiguousとして扱う。候補identityはsource kind、package、repositoryまたはPackageBase、provided dependency、available constraint metadataを保持する。interactive TTYでは同一sourceの候補について番号1件、ASCII空白・comma区切りの複数番号、inclusive range、`^N` / `^N-M`の除外を受け付ける。provider promptで独立した `a` / `all` はASCIIの大文字小文字を区別せず、未インストールの候補も含め表示中の全候補を `1-N` と同じ順序で選ぶ。includeからexcludeを引き、exclude-onlyは全候補から引く。`all,^2` のように全選択にも除外を適用する。重複を除き候補順に正規化し、invalid lineと空resultは取消にせずatomicに再入力する。defaultは設けない。
 
 non-TTY、`--noconfirm`、cancel、EOFではpromptや自動選択を開始しない。choiceはinvocation-localであり、config / cacheへ保存しない。selected repository providerはexact `repository/package`のofficial dependency、selected AUR providerはPackageBase build unitとして扱う。selectionとstatic preflight前にclone、build、pacman、sudoを開始しない。詳細は[ambiguous provider contract](contracts/ambiguous-provider-selection.md)を参照する。

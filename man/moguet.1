@@ -361,6 +361,10 @@ Display AUR build-order plans and direct official repository package sizes for
 one or more packages.
 Unknown dependencies, unselected ambiguous providers, and cycles make the
 plan incomplete.
+A provider choice can reveal another ambiguous dependency. Interactive planning
+asks about new complete candidate sets and rechecks earlier choices against
+fresh results. Cancelling stops further discovery. Unresolved choices remain
+blocking after at most 32 replans per resolution.
 The plan distinguishes uniquely resolved, user-selected, and still-ambiguous
 providers.
 Metadata-size unavailability does not suppress the plan body.

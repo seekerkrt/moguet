@@ -47,6 +47,12 @@ completeなexact / provider lookupの後に行うinstalled exact fallbackは、p
 
 ### Interactive selection
 
+各探索で候補集合と制約を確認してから、新しく判明した未決定の複数候補を対話対象とする。
+同一依存名に対する既決の全memberを現候補から再構成し、親・Base・role・要求ごとの消費を毎回照合する。
+独立した同じ回の質問を済ませても、取消・候補不足・循環・進捗なしの場合は再探索しない。
+再計画は明示決定が増えた場合に限り、探索深さとは独立に1解決あたり32回までとする。
+未解決の曖昧性は実行を許可しない。選択はソースレビューや導入の承認ではない。
+
 複数providerの選択はinteractive TTYで、selection expressionを1行単位で受け付ける。番号1件（`1`）、ASCII空白・comma区切りの複数番号（`1 3`、`1,3`）、inclusive range（`1-3`）、除外（`^4`、`^2-4`）、それらの混在（`1-5,^3`）を許す。includeがあればincludeからexcludeを引き、excludeだけなら全候補から引く。token順に依存せず、重複を除き、候補のcanonical順で保持する。
 
 provider promptでは独立した `a` または `all` をASCIIの大文字小文字を区別せず受理する。その時点で表示中の全候補を未インストールの候補も含めて明示的に選び、`1-N` と同じ集合になる。番号・rangeや複数のall tokenを混在させても、同じ候補を重複させない。除外は常に優先し、`all,^2` は2番以外を選ぶ。

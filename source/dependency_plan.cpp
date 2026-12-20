@@ -2130,78 +2130,50 @@ const BuildPlan& provider_interaction_plan(
     return result.plan;
 }
 
+void require_provider_decisions_consumed(
+    const BuildPlan& previous, const BuildPlan& resolved,
+    const std::map<std::string, ProviderSelectionSet>& selections) {
+    // An exact candidate bypasses the callback. Check every original edge,
+    // since another parent may still have consumed the same selection.
+    const auto& current = resolved.dependency_edges;
+    for(const auto& edge : previous.dependency_edges) {
+        if(!edge.requirement || (edge.kind != DependencyKind::AmbiguousProvider && edge.kind != DependencyKind::Provided)) continue;
+        const auto* requirement = std::get_if<ConsumerDependencyRequirement>(&*edge.requirement);
+        if(!requirement) continue;
+        const auto chosen = selections.find(requirement->package_name());
+        const auto same_edge = [&](const auto& candidate) {
+            return candidate.parent_package_name == edge.parent_package_name &&
+                   candidate.parent_package_base == edge.parent_package_base &&
+                   candidate.role == edge.role && candidate.dependency_spec == edge.dependency_spec;
+        };
+        if(chosen == selections.end()) {
+            if(edge.kind == DependencyKind::AmbiguousProvider &&
+               std::none_of(current.begin(), current.end(), [&](const auto& candidate) {
+                   return same_edge(candidate) && candidate.kind == DependencyKind::AmbiguousProvider;
+               })) throw std::runtime_error(localization::format_translated_message("Provider candidates changed during invocation resolution: {}", requirement->package_name()));
+            continue;
+        }
+        for(const auto& member : chosen->second.members()) {
+            if(std::none_of(current.begin(), current.end(), [&](const auto& candidate) {
+                   return same_edge(candidate) && candidate.provider_resolution == ProviderResolutionKind::UserSelected &&
+                          candidate.resolved_provider && same_selected_provider_revalidation_contract(member, *candidate.resolved_provider);
+               })) throw std::runtime_error(localization::format_translated_message("Previously selected provider is no longer a candidate for dependency: {}", chosen->first));
+        }
+    }
+}
+
 template <typename ResolveOnce>
 auto resolve_with_provider_interaction(
     const ResolveOnce& resolve_once,
     const ProviderSelectionCallback& select_provider) {
-    if(!select_provider) {
-        return resolve_once(ProviderSelectionCallback{});
-    }
+    if(!select_provider) return resolve_once(ProviderSelectionCallback{});
 
     std::vector<ProviderSelectionRequest> requests;
-    ProviderSelectionCallback discover_candidates =
-        [&requests](
-            const std::string& dependency,
-            const std::vector<ProvidedDependency>& candidates)
-        -> std::optional<ProviderSelectionSet> {
-        requests.push_back(ProviderSelectionRequest{dependency, candidates});
-        return std::nullopt;
-    };
-    auto discovered = resolve_once(discover_candidates);
-
-    if(!provider_interaction_plan(discovered)
-            .incomplete_provider_candidate_sets.empty()) {
-        return discovered;
-    }
-
-    std::vector<ProviderSelectionRequest> unique_requests;
-    std::map<std::string, std::size_t> request_by_dependency;
-    for(const auto& request : requests) {
-        const std::string dependency_name =
-            provider_selection_request_name(request);
-        const auto [existing, inserted] =
-            request_by_dependency.emplace(
-                dependency_name, unique_requests.size());
-        if(inserted) {
-            unique_requests.push_back(request);
-            continue;
-        }
-        if(unique_requests[existing->second].candidates !=
-           request.candidates) {
-            throw std::runtime_error(
-                localization::format_translated_message(
-                    "Provider candidates changed during invocation resolution: {}",
-                    dependency_name));
-        }
-    }
-
     std::map<std::string, ProviderSelectionSet> selections;
-    for(const auto& request : unique_requests) {
-        const std::string dependency_name =
-            provider_selection_request_name(request);
-        std::optional<ProviderSelectionSet> selected =
-            select_provider_candidates(
-                request.dependency,
-                request.candidates,
-                select_provider);
-        if(!selected.has_value()) continue;
-
-        auto existing = selections.find(dependency_name);
-        if(existing != selections.end() &&
-           existing->second.members() != selected->members()) {
-            throw std::runtime_error(localization::format_translated_message(
-                "Previously selected provider is no longer a candidate for dependency: {}",
-                dependency_name));
-        }
-        selections.insert_or_assign(
-            dependency_name,
-            selected.value());
-    }
-    if(selections.empty()) return discovered;
-
-    ProviderSelectionCallback reuse_selection =
-        [&selections](
-            const std::string&,
+    std::set<std::string> checked_singletons;
+    ProviderSelectionCallback resolve_or_collect =
+        [&selections, &requests](
+            const std::string& dependency,
             const std::vector<ProvidedDependency>& candidates)
         -> std::optional<ProviderSelectionSet> {
         if(candidates.empty()) return std::nullopt;
@@ -2209,7 +2181,10 @@ auto resolve_with_provider_interaction(
         const std::string dependency_name =
             provider_selection_request_name(request);
         const auto selected = selections.find(dependency_name);
-        if(selected == selections.end()) return std::nullopt;
+        if(selected == selections.end()) {
+            requests.push_back({dependency, candidates});
+            return std::nullopt;
+        }
 
         std::vector<std::size_t> current_indices;
         for(const ProvidedDependency& member : selected->second.members()) {
@@ -2245,35 +2220,61 @@ auto resolve_with_provider_interaction(
         return ProviderSelectionSet::from_candidate_indices(
             candidates, current_indices);
     };
-    auto resolved = resolve_once(reuse_selection);
-    // An exact candidate bypasses the callback. Check every original edge,
-    // since another parent may still have consumed the same selection.
-    const auto& current = provider_interaction_plan(resolved).dependency_edges;
-    for(const auto& edge : provider_interaction_plan(discovered).dependency_edges) {
-        if(!edge.requirement || (edge.kind != DependencyKind::AmbiguousProvider && edge.kind != DependencyKind::Provided)) continue;
-        const auto* requirement = std::get_if<ConsumerDependencyRequirement>(&*edge.requirement);
-        if(!requirement) continue;
-        const auto chosen = selections.find(requirement->package_name());
-        const auto same_edge = [&](const auto& candidate) {
-            return candidate.parent_package_name == edge.parent_package_name &&
-                   candidate.parent_package_base == edge.parent_package_base &&
-                   candidate.role == edge.role && candidate.dependency_spec == edge.dependency_spec;
-        };
-        if(chosen == selections.end()) {
-            if(edge.kind == DependencyKind::AmbiguousProvider &&
-               std::none_of(current.begin(), current.end(), [&](const auto& candidate) {
-                   return same_edge(candidate) && candidate.kind == DependencyKind::AmbiguousProvider;
-               })) throw std::runtime_error(localization::format_translated_message("Provider candidates changed during invocation resolution: {}", requirement->package_name()));
-            continue;
+
+    // Bound fresh metadata rounds independently of recursion depth. A changing
+    // graph can expose more siblings without increasing its depth.
+    constexpr std::size_t MAX_PROVIDER_REPLANS = 32;
+    auto discovered = resolve_once(resolve_or_collect);
+    for(std::size_t round = 0; round < MAX_PROVIDER_REPLANS; ++round) {
+        const auto& plan = provider_interaction_plan(discovered);
+        if(requests.empty() || !plan.incomplete_provider_candidate_sets.empty()) break;
+        // Keep the first pass for independent choices and existing session
+        // decisions (including a singleton local back-edge). Never expand
+        // an incomplete or cyclic plan into another round of questions.
+        if(round != 0 && (!plan.unresolved.empty() || !plan.resolution_failures.empty() || !plan.cycles.empty())) break;
+        std::vector<ProviderSelectionRequest> unique_requests;
+        std::map<std::string, std::size_t> request_by_dependency;
+        for(const auto& request : requests) {
+            const std::string dependency_name =
+                provider_selection_request_name(request);
+            const auto [existing, inserted] =
+                request_by_dependency.emplace(
+                    dependency_name, unique_requests.size());
+            if(inserted) {
+                unique_requests.push_back(request);
+                continue;
+            }
+            if(unique_requests[existing->second].candidates !=
+               request.candidates) {
+                throw std::runtime_error(
+                    localization::format_translated_message(
+                        "Provider candidates changed during invocation resolution: {}",
+                        dependency_name));
+            }
         }
-        for(const auto& member : chosen->second.members()) {
-            if(std::none_of(current.begin(), current.end(), [&](const auto& candidate) {
-                   return same_edge(candidate) && candidate.provider_resolution == ProviderResolutionKind::UserSelected &&
-                          candidate.resolved_provider && same_selected_provider_revalidation_contract(member, *candidate.resolved_provider);
-               })) throw std::runtime_error(localization::format_translated_message("Previously selected provider is no longer a candidate for dependency: {}", chosen->first));
+
+        const auto before = selections.size();
+        bool undecided = false;
+        for(const auto& request : unique_requests) {
+            // A singleton may still need to validate an existing session choice.
+            // Never turn a previously automatic match into an implicit decision.
+            if(request.candidates.size() == 1 && !checked_singletons.insert(provider_selection_request_name(request)).second) continue;
+            auto selected = select_provider_candidates(request.dependency, request.candidates, select_provider);
+            if(selected)
+                selections.emplace(provider_selection_request_name(request), std::move(*selected));
+            else if(request.candidates.size() > 1)
+                undecided = true;
         }
+        // Null choices also cover cancellation, non-TTY and disabled routes.
+        // Finish independent questions in this round, but never rediscover
+        // after one. Strict growth of this map excludes repeated states.
+        if(undecided || selections.size() == before) break;
+        requests.clear();
+        auto resolved = resolve_once(resolve_or_collect);
+        require_provider_decisions_consumed(plan, provider_interaction_plan(resolved), selections);
+        discovered = std::move(resolved);
     }
-    return resolved;
+    return discovered;
 }
 
 BuildPlan resolve_build_plan_with_interaction(

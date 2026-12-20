@@ -212,6 +212,10 @@ actual build/install; neither guarantees the safety of upstream code or packages
   only its success allows selected AUR roots to enter the existing source-build
   lifecycle. A later AUR failure does not roll back the completed repository
   transaction.
+- A provider choice can reveal another ambiguous dependency. Interactive planning
+  asks about new complete candidate sets and rechecks earlier choices against
+  fresh results. Cancelling stops further discovery. Unresolved choices remain
+  blocking after at most 32 replans per resolution.
 - Provider choices belong only to the current invocation. `deps` and `plan`
   distinguish selected and ambiguous providers; a selected AUR provider's
   PackageBase flows into fetch/build planning, while a selected repository

@@ -175,6 +175,9 @@ AUR publicationは別の判断として残します。packageは`jpacker` comman
   `repository/package`の1 transactionとして先に実行し、成功した場合だけselected AUR
   rootを既存source-build lifecycleへ渡します。後続AUR failureは完了済みrepository
   transactionをrollbackしません。
+- 選択したproviderから新たな曖昧な依存が見つかると、対話時は候補が揃った要求について
+  追加で質問し、既存の選択も再取得した候補と照合します。取消後は再探索しません。
+  1回の依存解決で再計画は最大32回で、未解決のまま実行することはありません。
 - provider choiceは現在のinvocation内だけで所有します。`deps` / `plan`はselectedと
   ambiguous providerを区別し、selected AUR providerのPackageBaseはfetch / build planへ
   渡し、selected repository providerはofficial `repository/package` dependencyとして

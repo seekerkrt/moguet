@@ -47,6 +47,7 @@ std::vector<ProvidedDependency> repository_providers(
                     std::move(package_version)),
                 provided_version});
     };
+    if(dependency_name.starts_with("layer-") || dependency_name.starts_with("sibling-")) return {};
     if(dependency_name == "case8-virtual") {
         return {
             provider("extra", "case8-provider-a", "case8-provider-a-base", "case8-virtual=2", "2.0-1"),
