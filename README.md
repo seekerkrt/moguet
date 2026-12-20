@@ -148,6 +148,11 @@ actual build/install; neither guarantees the safety of upstream code or packages
   and excluded while independent targets continue. `revert` checks repository
   metadata before deleting each preference, preserving failed targets and
   grouping successful repository targets into the existing reinstall.
+- Each AUR RPC request has 10 seconds to connect and 30 seconds in total,
+  including connection time. Even a response that keeps arriving slowly can
+  time out. An update check marks the affected batch as unavailable and
+  continues with later batches. Multiple requests can take more than 30 seconds
+  altogether. Press `Ctrl+C` to interrupt the wait.
 - AUR info shows an unavailable installed state with a warning instead of
   reporting `no`. Auto search derives `[installed]` only from a successful
   foreign inventory; unavailable inventory produces a warning and omits the

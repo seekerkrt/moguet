@@ -6,10 +6,12 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from urllib.parse import parse_qs, urlsplit
 
@@ -31,7 +33,52 @@ def reply(names=(), *, status=200, override=None, body=None):
     return results, status, override, body
 
 
+OPERATIONS = ("search-legacy", "search-strict", "provides-legacy", "provides-strict",
+              "info-legacy", "info-strict", "info-many")
+WARN_ONLY = ("search-legacy", "provides-legacy")
+
+
 class BatchHandler(Handler):
+    def send_transfer(self, mode, kind):
+        body = json.dumps({"version": 5, "type": kind, "resultcount": 1,
+                           "results": reply(["alpha"])[0]}).encode()
+        length_header = "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n"
+        header = length_header.format(len(body)).encode()
+        if mode == "disconnect":
+            return
+        if mode == "truncated":
+            self.wfile.write(header + body[:10])
+            return
+        if mode == "resume":
+            self.wfile.write(header + body[:10])
+            time.sleep(0.05)
+            self.wfile.write(body[10:])
+            return
+        if mode == "slow":
+            self.wfile.write(header)
+            for offset in range(0, len(body), 8):
+                try:
+                    self.wfile.write(body[offset:offset + 8])
+                except ConnectionError:
+                    return
+                time.sleep(0.06)
+            return
+
+        # Even a complete JSON value must not escape a failed HTTP transfer.
+        prefixes = {
+            "stall": b"",
+            "header": b"HTTP/1.1 200 OK\r\nContent-Len",
+            "no-body": header,
+            "body": header + body[:10],
+            "chunk": b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\na\r\n" + body[:5],
+            "complete-json": length_header.format(len(body) + 1).encode() + body,
+        }
+        self.wfile.write(prefixes[mode])
+        self.server.waiting.set()
+        # Independent upper bound even if the test client hangs.
+        self.connection.settimeout(8)
+        self.connection.recv(1)
+
     def do_GET(self):
         # A singleton batch and its fallback can have identical URLs.
         index = len(self.server.requests)
@@ -43,11 +90,96 @@ class BatchHandler(Handler):
         if response is None:
             self.close_connection = True
             return
-        self.send_rpc_response("multiinfo", *response)
+        kind = "search" if "/v5/search/" in self.path else "multiinfo"
+        if isinstance(response, str):
+            self.send_transfer(response, kind)
+        else:
+            self.send_rpc_response(kind, *response)
+
+
+class TransportTest(unittest.TestCase):
+    def request(self, operation, response, mode=None):
+        with HTTPServer(("127.0.0.1", 0), BatchHandler) as server:
+            server.requests = []
+            server.waiting = threading.Event()
+            server.replies = [response]
+            env = dict(LANG="C", LC_ALL="C", no_proxy="127.0.0.1", NO_PROXY="127.0.0.1",
+                       MOGUET_TEST_AUR_RPC_BASE_URL=f"http://127.0.0.1:{server.server_port}/rpc/")
+            if mode:
+                env["MOGUET_TEST_AUR_RPC_TRANSFER"] = mode
+            worker = threading.Thread(target=server.serve_forever, args=(0.01,))
+            worker.start()
+            try:
+                result = subprocess.run([ENVELOPE, operation, "alpha"], env=env,
+                                        text=True, capture_output=True, timeout=5)
+            finally:
+                server.shutdown()
+                worker.join()
+            self.assertEqual(len(server.requests), 0 if mode in ("invalid", "invalid-connect") else 1)
+            return result
+
+    def test_transport_contracts(self):
+        for operation in OPERATIONS:
+            for response in ("resume", "disconnect", "truncated",
+                             reply(["alpha"], status=429), reply(["alpha"], status=503)):
+                with self.subTest(operation=operation, response=response):
+                    result = self.request(operation, response)
+                    accepted = response == "resume" or (
+                        isinstance(response, tuple) and operation in WARN_ONLY)
+                    self.assertEqual(result.returncode, 0 if accepted or operation in WARN_ONLY else 1)
+                    output = result.stdout + result.stderr
+                    if accepted:
+                        self.assertIn("alpha", result.stdout)
+                        self.assertEqual(result.stderr, "")
+                        self.assertNotIn("Warning:", output)
+                    else:
+                        self.assertNotIn("alpha", output)
+                        self.assertNotIn("not-found", output)
+                        self.assertEqual(output.count("AUR request failed:"), 1)
+                        self.assertEqual("Warning:" in output, operation in WARN_ONLY)
+
+    def test_limits_and_curl_failures(self):
+        for operation in OPERATIONS:
+            with self.subTest(operation=operation):
+                result = self.request(operation, "resume", "defaults")
+                self.assertEqual(result.returncode, 0)
+                self.assertIn("rpc-ms 10000 30000 curl 0", result.stderr)
+                self.assertIn("alpha", result.stdout)
+                result = self.request(operation, "resume", "short")
+                self.assertEqual(result.returncode, 0)
+                self.assertIn("rpc-ms 10000 400 curl 0", result.stderr)
+                self.assertIn("alpha", result.stdout)
+
+            # CURLE_OPERATION_TIMEDOUT, PARTIAL_FILE, GOT_NOTHING, HTTP_RETURNED_ERROR
+            cases = [(mode, 28) for mode in ("stall", "header", "no-body", "body", "chunk", "complete-json")]
+            cases.extend([("truncated", 18), ("disconnect", 52)])
+            if operation not in WARN_ONLY:
+                cases.append((reply(status=503), 22))
+            if operation == "info-strict":
+                cases.append(("slow", 28))
+            # Negative values exercise both setopt failures before any request.
+            invalid_limits = {"invalid": "10000 -1", "invalid-connect": "-1 30000"}
+            cases.extend((mode, 43) for mode in invalid_limits)
+            for response, code in cases:
+                with self.subTest(operation=operation, response=response):
+                    if code == 43:
+                        limits = invalid_limits[response]
+                        result = self.request(operation, reply(["alpha"]), response)
+                    else:
+                        limits = "10000 400"
+                        result = self.request(operation, response, "short")
+                    self.assertEqual(result.returncode, 0 if operation in WARN_ONLY else 1)
+                    self.assertIn(f"rpc-ms {limits} curl {code}", result.stderr.splitlines())
+                    output = result.stdout + result.stderr
+                    self.assertEqual(output.count("AUR request failed:"), 1)
+                    self.assertEqual("Warning:" in output, operation in WARN_ONLY)
+                    self.assertNotIn("alpha", output)
+                    self.assertNotIn("not-found", output)
+                    self.assertNotIn("validation failed", output)
 
 
 class BatchTest(unittest.TestCase):
-    def check_cli(self, names, exchanges, comparisons, status, *args, interactive=False):
+    def check_cli(self, names, exchanges, comparisons, status, *args, interactive=False, interrupt=False, short=False):
         with tempfile.TemporaryDirectory() as tmp, HTTPServer(("127.0.0.1", 0), BatchHandler) as server:
             directory = Path(tmp)
             env = dict(LANG="C", LC_ALL="C", PATH=f"{ROOT}/tests/stubs:/usr/bin:/bin",
@@ -78,6 +210,9 @@ class BatchTest(unittest.TestCase):
             env["MOGUET_TEST_COMMAND_LOG"] = str(commands)
             env["MOGUET_TEST_ALPM_VERCMP_LOG"] = str(commands)
             server.requests = []
+            server.waiting = threading.Event()
+            if short:
+                env["MOGUET_TEST_AUR_RPC_TRANSFER"] = "short"
             server.replies = [response for _, response in exchanges]
             worker = threading.Thread(target=server.serve_forever, args=(0.01,))
             worker.start()
@@ -85,8 +220,21 @@ class BatchTest(unittest.TestCase):
             if interactive:
                 command = [sys.executable, ROOT / "tests/run-with-pty.py", "--", *command]
             try:
-                result = subprocess.run(command, cwd=tmp, env=env, input="y\n" if interactive else "",
-                                        text=True, capture_output=True, timeout=30)
+                if interrupt:
+                    with subprocess.Popen(command, cwd=tmp, env=env, text=True, stdin=subprocess.DEVNULL,
+                                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+                        try:
+                            self.assertTrue(server.waiting.wait(5))
+                            child.send_signal(signal.SIGINT)
+                            out, err = child.communicate(timeout=5)
+                        finally:
+                            if child.poll() is None:
+                                child.kill()
+                                child.wait()
+                        result = subprocess.CompletedProcess(command, child.returncode, out, err)
+                else:
+                    result = subprocess.run(command, cwd=tmp, env=env, input="y\n" if interactive else "",
+                                            text=True, capture_output=True, timeout=30)
             finally:
                 server.shutdown()
                 worker.join()
@@ -98,6 +246,53 @@ class BatchTest(unittest.TestCase):
                              [f"alpm-compare {version} 1.0-1" for version in comparisons])
             self.assertEqual(result.returncode, status, result.stdout + result.stderr)
             return result.stdout, result.stderr
+
+    def test_interrupt_stops_before_next_batch(self):
+        _, err = self.check_cli(BATCH + TAIL, [(BATCH, "stall")], [], -signal.SIGINT,
+                                "-Qua", interrupt=True)
+        self.assertNotIn(FETCH_ERROR, err)
+
+    def test_middle_batch_failure(self):
+        middle = [f"middle-{i:03}" for i in range(100)]
+        exchanges = [(BATCH, reply(reversed(BATCH))), (middle, "truncated"), (TAIL, reply(TAIL))]
+        out, err = self.check_cli(BATCH + middle + TAIL, exchanges, ["2.0-1"] * 100 + ["3.0-1"], 1, "-Qua")
+        self.assertEqual(err.count(FETCH_ERROR), 1)
+        self.assertNotIn(FALLBACK, out)
+        self.assertEqual([line.split()[0] for line in out.splitlines() if " -> " in line], BATCH + TAIL)
+        self.assertEqual(out.count("AUR metadata unavailable for foreign package:"), 100)
+
+    def test_timeout_discards_batch_and_continues(self):
+        first = [f"first-{i:03}" for i in range(100)]
+        for prefix, failed in [
+            ([], [(BATCH, "stall")]),
+            ([(first, reply(reversed(first)))], [(BATCH, "body")]),
+            ([], [(BATCH, reply()), (BATCH[:1], reply(BATCH[:1])), (BATCH[1:2], "stall")]),
+        ]:
+            with self.subTest(prefix=len(prefix), failed=len(failed)):
+                names = (first if prefix else []) + BATCH + TAIL
+                exchanges = prefix + failed + [(TAIL, reply(TAIL))]
+                versions = (["2.0-1"] * 100 if prefix else []) + ["3.0-1"]
+                out, err = self.check_cli(names, exchanges, versions, 1, "-Qua", short=True)
+                self.assertEqual(err.count(FETCH_ERROR), 1)
+                self.assertEqual(err.count("curl 28"), 1)
+                self.assertEqual(out.count(FALLBACK), int(len(failed) > 1))
+                rows = [line.partition("Warning: ")[2] if "Warning: " in line else line
+                        for line in out.splitlines() if "metadata unavailable" in line or " -> " in line]
+                expected = [f"{name} 1.0-1 -> 2.0-1" for name in first] if prefix else []
+                expected.extend(f"AUR metadata unavailable for foreign package: {name}" for name in BATCH)
+                self.assertEqual(rows, expected + [TAIL_UPDATE])
+                self.assertNotIn("not found in AUR", out)
+
+    def test_timeout_blocks_execution(self):
+        for args in [("upgrade-aur",), ("upgrade-aur", "--dry-run")]:
+            out, err = self.check_cli(TAIL, [(TAIL, "stall")], [], 1, *args, short=True)
+            self.assertEqual(err.count("curl 28"), 1)
+            self.assertIn("metadata unavailable", out)
+            if "--dry-run" in args:
+                self.assertIn("Status: Blocked", out)
+                self.assertIn("Build units: 0; required artifacts: 0; transaction intents: 0", out)
+            else:
+                self.assertIn("AUR update: blocked before execution", out)
 
     def test_success(self):
         self.check_cli([], [], [], 0, "-Qua")
@@ -263,4 +458,5 @@ class BatchTest(unittest.TestCase):
 
 if __name__ == "__main__":
     BINARY = Path(sys.argv.pop(1)).resolve()
+    ENVELOPE = Path(sys.argv.pop(1)).resolve()
     unittest.main()
