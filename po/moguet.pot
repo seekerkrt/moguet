@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Moguet 2.13.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-20 14:41+0900\n"
+"POT-Creation-Date: 2026-12-20 14:47+0900\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1188,6 +1188,9 @@ msgstr ""
 #. TRANSLATORS: The placeholder is a package name.
 #, c++-format
 msgid "  required child: {}"
+msgstr ""
+
+msgid "not attempted: the shared devel tracking bootstrap did not proceed"
 msgstr ""
 
 msgid "input validation"
@@ -2671,6 +2674,9 @@ msgstr ""
 msgid "no updates"
 msgstr ""
 
+msgid "incomplete"
+msgstr ""
+
 msgid "completed"
 msgstr ""
 
@@ -2945,9 +2951,6 @@ msgid "skipped"
 msgstr ""
 
 msgid "unsupported"
-msgstr ""
-
-msgid "incomplete"
 msgstr ""
 
 msgid "failed"
@@ -4445,6 +4448,9 @@ msgstr ""
 #. TRANSLATORS: AUR is a runtime project identity.
 #, c++-format
 msgid "The repository system upgrade completed, but the {} update could not start."
+msgstr ""
+
+msgid "The repository system upgrade completed, but some updates required a shared tracking bootstrap."
 msgstr ""
 
 #. TRANSLATORS: AUR is a runtime project identity.

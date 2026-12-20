@@ -655,7 +655,7 @@ std::string child_outcome_label(
 
 std::string child_summary_line(
     const AurUpdateWorkItemExecutionResult& work_item,
-    const AurUpdateChildExecutionResult& child) {
+    const AurUpdateChildExecutionResult& child, bool shared_not_attempted) {
     if(child.selected_artifact.has_value()) {
         return localization::format_translated_message(
                    // TRANSLATORS: Package names and version are runtime data.
@@ -670,7 +670,7 @@ std::string child_summary_line(
                // TRANSLATORS: The placeholder is a package name.
                "  required child: {}", child.required_package_name) +
            " (" + install_reason_label(child.desired_install_reason) +
-           "): " + child_outcome_label(work_item, child.status);
+           "): " + (shared_not_attempted ? localization::translate_message("not attempted: the shared devel tracking bootstrap did not proceed") : child_outcome_label(work_item, child.status));
 }
 
 bool should_print_failure(AurUpdateWorkItemFailureKind kind) {
@@ -767,7 +767,7 @@ void append_closure_acquisition_failure(AurUpdateCliPresentation& presentation, 
 
 void append_work_item_presentation(
     AurUpdateCliPresentation& presentation,
-    const AurUpdateWorkItemExecutionResult& work_item) {
+    const AurUpdateWorkItemExecutionResult& work_item, const AurUpdateOperationResult& result) {
     require_coherent_work_item(work_item);
     if(work_item.production_outcome.has_value()) {
         ReviewedSourceProductionOutcomePresentation reviewed =
@@ -787,8 +787,13 @@ void append_work_item_presentation(
                 "{} result: {}", "PackageBase", work_item.package_base));
         for(const AurUpdateChildExecutionResult& child :
             work_item.child_results) {
+            const bool shared_not_attempted = work_item.bootstrap_decision && std::any_of(result.targets.begin(), result.targets.end(), [&](const auto& target) {
+                                                  return target.execution_work_item_index == work_item.work_item_index &&
+                                                         target.update.installed_name == child.required_package_name && target.bootstrap_decision == work_item.bootstrap_decision &&
+                                                         target.status == AurUpdateOperationTargetStatus::NotAttempted;
+                                              });
             presentation.summary_lines.push_back(
-                child_summary_line(work_item, child));
+                child_summary_line(work_item, child, shared_not_attempted));
         }
         for(const ArtifactPackageIdentity& identity :
             work_item.unselected_artifacts) {
@@ -881,7 +886,7 @@ AurUpdateCliPresentation format_aur_update_cli_presentation(
     std::set<std::size_t> presented_failure_work_items;
     for(const AurUpdateWorkItemExecutionResult& work_item :
         result.execution_work_items) {
-        append_work_item_presentation(presentation, work_item);
+        append_work_item_presentation(presentation, work_item, result);
         if(should_print_failure(work_item.failure_kind)) {
             presented_failure_work_items.insert(work_item.work_item_index);
         }

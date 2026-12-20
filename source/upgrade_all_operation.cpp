@@ -870,6 +870,7 @@ void map_filtered_result_status(UpgradeAllOperationResult& aggregate) {
             aggregate.aur.status =
                 UpgradeAllAurPhaseStatus::StoppedAfterCleanupFailure;
             return;
+        case AurUpdateOperationStatus::IncompleteSharedBootstrap:
         case AurUpdateOperationStatus::InconsistentResult:
             aggregate.status =
                 UpgradeAllOperationStatus::InconsistentResult;

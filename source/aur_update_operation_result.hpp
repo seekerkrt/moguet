@@ -29,6 +29,7 @@ enum class AurUpdateOperationStatus {
     StoppedAfterPackageCleanupFailure,
     InconsistentResult,
     StoppedOnWorkItemCancellation,
+    IncompleteSharedBootstrap,
 };
 
 enum class AurUpdateOperationReductionStage {

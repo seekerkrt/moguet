@@ -50,6 +50,8 @@ SystemAurUpdateAurPhaseStatus projected_aur_phase_status(
     switch(filtered.reduced_operation_result.status) {
         case AurUpdateOperationStatus::NoUpdates:
             return SystemAurUpdateAurPhaseStatus::NoUpdates;
+        case AurUpdateOperationStatus::IncompleteSharedBootstrap:
+            return SystemAurUpdateAurPhaseStatus::IncompleteSharedBootstrap;
         case AurUpdateOperationStatus::Completed:
             return SystemAurUpdateAurPhaseStatus::Completed;
         case AurUpdateOperationStatus::BlockedBeforeExecution:
@@ -591,6 +593,14 @@ SystemAurUpdateOperationResult reduce_system_aur_update_result(
                 SystemAurUpdateAurPhaseStatus::NoUpdates;
             result.status = SystemAurUpdateOperationStatus::Completed;
             result.stopped_phase = SystemAurUpdateOperationPhase::None;
+            return result;
+        case AurUpdateOperationStatus::IncompleteSharedBootstrap:
+            if(!filtered.execution || filtered.execution->status != AurUpdateInvocationExecutionStatus::Completed ||
+               filtered.has_planning_issue() || !filtered.has_not_attempted_targets() || filtered.has_cleanup_failure())
+                return inconsistent_result(std::move(result), SystemAurUpdateOperationPhase::Reduction);
+            result.aur.status = projected_aur_status;
+            result.status = SystemAurUpdateOperationStatus::IncompleteSharedBootstrap;
+            result.stopped_phase = SystemAurUpdateOperationPhase::AurExecution;
             return result;
         case AurUpdateOperationStatus::Completed:
             if(!filtered.is_success()) {

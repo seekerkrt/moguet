@@ -172,6 +172,7 @@ void validate_aur_phase_presentation_boundary(
     if(!aur.operation_result.has_value()) return;
     switch(aur.operation_result->reduced_operation_result.status) {
         case AurUpdateOperationStatus::NoUpdates:
+        case AurUpdateOperationStatus::IncompleteSharedBootstrap:
         case AurUpdateOperationStatus::Completed:
         case AurUpdateOperationStatus::BlockedBeforeExecution:
         case AurUpdateOperationStatus::StoppedOnProviderTransactionFailure:

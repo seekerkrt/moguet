@@ -1974,6 +1974,9 @@ void report_system_aur_partial_failure(
                     break;
             }
             break;
+        case SystemAurUpdateOperationStatus::IncompleteSharedBootstrap:
+            Logger::error(localization::translate_message("The repository system upgrade completed, but some updates required a shared tracking bootstrap."));
+            break;
         case SystemAurUpdateOperationStatus::StoppedOnAurCancellation:
             break; // Target summary already carries cancellation; no failure diagnostic.
         case SystemAurUpdateOperationStatus::StoppedOnAurFailure:
