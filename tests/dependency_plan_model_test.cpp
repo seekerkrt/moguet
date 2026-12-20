@@ -23,6 +23,7 @@ std::size_t strict_repo_provider_query_count();
 
 namespace dependency_plan_aur_rpc_stub {
 
+void set_case21_exact(bool available);
 void reset_selected_provider_identity_queries();
 
 } // namespace dependency_plan_aur_rpc_stub
@@ -1972,6 +1973,26 @@ void test_selected_provider_package_identity_conflict_guard() {
 }
 
 void test_selected_aur_provider_revalidation_boundary() {
+    for(const std::string route : {"build", "preflight", "fetch"}) {
+        std::size_t calls = 0;
+        ProviderSelectionCallback select = [&](const std::string&, const std::vector<ProvidedDependency>& candidates) -> std::optional<ProviderSelectionSet> {
+            ++calls;
+            dependency_plan_aur_rpc_stub::set_case21_exact(true);
+            return ProviderSelectionSet::from_candidate_indices(candidates, {2});
+        };
+        expect_exception([&] {
+            if(route == "build")
+                static_cast<void>(resolve_build_plan("case21-app", select));
+            else if(route == "fetch")
+                static_cast<void>(resolve_fetch_plan("case21-app", select));
+            else
+                static_cast<void>(resolve_build_plan_for_preflight({"case21-app"}, select));
+        },
+                         "Previously selected provider is no longer a candidate for dependency: case21-virtual");
+        const auto exact = resolve_build_plan("case21-app", select);
+        expect(calls == 1 && exact.provided.empty(), "Initial exact resolution must not prompt");
+        dependency_plan_aur_rpc_stub::set_case21_exact(false);
+    }
     std::size_t callback_count = 0;
     ProviderSelectionCallback select_changed_provider =
         [&callback_count](

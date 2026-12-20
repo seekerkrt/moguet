@@ -2217,7 +2217,35 @@ auto resolve_with_provider_interaction(
         return ProviderSelectionSet::from_candidate_indices(
             candidates, current_indices);
     };
-    return resolve_once(reuse_selection);
+    auto resolved = resolve_once(reuse_selection);
+    // An exact candidate bypasses the callback. Check every original edge,
+    // since another parent may still have consumed the same selection.
+    const auto& current = provider_interaction_plan(resolved).dependency_edges;
+    for(const auto& edge : provider_interaction_plan(discovered).dependency_edges) {
+        if(!edge.requirement || (edge.kind != DependencyKind::AmbiguousProvider && edge.kind != DependencyKind::Provided)) continue;
+        const auto* requirement = std::get_if<ConsumerDependencyRequirement>(&*edge.requirement);
+        if(!requirement) continue;
+        const auto chosen = selections.find(requirement->package_name());
+        const auto same_edge = [&](const auto& candidate) {
+            return candidate.parent_package_name == edge.parent_package_name &&
+                   candidate.parent_package_base == edge.parent_package_base &&
+                   candidate.role == edge.role && candidate.dependency_spec == edge.dependency_spec;
+        };
+        if(chosen == selections.end()) {
+            if(edge.kind == DependencyKind::AmbiguousProvider &&
+               std::none_of(current.begin(), current.end(), [&](const auto& candidate) {
+                   return same_edge(candidate) && candidate.kind == DependencyKind::AmbiguousProvider;
+               })) throw std::runtime_error(localization::format_translated_message("Provider candidates changed during invocation resolution: {}", requirement->package_name()));
+            continue;
+        }
+        for(const auto& member : chosen->second.members()) {
+            if(std::none_of(current.begin(), current.end(), [&](const auto& candidate) {
+                   return same_edge(candidate) && candidate.provider_resolution == ProviderResolutionKind::UserSelected &&
+                          candidate.resolved_provider && same_selected_provider_revalidation_contract(member, *candidate.resolved_provider);
+               })) throw std::runtime_error(localization::format_translated_message("Previously selected provider is no longer a candidate for dependency: {}", chosen->first));
+        }
+    }
+    return resolved;
 }
 
 BuildPlan resolve_build_plan_with_interaction(

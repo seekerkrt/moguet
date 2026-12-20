@@ -16,6 +16,7 @@ std::size_t g_selected_provider_provides_info_queries = 0;
 std::size_t g_selected_provider_metadata_info_queries = 0;
 std::size_t g_unique_refresh_removal_info_queries = 0;
 std::size_t g_unique_refresh_failure_info_queries = 0;
+bool g_case21_exact = false;
 std::size_t g_unique_refresh_name_change_info_queries = 0;
 std::size_t g_case33_b_info_queries = 0;
 
@@ -69,6 +70,10 @@ bool is_leaf_package(const std::string& package_name) {
 } // namespace
 
 namespace dependency_plan_aur_rpc_stub {
+
+void set_case21_exact(bool available) {
+    g_case21_exact = available;
+}
 
 void reset_selected_provider_identity_queries() {
     g_selected_provider_identity_info_queries = 0;
@@ -320,6 +325,7 @@ std::optional<AurPackageInfo> AurClient::info(const std::string& package_name) {
             "case19-suite");
     }
 
+    if(package_name == "case21-virtual" && g_case21_exact) return package_info(package_name);
     if(package_name == "case21-app") {
         return package_info(package_name, {"case21-virtual"});
     }
