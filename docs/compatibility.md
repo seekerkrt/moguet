@@ -890,7 +890,7 @@ RepoOnly `-Syu --repo`ではcompatible pacman pass-throughの一部としてrepo
 
 ### 値を取るoption
 
-`--arch`、`--assume-installed`、`--cachedir`、`--color`、`--config`、`--dbpath`、`--gpgdir`、`--hookdir`、`--ignore`、`--ignoregroup`、`--logfile`、`--overwrite`、`--print-format`、`--root`、`--sysroot`、および`-b`、`-r`はvalueとの組として扱う。option value待ちのtokenや`--`後のopaque operandをMoguet global optionとして再解釈しない。
+`--arch`、`--assume-installed`、`--cachedir`、`--color`、`--config`、`--dbpath`、`--gpgdir`、`--hookdir`、`--ignore`、`--ignoregroup`、`--logfile`、`--overwrite`、`--print-format`、`--root`、`--sysroot`、および`-b`、`-r`はvalueとの組として扱う。先頭operation内の短縮形にも適用し、値を次の引数から取る場合は生成する`--noconfirm`をその値の後に置く。option value待ちのtokenや`--`後のopaque operandをMoguet global optionとして再解釈しない。
 
 ## Exit code、partial completion、failure
 

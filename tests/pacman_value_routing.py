@@ -82,7 +82,7 @@ class Rpc(BaseHTTPRequestHandler):
         self.wfile.write(body if isinstance(body, bytes) else json.dumps(body).encode())
 
 
-def check(argv, status, delegate=None, requests=(), default="D", replies=(), official=37):
+def check(argv, status, delegate=None, requests=(), default="D", replies=(), official=37, forwarded=None):
     events.write_text("")
     server.requests = []
     server.replies = list(replies)
@@ -91,7 +91,7 @@ def check(argv, status, delegate=None, requests=(), default="D", replies=(), off
                             capture_output=True, timeout=10)
     records = [json.loads(line) for line in events.read_text().splitlines()]
     calls = [(r["cmd"], r["args"]) for r in records if r["cmd"] != "pacman-conf"]
-    expected = [] if not delegate else [(delegate, (["pacman"] if delegate == "sudo" else []) + argv)]
+    expected = [] if not delegate else [(delegate, (["pacman"] if delegate == "sudo" else []) + (forwarded or argv))]
     assert (result.returncode, calls, server.requests) == (status, expected, list(requests)), (
         argv, result, records, server.requests)
     if not delegate and not requests:
@@ -121,6 +121,12 @@ with tempfile.TemporaryDirectory() as temp, HTTPServer(("127.0.0.1", 0), Rpc) as
         check(args.split(), 37, "pacman")
     # -Si maps a failed repository lookup command to the CLI's ordinary failure.
     check(["-Si", "-r/tmp/myroot", "filesystem"], 1, "pacman")
+    # #173 places the generated global after the whole operation, including its value.
+    check(["--noconfirm", "-Fb", "/tmp/mydb", "pkg"], 37, "pacman",
+          forwarded=["-Fb", "/tmp/mydb", "--noconfirm", "pkg"])
+    check(["-Ssb", "-y", "term", "--noconfirm"], 0, "pacman", [[]],
+          forwarded=["-Ssb", "-y", "--noconfirm", "term"])
+    check(["-F", "-lb", "--noconfirm", "pkg"], 37, "pacman")
     for args in ("-Fyb/tmp/db", "-F -lyr /tmp/root", "-F -b/tmp/db -y", "-Fy", "-Fyy",
                  "-F -y", "-F --refresh"):
         check(args.split(), 43, "sudo")

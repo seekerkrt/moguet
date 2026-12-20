@@ -45,12 +45,12 @@ namespace {
 std::vector<std::string> pacman_args_with_global_options(
     std::vector<std::string> args, const AppConfig& config) {
     if(config.no_confirm) {
-        // POLICY(#173): generated optionはoperation直後へ置き、semantic `--`やoption valueを再解釈しない。
+        // POLICY(#173): generated optionはoperation（分離値を含む）の直後へ置き、semantic `--`やoption valueを再解釈しない。
         // 認識済みglobal tokenはordered viewから除外済みなので、ここでは常に1件だけ生成する。
         if(args.empty())
             args.push_back("--noconfirm");
         else
-            args.insert(args.begin() + 1, "--noconfirm");
+            args.insert(args.begin() + (args.size() > 1 && pacman_operation_needs_following_value(args.front()) ? 2 : 1), "--noconfirm");
     }
     return args;
 }

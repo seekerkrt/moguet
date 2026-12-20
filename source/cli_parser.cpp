@@ -237,6 +237,12 @@ bool pacman_option_takes_value(const std::string& arg) {
     return cli_authority::pacman_option_needs_following_value(arg);
 }
 
+bool pacman_operation_needs_following_value(const std::string& operation) {
+    return operation.size() >= 2 && operation[0] == '-' &&
+           std::string_view("DFQRSTU").find(operation[1]) != std::string_view::npos &&
+           pacman_option_takes_value(operation);
+}
+
 std::optional<ParsedCliArguments> parse_cli_arguments(int argc, char* argv[]) {
     ParsedCliArguments parsed;
     bool has_operation = false;
@@ -267,8 +273,7 @@ std::optional<ParsedCliArguments> parse_cli_arguments(int argc, char* argv[]) {
 
             has_operation = true;
             parsed.operation = arg;
-            if(arg.size() >= 2 && arg[0] == '-' && std::string_view("DFQRSTU").find(arg[1]) != std::string_view::npos &&
-               pacman_option_takes_value(arg)) parsed.pending_option = arg;
+            if(pacman_operation_needs_following_value(arg)) parsed.pending_option = arg;
             parsed.tokens.push_back(
                 ParsedCliToken{arg, static_cast<std::size_t>(i), CliTokenRole::Operation});
             parsed.ordered_pacman_args.push_back(arg);
