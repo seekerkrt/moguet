@@ -119,7 +119,7 @@ assert_reply \
 run_completion moguet build pkg V=1 ""
 assert_reply \
     "remote buildのtrailing assignmentを維持" \
-    --auto-accept-upstream --no-auto-accept-upstream --use-preference --save-preference --edit --noedit --diff --nodiff --noconfirm --dry-run --build-mode= \
+    --auto-accept-upstream --no-auto-accept-upstream --save-preference --edit --noedit --diff --nodiff --noconfirm --dry-run --build-mode= \
     --rebuild --cleanbuild --details
 
 run_completion moguet build pkg extra ""
@@ -217,18 +217,18 @@ for source_operation in edit-src del-src; do
 done
 
 run_completion moguet -S ""
-assert_reply "plain -Sはopen grammarとselect入口を維持" --needed --noconfirm --select
+assert_reply "plain -Sはopen grammarとselect入口を維持" --needed --noconfirm --select --dry-run --aur --repo
 
 run_completion moguet -S --select ""
 assert_reply \
     "source-aware select固有option scope" \
-    --auto-accept-upstream --no-auto-accept-upstream --select --needed --edit --noedit --diff --nodiff --noconfirm --dry-run \
+    --auto-accept-upstream --no-auto-accept-upstream --select --needed --edit --noedit --diff --nodiff --dry-run \
     --build-mode= --rebuild --cleanbuild --aur --repo --details
 
 run_completion moguet -S --select query ""
 assert_reply \
     "source-aware select exactly-one queryを維持" \
-    --auto-accept-upstream --no-auto-accept-upstream --select --needed --edit --noedit --diff --nodiff --noconfirm --dry-run \
+    --auto-accept-upstream --no-auto-accept-upstream --select --needed --edit --noedit --diff --nodiff --dry-run \
     --build-mode= --rebuild --cleanbuild --aur --repo --details
 
 run_completion moguet -S --select query extra ""
@@ -348,6 +348,9 @@ words=(moguet build pkg V=1 '')
 CURRENT=5
 _moguet_collect_candidates build
 has_candidate --edit || fail 'remote build assignment flow was closed'
+_moguet
+has_candidate --use-preference && fail 'assignment leaked reuse'
+has_candidate --save-preference || fail 'assignment lost save'
 
 words=(moguet build pkg '')
 CURRENT=4
@@ -523,6 +526,8 @@ __moguet_candidate_available 16; and fail '-Gp exposed --output-dir='
 
 set mock_words moguet build pkg V=1
 __moguet_candidate_available 0; or fail 'remote build assignment flow was closed'
+__moguet_candidate_available 21; and fail 'assignment leaked reuse'
+__moguet_candidate_available 23; or fail 'assignment lost save'
 set mock_words moguet build pkg
 __moguet_candidate_available 0; or fail 'remote build primary operand was closed'
 __moguet_candidate_available 20; or fail 'remote build lost --details'

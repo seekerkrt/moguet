@@ -1124,6 +1124,9 @@ void replace_source_preference_entry_atomically(
     SourcePreferenceDescriptor directory_sync =
         lock_source_preference_directory(directory, LOCK_EX);
 
+    // A writer may have stopped since the initial read. Check before
+    // creating our own internal name, while other writers are excluded.
+    static_cast<void>(enumerate_source_preference_names(directory, package_name));
     std::optional<struct stat> expected_status =
         inspect_source_preference_entry(
             directory, package_name, entry_path, false);
@@ -1705,6 +1708,7 @@ void create_source_preference_entry(const std::string& package_name) {
             inspect_source_preference_entry(
                 directory, package_name, entry_path, false);
         if(observed_status.has_value()) {
+            static_cast<void>(enumerate_source_preference_names(directory, package_name));
             static_cast<void>(open_source_preference_entry(
                 directory, package_name, entry_path,
                 observed_status.value(), false));

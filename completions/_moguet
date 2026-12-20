@@ -151,15 +151,7 @@ _moguet_option_ownership() {
 }
 
 _moguet_has_option_id() {
-    local expected="$1" word actual
-    local index
-    for (( index=2; index<CURRENT; ++index )); do
-        word=$words[index]
-        _moguet_option_id "$word" || continue
-        actual=$REPLY
-        [[ $actual == "$expected" ]] && return 0
-    done
-    return 1
+    [[ " ${option_context[*]} " == *" $1 "* ]]
 }
 
 _moguet_find_operation() {
@@ -178,6 +170,7 @@ _moguet_find_operation() {
         REPLY=__invalid__
         return 0
     done
+    REPLY=
     return 1
 }
 
@@ -322,24 +315,26 @@ _moguet_conflicts_with_present_option() {
     case "$1" in
         0) _moguet_has_option_id 1 || _moguet_has_option_id 22 ;;
         1) _moguet_has_option_id 0 ;;
-        2) _moguet_has_option_id 3 ;;
-        3) _moguet_has_option_id 2 ;;
-        5) _moguet_has_option_id 23 || _moguet_has_option_id 22 ;;
+        2) _moguet_has_option_id 3 || _moguet_has_option_id 15 || _moguet_has_option_id 22 ;;
+        3) _moguet_has_option_id 2 || _moguet_has_option_id 15 || _moguet_has_option_id 26 || _moguet_has_option_id 22 ;;
+        4) _moguet_has_option_id 10 || _moguet_has_option_id 26 ;;
+        5) _moguet_has_option_id 23 || _moguet_has_option_id 26 || _moguet_has_option_id 27 || _moguet_has_option_id 22 ;;
         6) _moguet_has_option_id 7 || _moguet_has_option_id 8 ;;
         7) _moguet_has_option_id 6 || _moguet_has_option_id 8 ;;
         8) _moguet_has_option_id 6 || _moguet_has_option_id 7 ;;
-        9) _moguet_has_option_id 10 ;;
-        10) _moguet_has_option_id 9 ;;
+        9) _moguet_has_option_id 10 || _moguet_has_option_id 15 || _moguet_has_option_id 22 ;;
+        10) _moguet_has_option_id 9 || _moguet_has_option_id 4 ;;
         11) _moguet_has_option_id 12 ;;
-        12) _moguet_has_option_id 11 ;;
-        15) _moguet_has_option_id 23 ;;
-        21) _moguet_has_option_id 23 || _moguet_has_option_id 22 ;;
-        23) _moguet_has_option_id 21 || _moguet_has_option_id 5 || _moguet_has_option_id 15 ;;
-        24) _moguet_has_option_id 25 ;;
-        25) _moguet_has_option_id 24 ;;
-        26) _moguet_has_option_id 27 ;;
-        27) _moguet_has_option_id 26 ;;
-        22) _moguet_has_option_id 0 || _moguet_has_option_id 5 || _moguet_has_option_id 21 ;;
+        12) _moguet_has_option_id 11 || _moguet_has_option_id 24 || _moguet_has_option_id 25 || _moguet_has_option_id 26 || _moguet_has_option_id 27 ;;
+        20) _moguet_has_option_id 15 || _moguet_has_option_id 22 ;;
+        15) _moguet_has_option_id 2 || _moguet_has_option_id 3 || _moguet_has_option_id 9 || _moguet_has_option_id 20 || _moguet_has_option_id 21 || _moguet_has_option_id 23 || _moguet_has_option_id 26 || _moguet_has_option_id 27 ;;
+        21) _moguet_has_option_id 15 || _moguet_has_option_id 23 || _moguet_has_option_id 22 ;;
+        23) _moguet_has_option_id 21 || _moguet_has_option_id 5 || _moguet_has_option_id 15 || _moguet_has_option_id 22 ;;
+        24) _moguet_has_option_id 25 || _moguet_has_option_id 12 ;;
+        25) _moguet_has_option_id 24 || _moguet_has_option_id 12 ;;
+        26) _moguet_has_option_id 27 || _moguet_has_option_id 3 || _moguet_has_option_id 4 || _moguet_has_option_id 5 || _moguet_has_option_id 12 || _moguet_has_option_id 15 || _moguet_has_option_id 22 ;;
+        27) _moguet_has_option_id 26 || _moguet_has_option_id 5 || _moguet_has_option_id 12 || _moguet_has_option_id 15 || _moguet_has_option_id 22 ;;
+        22) _moguet_has_option_id 0 || _moguet_has_option_id 5 || _moguet_has_option_id 21 || _moguet_has_option_id 2 || _moguet_has_option_id 3 || _moguet_has_option_id 9 || _moguet_has_option_id 20 || _moguet_has_option_id 23 || _moguet_has_option_id 26 || _moguet_has_option_id 27 ;;
         *) return 1 ;;
     esac
 }
@@ -348,6 +343,10 @@ _moguet_collect_candidates() {
     local operation="$1"
     typeset -ga reply
     reply=()
+    if (( ! ${+option_context} )); then
+        local -a option_context
+        _moguet_option_context || return 0
+    fi
     case "$operation" in
         build)
             if _moguet_has_option_id 15; then
@@ -500,16 +499,18 @@ _moguet_collect_candidates() {
                     reply=()
                 fi
             else
-                reply=(--needed --noconfirm --select --auto-accept-upstream --no-auto-accept-upstream)
+                reply=(--needed --noconfirm --select --auto-accept-upstream --no-auto-accept-upstream --dry-run --aur --repo)
             fi
             ;;
         -Syu)
             if _moguet_has_option_id 12; then
-                if _moguet_form_prefix_valid -Syu 1; then
+                if ! _moguet_has_option_id operand; then
                     reply=(--repo --needed --noconfirm --dry-run --details)
                 else
                     reply=()
                 fi
+            elif _moguet_has_option_id tail && ! _moguet_has_option_id operand; then
+                reply=(--needed --noconfirm --repo)
             elif _moguet_has_operand -Syu; then
                 reply=(--needed --noconfirm)
             else
@@ -518,19 +519,21 @@ _moguet_collect_candidates() {
             ;;
         -Su)
             if _moguet_has_option_id 12; then
-                if _moguet_form_prefix_valid -Su 1; then
+                if ! _moguet_has_option_id operand; then
                     reply=(--repo --needed --noconfirm --dry-run --details)
                 else
                     reply=()
                 fi
+            elif _moguet_has_option_id tail && ! _moguet_has_option_id operand; then
+                reply=(--needed --noconfirm --repo)
             elif _moguet_has_operand -Su; then
                 reply=(--needed --noconfirm)
             else
                 reply=(--auto-accept-upstream --no-auto-accept-upstream --edit --noedit --diff --nodiff --noconfirm --dry-run --details --build-mode= --rebuild --cleanbuild --devel --no-devel --needed --repo)
             fi
             ;;
-        -Ss) reply=(--needed --noconfirm) ;;
-        -Si) reply=(--needed --noconfirm) ;;
+        -Ss) reply=(--needed --noconfirm --aur --repo) ;;
+        -Si) reply=(--needed --noconfirm --aur --repo) ;;
         -Qua) reply=(--needed --noconfirm) ;;
         -h) reply=() ;;
         --help) reply=() ;;
@@ -664,16 +667,50 @@ _moguet_typed_values() {
 }
 
 _moguet_option_context() {
-    local word pending=false
-    local index
+    local word pending=false index id op=
+    local cluster='^-[^-br][^br]*[br]$' search='^-[^-br]*s' info='^-[^-br]*i' alternate='^-Q[^br]*(u[^br]*a|a[^br]*u)'
+    local refresh='^-[^-br]*y' incompatible='^-[^-br]*[cglu]'
+    option_context=()
     for ((index=2; index<CURRENT; ++index)); do
-        word=${(Q)words[index]}
+        word=$words[index]
         if [[ $pending == true ]]; then pending=false; continue; fi
         case "$word" in
         --) return 1 ;;
         --arch|--assume-installed|--cachedir|--color|--config|--dbpath|--gpgdir|--hookdir|--ignore|--ignoregroup|--logfile|--overwrite|--print-format|--root|--sysroot|-b|-r) pending=true ;;
+        *) [[ $word =~ $cluster ]] && pending=true ;;
         esac
+        if [[ -z $op ]]; then
+            case "$word" in
+            --edit|--noedit|--diff|--nodiff|--noconfirm|--dry-run|--build-mode|--build-mode=*|--rebuild|--cleanbuild|--rmdeps|--select|--aur|--repo|--details|--devel|--no-devel|--auto-accept-upstream|--no-auto-accept-upstream) ;;
+            *)
+                op=$word
+                [[ $op == -Ss ]] && option_context+=(search)
+                [[ $op == -Si ]] && option_context+=(info)
+                [[ $op != -Qua && $op =~ $alternate ]] && return 1
+                continue ;;
+            esac
+        fi
+        if _moguet_option_id "$word" && id=$REPLY; then
+            option_context+=("$id")
+        elif [[ $word == -* ]]; then
+            option_context+=(tail)
+            [[ $word == --search || $word =~ $search ]] && option_context+=(search)
+            [[ $word == --info || $word =~ $info ]] && option_context+=(info)
+            [[ $word == --refresh || $word =~ $refresh ]] && option_context+=(refresh)
+            [[ $word == --clean || $word == --groups || $word == --list || $word == --sysupgrade ||
+               $word =~ $incompatible ]] && option_context+=(incompatible)
+        else
+            _moguet_has_option_id operand && option_context+=(multiple)
+            option_context+=(operand)
+            [[ $word == *=* ]] && option_context+=(assignment)
+        fi
     done
+    if [[ $op == -Qua ]]; then
+        _moguet_tracking_context "$op" || return 1
+    fi
+    [[ $op != build ]] && _moguet_has_option_id 15 && return 1
+    _moguet_has_option_id search && _moguet_has_option_id info && option_context+=(incompatible)
+    if _moguet_has_option_id info || _moguet_has_option_id search; then option_context+=(lookup); fi
     [[ $pending == false ]]
 }
 
@@ -681,7 +718,6 @@ _moguet_query_context() {
     local seen=false pending=false word index
     for ((index=2; index<CURRENT; ++index)); do
         word=$words[index]
-        [[ ${words_are_logical-false} == true ]] || word=${(Q)word}
         if [[ $pending == true ]]; then pending=false; continue; fi
         case "$word" in
         --) return 1 ;;
@@ -709,7 +745,7 @@ _moguet_tracking_context() {
         *) return 1 ;;
     esac
     for ((index=2; index<CURRENT; ++index)); do
-        word=${(Q)words[index]}
+        word=$words[index]
         if [[ -n $operation && $word == "$operation" && $seen_operation == false ]]; then
             seen_operation=true
             continue
@@ -735,7 +771,7 @@ _moguet_reviewed_policy_context() {
     esac
     local index
     for ((index=2; index<CURRENT; ++index)); do
-        word=${(Q)words[index]}
+        word=$words[index]
         if [[ -n $operation && $word == "$operation" && $seen_operation == false ]]; then
             seen_operation=true
             continue
@@ -754,21 +790,13 @@ _moguet_reviewed_policy_context() {
 
 _moguet() {
     local operation candidate option_id cur=${PREFIX-${(Q)words[CURRENT]}}
-    local words_are_logical=false
-    local -a words=("${words[@]}")
+    local -a words=("${words[@]}") option_context
     local -a candidates filtered described described_intercepted_pacman described_moguet_owned described_upstream_delegated
-    local ownership
+    local ownership index
+    for ((index=2; index<CURRENT; ++index)); do
+        words[index]=${(Q)words[index]}
+    done
     _moguet_option_context || return 0
-    case "$cur" in
-    --build-mode=*)
-        # Applicability and agreement consume the same logical prior words.
-        local index
-        for ((index=2; index<CURRENT; ++index)); do
-            words[index]=${(Q)words[index]}
-        done
-        words_are_logical=true
-        ;;
-    esac
     _moguet_find_operation
     operation=$REPLY
 
@@ -779,11 +807,106 @@ _moguet() {
         candidates=("${reply[@]}")
     fi
 
-    _moguet_typed_values && return 0
+    # Attached build modes normally bypass alias conflicts for value agreement.
+    # A repository-only selection cannot consume any source-build mode.
+    if [[ $operation != -S ]] || ! _moguet_has_option_id 12; then
+        _moguet_typed_values && return 0
+    fi
 
     for candidate in "${candidates[@]}"; do
         if _moguet_option_id "$candidate"; then
             option_id=$REPLY
+            case "$operation:$option_id" in
+            build:21)
+                _moguet_has_option_id assignment && continue
+                ;;
+            -S:10)
+                _moguet_has_option_id multiple && continue
+                _moguet_has_option_id tail && continue
+                _moguet_has_option_id 12 && _moguet_has_option_id 0 && continue
+                _moguet_has_option_id 12 && _moguet_has_option_id 1 && continue
+                _moguet_has_option_id 12 && _moguet_has_option_id 2 && continue
+                _moguet_has_option_id 12 && _moguet_has_option_id 3 && continue
+                _moguet_has_option_id 12 && _moguet_has_option_id 6 && continue
+                _moguet_has_option_id 12 && _moguet_has_option_id 7 && continue
+                _moguet_has_option_id 12 && _moguet_has_option_id 8 && continue
+                ;;
+            -S:5)
+                _moguet_has_option_id tail && continue
+                _moguet_has_option_id 12 && _moguet_has_option_id multiple && continue
+                _moguet_has_option_id 12 && _moguet_has_option_id 4 && continue
+                ;;
+            -S:20)
+                _moguet_has_option_id tail && continue
+                _moguet_has_option_id 10 && _moguet_has_option_id multiple && continue
+                ;;
+            -S:12)
+                _moguet_has_option_id 5 && _moguet_has_option_id multiple && continue
+                _moguet_has_option_id 5 && _moguet_has_option_id 4 && continue
+                _moguet_has_option_id incompatible && continue
+                _moguet_has_option_id 10 && _moguet_has_option_id 0 && continue
+                _moguet_has_option_id 10 && _moguet_has_option_id 1 && continue
+                _moguet_has_option_id 10 && _moguet_has_option_id 2 && continue
+                _moguet_has_option_id 10 && _moguet_has_option_id 3 && continue
+                _moguet_has_option_id 10 && _moguet_has_option_id 6 && continue
+                _moguet_has_option_id 10 && _moguet_has_option_id 7 && continue
+                _moguet_has_option_id 10 && _moguet_has_option_id 8 && continue
+                ;;
+            -Qua:18)
+                continue
+                ;;
+            -Ss:18)
+                _moguet_has_option_id lookup && _moguet_has_option_id 11 && continue
+                ;;
+            -Ss:11)
+                _moguet_has_option_id lookup && _moguet_has_option_id 18 && continue
+                _moguet_has_option_id refresh && continue
+                _moguet_has_option_id incompatible && continue
+                ;;
+            -Ss:12)
+                _moguet_has_option_id incompatible && continue
+                ;;
+            -Si:18)
+                _moguet_has_option_id lookup && _moguet_has_option_id 11 && continue
+                ;;
+            -Si:11)
+                _moguet_has_option_id lookup && _moguet_has_option_id 18 && continue
+                _moguet_has_option_id refresh && continue
+                _moguet_has_option_id incompatible && continue
+                ;;
+            -Si:12)
+                _moguet_has_option_id incompatible && continue
+                ;;
+            -S:18)
+                _moguet_has_option_id lookup && _moguet_has_option_id 11 && continue
+                ;;
+            -S:11)
+                _moguet_has_option_id lookup && _moguet_has_option_id 18 && continue
+                _moguet_has_option_id refresh && continue
+                _moguet_has_option_id incompatible && continue
+                ;;
+            -S:0)
+                _moguet_has_option_id 10 && _moguet_has_option_id 12 && continue
+                ;;
+            -S:1)
+                _moguet_has_option_id 10 && _moguet_has_option_id 12 && continue
+                ;;
+            -S:2)
+                _moguet_has_option_id 10 && _moguet_has_option_id 12 && continue
+                ;;
+            -S:3)
+                _moguet_has_option_id 10 && _moguet_has_option_id 12 && continue
+                ;;
+            -S:6)
+                _moguet_has_option_id 10 && _moguet_has_option_id 12 && continue
+                ;;
+            -S:7)
+                _moguet_has_option_id 10 && _moguet_has_option_id 12 && continue
+                ;;
+            -S:8)
+                _moguet_has_option_id 10 && _moguet_has_option_id 12 && continue
+                ;;
+            esac
             case "$option_id" in
             26|27)
                 _moguet_reviewed_policy_context "$operation" "$option_id" || continue

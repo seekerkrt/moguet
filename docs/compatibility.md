@@ -77,7 +77,7 @@ remote / local `build`はprimary operandをexactly oneだけ取り、その後�
 assignmentだけを許すため、extra bare operandを拒否する。`upgrade`、`upgrade-aur`、
 `upgrade-all`、`clean`、`list-src`、`list-patch`はtarget-lessであり、target operandを拒否する。一方、
 `deps`、`plan`、`fetch`と`add-src`、`edit-src`、`del-src`、`revert`は表示どおり
-multi-targetを維持する。`add-src`ではpackage itemが後続assignmentのscopeを開始する。
+multi-targetを維持する。`add-src` の各代入は、それまでに列挙した全対象に順に追記する。対象の追加で範囲をリセットせず、追加前の代入は遡って適用しない。
 
 `--local`はlocal `build`、`--recursive`は`deps`、`--select`はplain `-S`だけが所有する。
 `-S --select`の`--needed`はroute-owned final installationだけへ作用する。Moguet固有routeに
@@ -444,8 +444,19 @@ Moguetが所有するのはmetadata observation、typed classification、pre-tra
 
 ## AUR update / dry-runのNormalとDetailed表示
 
+`-Qua` は既定のデータベースで導入済みの外部パッケージを調べ、AUR に更新を照会します。
+登録済みのソースビルド設定は適用しません。通常表示では、注意が必要な場合を除き、
+更新のない対象を省略します。最新の件数や個別のスキップ理由は表示しません。
+`--details` は結果表示時に各対象の通し番号と名前を加えます。`--devel` で Git のリビジョンが
+変わっていれば専用の更新行を表示し、同じなら更新行は出しません。判定に必要な情報が
+足りない場合は確認を求める警告が出ることがあります。
+
+AUR に存在しない、版を比較できない、要確認、追跡非対応といった警告だけなら終了値は 0 です。
+一括照会や Git の観測に失敗すると、他の更新候補を表示しても終了値は 1 になります。
+不正な RPC 応答では個別の結果を表示する前に停止することがあります。
+
 `-Qua`、exact target-less `-Syu` / `-Su`（`--repo`を含む）、`upgrade-aur`、
-`upgrade-all`、`--dry-run -S <pkg>`でも`--details`を指定できます。通常表示は
+`upgrade-all`、`--dry-run -S <pkg>`でも`--details`を指定できます。更新処理や dry-run では、通常表示は
 最新のAUR targetを集約し、更新候補、AUR以外のforeign package、要確認、ブロッカー、
 部分完了を残します。詳細表示では個別のskip理由と、dry-runの経路、phase、依存authority、
 build、artifact、transactionの情報を確認できます。表示密度はrouting、readiness、実行、
@@ -615,6 +626,16 @@ review表示とacceptanceは別eventである。手動受諾ではdefaultなし�
 `yes`だけがstate advancementを許可する。対応する通常のforward updateでは、明示的に選択したpolicyでも
 受諾できる。全reviewと対象・由来の通知をそれぞれflushした後、入力を読まずにreceiptを発行する。
 初回/full、divergence、rebaseline/rebind、authoritative develは手動必須である。policy受諾は人間による明示reviewを証明しない。
+通常の AUR レシピの手動確認で n を選ぶと、受諾履歴は更新されません。
+自動受諾が有効な初回でも、ビルドと導入に進む場合があります。
+処理を止めるには q、quit、cancel のいずれかを入力してください。対話中の EOF も取消です。
+公式パッケージの更新など、すでに完了した処理は取り消されません。
+
+Git 追跡の初期登録を開始するか尋ねられたとき [y/N] に n を選ぶと、その PackageBase の
+初期登録を見送ります。独立した更新は続行できます。同じベースに通常更新の対象もある場合、
+その更新は未試行となり、終了値は非 0 です。開始後の必須レビュー [y/n] で n を選ぶと、
+ビルドせずに後続の処理も停止します。
+
 policyがOFFなら、`--nodiff`、review decline、safe default No、
 `--noconfirm`、non-TTYはreviewed authorityを作らず、compatibility buildを継続し得る場合もstateを
 進めない。q-family、EOF、input failure、materialization / presentation failure、manual inspection

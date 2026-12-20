@@ -542,8 +542,19 @@ construction、completeness、execution readinessを独立して表示します�
 unverifiedな観測はrequired check付きのsuccessとして維持し、`Unknown`を`NoOp`へ書き換えず、
 severity、blocking、exit-status effectも別dimensionとして扱います。
 
+`-Qua` は既定のデータベースで導入済みの外部パッケージを調べ、AUR に更新を照会します。
+登録済みのソースビルド設定は適用しません。通常表示では、注意が必要な場合を除き、
+更新のない対象を省略します。最新の件数や個別のスキップ理由は表示しません。
+`--details` は結果表示時に各対象の通し番号と名前を加えます。`--devel` で Git のリビジョンが
+変わっていれば専用の更新行を表示し、同じなら更新行は出しません。判定に必要な情報が
+足りない場合は確認を求める警告が出ることがあります。
+
+AUR に存在しない、版を比較できない、要確認、追跡非対応といった警告だけなら終了値は 0 です。
+一括照会や Git の観測に失敗すると、他の更新候補を表示しても終了値は 1 になります。
+不正な RPC 応答では個別の結果を表示する前に停止することがあります。
+
 `-Qua`、exact target-less `-Syu` / `-Su`（`--repo`を含む）、`upgrade-aur`、
-`upgrade-all`、`--dry-run -S <pkg>`でも`--details`を指定できます。通常表示は
+`upgrade-all`、`--dry-run -S <pkg>`でも`--details`を指定できます。更新処理や dry-run では、通常表示は
 最新のAUR targetを集約し、更新候補、AUR以外のforeign package、要確認、ブロッカー、
 部分完了を残します。詳細表示では個別のskip理由と、dry-runの経路、phase、依存authority、
 build、artifact、transactionの情報を確認できます。表示密度はrouting、readiness、実行、
@@ -738,6 +749,16 @@ history divergence、rebaseline/rebind、authoritative develの全経路は手�
 policy由来recordに出会った場合は、full reviewを再表示します。provider/root選択、editor、build mode、
 patchとmetadata、upstream application source、submodule closure、install、removalは各々の確認に従います。
 
+通常の AUR レシピの手動確認で n を選ぶと、受諾履歴は更新されません。
+自動受諾が有効な初回でも、ビルドと導入に進む場合があります。
+処理を止めるには q、quit、cancel のいずれかを入力してください。対話中の EOF も取消です。
+公式パッケージの更新など、すでに完了した処理は取り消されません。
+
+Git 追跡の初期登録を開始するか尋ねられたとき [y/N] に n を選ぶと、その PackageBase の
+初期登録を見送ります。独立した更新は続行できます。同じベースに通常更新の対象もある場合、
+その更新は未試行となり、終了値は非 0 です。開始後の必須レビュー [y/n] で n を選ぶと、
+ビルドせずに後続の処理も停止します。
+
 対象はremote `build`、対応するtarget付き`-S` install（Auto・`--aur`・`--select`）、
 登録済みAUR sourceの`upgrade`、`upgrade-aur`、`upgrade-all`、targetなしのexact Auto `-Su` / `-Syu`です。
 対応するcleanup経路を含め、AUR rootと既存のsource planが生成したcanonical AUR依存には各々のreviewが必要です。
@@ -821,6 +842,19 @@ moguet add-src example-package \
   CFLAGS="-O3 -pipe" \
   CXXFLAGS="-O3 -pipe"
 ```
+
+代入は、同じコマンドでそれまでに指定した全パッケージに順番に追記されます。
+対象を追加しても先行対象への追記は続きます。追加した対象には、それより前の代入は適用されません。
+
+```sh
+moguet add-src target-a KEY1=value1 target-b KEY2=value2
+```
+
+この例では、target-a に `KEY1=value1` と `KEY2=value2`、target-b に `KEY2=value2` だけを追記します。
+設定を分けるにはコマンドを分けてください。`'REF=$KEY1'` のように引用するとシェルによる展開を防げます。
+Moguet は読み込み時に、同じファイルでそれまでに定義された最新の値を参照します。
+未定義の参照は空文字列になります。空の値は保存され、再利用時のビルド引数からは省かれます。
+途中で失敗した場合も、それまでの追記は残ることがあります。
 
 system-wide valueを引き継いで局所変更した結果を保存する例:
 
@@ -971,6 +1005,8 @@ schema_version = 1
 pkgbuild = "prompt"
 diff = "prompt"
 # Accept eligible forward AUR recipe updates after complete interactive display.
+# Initial reviews still require a manual answer. At an ordinary recipe prompt,
+# n declines recording but may allow installation. Use q to cancel.
 # Remove this key entirely before using an older binary, even when false.
 auto_accept_upstream = false
 

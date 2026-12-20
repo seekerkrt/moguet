@@ -571,6 +571,31 @@ arg[3]=<PKGDEST=<owned>>
 argv-end'
 unset MOGUET_TEST_MAKEPKG_ARGV_LOG
 
+setup_case build-preference-cumulative
+create_existing_checkout
+run_ok add-src clean-root FIRST=one later FIRST=two 'REF=$FIRST' 'EMPTY=$MISSING'
+printf '%s\n' FIRST=two 'REF=$FIRST' 'EMPTY=$MISSING' > "$case_dir/later.expected"
+cmp "$case_dir/later.expected" "$source_preference_dir/later"
+makepkg_argv_log=$case_dir/makepkg-argv.log
+: > "$makepkg_argv_log"
+export MOGUET_TEST_MAKEPKG_ARGV_LOG=$makepkg_argv_log
+run_ok --noedit --nodiff build clean-root --use-preference
+assert_makepkg_argv_log "$makepkg_argv_log" 'argv-begin
+arg[0]=<--packagelist>
+arg[1]=<FIRST=one>
+arg[2]=<FIRST=two>
+arg[3]=<REF=two>
+arg[4]=<PKGDEST=<owned>>
+argv-end
+argv-begin
+arg[0]=<-sc>
+arg[1]=<FIRST=one>
+arg[2]=<FIRST=two>
+arg[3]=<REF=two>
+arg[4]=<PKGDEST=<owned>>
+argv-end'
+unset MOGUET_TEST_MAKEPKG_ARGV_LOG
+
 setup_case build-preference-unsafe-symlink
 mkdir -p "$source_preference_dir"
 chmod 0700 "$source_preference_dir"

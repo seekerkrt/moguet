@@ -116,12 +116,8 @@ function __moguet_option_id --argument-names word
     return 1
 end
 
-function __moguet_has_option_id --argument-names expected
-    for word in (commandline -opc)[2..-1]
-        set -l actual (__moguet_option_id $word)
-        test "$actual" = "$expected"; and return 0
-    end
-    return 1
+function __moguet_has_option_id --no-scope-shadowing --argument-names expected
+    contains -- $expected $option_context
 end
 
 function __moguet_operation
@@ -249,17 +245,57 @@ end
 
 function __moguet_option_context
     set -l pending false
-    for word in (commandline -opc)[2..-1]
-        set word (string unescape -- "$word"); or return 1
+    set -l operation
+    set -l facts
+    for raw in (commandline -opc)[2..-1]
+        set -l word (string unescape -- "$raw"); or return 1
         if test $pending = true; set pending false; continue; end
-        switch $word
-            case '--'
-                return 1
-            case '--arch' '--assume-installed' '--cachedir' '--color' '--config' '--dbpath' '--gpgdir' '--hookdir' '--ignore' '--ignoregroup' '--logfile' '--overwrite' '--print-format' '--root' '--sysroot' '-b' '-r'
-                set pending true
+        contains -- "$word" '--'; and return 1
+        if contains -- "$word" '--arch' '--assume-installed' '--cachedir' '--color' '--config' '--dbpath' '--gpgdir' '--hookdir' '--ignore' '--ignoregroup' '--logfile' '--overwrite' '--print-format' '--root' '--sysroot' '-b' '-r'; or string match -qr -- '^-[^-br][^br]*[br]$' "$word"
+            set pending true
+        end
+        if not set -q operation[1]
+            switch "$word"
+                case '--edit' '--noedit' '--diff' '--nodiff' '--noconfirm' '--dry-run' '--build-mode' '--build-mode=*' '--rebuild' '--cleanbuild' '--rmdeps' '--select' '--aur' '--repo' '--details' '--devel' '--no-devel' '--auto-accept-upstream' '--no-auto-accept-upstream'
+                case '*'
+                    set operation "$word"
+                    test "$word" = -Ss; and set -a facts search
+                    test "$word" = -Si; and set -a facts info
+                    if test "$word" != -Qua; and string match -qr -- '^-Q[^br]*(u[^br]*a|a[^br]*u)' "$word"; return 1; end
+                    continue
+            end
+        end
+        set -l id (__moguet_option_id "$word")
+        if test (count $id) = 1
+            set -a facts $id
+        else if string match -q -- '-*' "$word"
+            set -a facts tail
+            if test "$word" = --search; or string match -qr -- '^-[^-br]*s' "$word"
+                set -a facts search
+            end
+            if test "$word" = --info; or string match -qr -- '^-[^-br]*i' "$word"
+                set -a facts info
+            end
+            if test "$word" = --refresh; or string match -qr -- '^-[^-br]*y' "$word"
+                set -a facts refresh
+            end
+            if contains -- "$word" --clean --groups --list --sysupgrade; or string match -qr -- '^-[^-br]*[cglu]' "$word"
+                set -a facts incompatible
+            end
+        else
+            contains -- operand $facts; and set -a facts multiple
+            set -a facts operand
+            string match -q -- '*=*' "$word"; and set -a facts assignment
         end
     end
-    test $pending = false
+    test $pending = false; or return 1
+    if test "$operation" = -Qua
+        __moguet_tracking_context "$operation"; or return 1
+    end
+    if test "$operation" != build; and contains -- 15 $facts; return 1; end
+    contains -- search $facts; and contains -- info $facts; and set -a facts incompatible
+    if contains -- info $facts; or contains -- search $facts; set -a facts lookup; end
+    printf '%s\n' $facts
 end
 
 function __moguet_tracking_context --argument-names operation
@@ -339,9 +375,78 @@ function __moguet_reviewed_policy_context --argument-names operation candidate
     test "$operation" != -S; or test $selected = true; or test $operand = true
 end
 
-function __moguet_operation_allows --argument-names option_id
-    __moguet_option_context; or return 1
+function __moguet_operation_allows --no-scope-shadowing --argument-names option_id
     set -l operation (__moguet_operation)
+    switch "$operation:$option_id"
+        case 'build:21'
+            contains -- assignment $option_context; and return 1
+        case '-S:10'
+            contains -- multiple $option_context; and return 1
+            contains -- tail $option_context; and return 1
+            contains -- 12 $option_context; and contains -- 0 $option_context; and return 1
+            contains -- 12 $option_context; and contains -- 1 $option_context; and return 1
+            contains -- 12 $option_context; and contains -- 2 $option_context; and return 1
+            contains -- 12 $option_context; and contains -- 3 $option_context; and return 1
+            contains -- 12 $option_context; and contains -- 6 $option_context; and return 1
+            contains -- 12 $option_context; and contains -- 7 $option_context; and return 1
+            contains -- 12 $option_context; and contains -- 8 $option_context; and return 1
+        case '-S:5'
+            contains -- tail $option_context; and return 1
+            contains -- 12 $option_context; and contains -- multiple $option_context; and return 1
+            contains -- 12 $option_context; and contains -- 4 $option_context; and return 1
+        case '-S:20'
+            contains -- tail $option_context; and return 1
+            contains -- 10 $option_context; and contains -- multiple $option_context; and return 1
+        case '-S:12'
+            contains -- 5 $option_context; and contains -- multiple $option_context; and return 1
+            contains -- 5 $option_context; and contains -- 4 $option_context; and return 1
+            contains -- incompatible $option_context; and return 1
+            contains -- 10 $option_context; and contains -- 0 $option_context; and return 1
+            contains -- 10 $option_context; and contains -- 1 $option_context; and return 1
+            contains -- 10 $option_context; and contains -- 2 $option_context; and return 1
+            contains -- 10 $option_context; and contains -- 3 $option_context; and return 1
+            contains -- 10 $option_context; and contains -- 6 $option_context; and return 1
+            contains -- 10 $option_context; and contains -- 7 $option_context; and return 1
+            contains -- 10 $option_context; and contains -- 8 $option_context; and return 1
+        case '-Qua:18'
+            return 1
+        case '-Ss:18'
+            contains -- lookup $option_context; and contains -- 11 $option_context; and return 1
+        case '-Ss:11'
+            contains -- lookup $option_context; and contains -- 18 $option_context; and return 1
+            contains -- refresh $option_context; and return 1
+            contains -- incompatible $option_context; and return 1
+        case '-Ss:12'
+            contains -- incompatible $option_context; and return 1
+        case '-Si:18'
+            contains -- lookup $option_context; and contains -- 11 $option_context; and return 1
+        case '-Si:11'
+            contains -- lookup $option_context; and contains -- 18 $option_context; and return 1
+            contains -- refresh $option_context; and return 1
+            contains -- incompatible $option_context; and return 1
+        case '-Si:12'
+            contains -- incompatible $option_context; and return 1
+        case '-S:18'
+            contains -- lookup $option_context; and contains -- 11 $option_context; and return 1
+        case '-S:11'
+            contains -- lookup $option_context; and contains -- 18 $option_context; and return 1
+            contains -- refresh $option_context; and return 1
+            contains -- incompatible $option_context; and return 1
+        case '-S:0'
+            contains -- 10 $option_context; and contains -- 12 $option_context; and return 1
+        case '-S:1'
+            contains -- 10 $option_context; and contains -- 12 $option_context; and return 1
+        case '-S:2'
+            contains -- 10 $option_context; and contains -- 12 $option_context; and return 1
+        case '-S:3'
+            contains -- 10 $option_context; and contains -- 12 $option_context; and return 1
+        case '-S:6'
+            contains -- 10 $option_context; and contains -- 12 $option_context; and return 1
+        case '-S:7'
+            contains -- 10 $option_context; and contains -- 12 $option_context; and return 1
+        case '-S:8'
+            contains -- 10 $option_context; and contains -- 12 $option_context; and return 1
+    end
     if contains -- $option_id 26 27
         __moguet_reviewed_policy_context "$operation" "$option_id"; or return 1
     end
@@ -430,14 +535,16 @@ function __moguet_operation_allows --argument-names option_id
                 __moguet_form_prefix_valid '-S' 0; or return 1
                 contains -- $option_id 26 27 10 18 0 1 2 3 4 5 6 7 8 11 12 20; and return 0; or return 1
             else
-                contains -- $option_id 18 4 10 26 27; and return 0; or return 1
+                contains -- $option_id 18 4 10 26 27 5 11 12; and return 0; or return 1
             end
         case '-Syu'
             set -l selected false
             __moguet_has_option_id 12; and set selected true
             if test $selected = true
-                __moguet_form_prefix_valid '-Syu' 1; or return 1
+                not contains -- operand $option_context; or return 1
                 contains -- $option_id 12 18 4 5 20 19; and return 0; or return 1
+            else if contains -- tail $option_context; and not contains -- operand $option_context
+                contains -- $option_id 18 4 12; and return 0; or return 1
             else if __moguet_has_operand '-Syu'
                 contains -- $option_id 18 4; and return 0; or return 1
             else
@@ -447,17 +554,19 @@ function __moguet_operation_allows --argument-names option_id
             set -l selected false
             __moguet_has_option_id 12; and set selected true
             if test $selected = true
-                __moguet_form_prefix_valid '-Su' 1; or return 1
+                not contains -- operand $option_context; or return 1
                 contains -- $option_id 12 18 4 5 20 19; and return 0; or return 1
+            else if contains -- tail $option_context; and not contains -- operand $option_context
+                contains -- $option_id 18 4 12; and return 0; or return 1
             else if __moguet_has_operand '-Su'
                 contains -- $option_id 18 4; and return 0; or return 1
             else
                 contains -- $option_id 26 27 0 1 2 3 4 5 20 6 7 8 24 25 18 12 19; and return 0; or return 1
             end
         case '-Ss'
-            contains -- $option_id 18 4; and return 0; or return 1
+            contains -- $option_id 18 4 11 12; and return 0; or return 1
         case '-Si'
-            contains -- $option_id 18 4; and return 0; or return 1
+            contains -- $option_id 18 4 11 12; and return 0; or return 1
         case '-Qua'
             contains -- $option_id 18 4; and return 0; or return 1
         case __delegated__
@@ -466,13 +575,20 @@ function __moguet_operation_allows --argument-names option_id
     return 1
 end
 
-function __moguet_candidate_available --argument-names option_id
+function __moguet_candidate_available --argument-names option_id token
+    if test -n "$token"
+        set -l current (__moguet_value_word)
+        if string match -q -- "--*" "$current"
+            test (string sub -l (string length -- "$current") -- "$token") = "$current"; or return 1
+        end
+    end
     if contains -- $option_id 6
         switch "$option_id:"(__moguet_value_word)
             case '6:--build-mode=*'
                 return 1
         end
     end
+    set -l option_context (__moguet_option_context); or return $status
     __moguet_operation_allows $option_id; or return 1
     contains -- $option_id 13 14 15 21 23 22 16; and __moguet_has_option_id $option_id; and return 1
     switch $option_id
@@ -483,10 +599,20 @@ function __moguet_candidate_available --argument-names option_id
             __moguet_has_option_id 0; and return 1
         case 2
             __moguet_has_option_id 3; and return 1
+            __moguet_has_option_id 15; and return 1
+            __moguet_has_option_id 22; and return 1
         case 3
             __moguet_has_option_id 2; and return 1
+            __moguet_has_option_id 15; and return 1
+            __moguet_has_option_id 26; and return 1
+            __moguet_has_option_id 22; and return 1
+        case 4
+            __moguet_has_option_id 10; and return 1
+            __moguet_has_option_id 26; and return 1
         case 5
             __moguet_has_option_id 23; and return 1
+            __moguet_has_option_id 26; and return 1
+            __moguet_has_option_id 27; and return 1
             __moguet_has_option_id 22; and return 1
         case 6
             __moguet_has_option_id 7; and return 1
@@ -499,39 +625,77 @@ function __moguet_candidate_available --argument-names option_id
             __moguet_has_option_id 7; and return 1
         case 9
             __moguet_has_option_id 10; and return 1
+            __moguet_has_option_id 15; and return 1
+            __moguet_has_option_id 22; and return 1
         case 10
             __moguet_has_option_id 9; and return 1
+            __moguet_has_option_id 4; and return 1
         case 11
             __moguet_has_option_id 12; and return 1
         case 12
             __moguet_has_option_id 11; and return 1
+            __moguet_has_option_id 24; and return 1
+            __moguet_has_option_id 25; and return 1
+            __moguet_has_option_id 26; and return 1
+            __moguet_has_option_id 27; and return 1
+        case 20
+            __moguet_has_option_id 15; and return 1
+            __moguet_has_option_id 22; and return 1
         case 15
+            __moguet_has_option_id 2; and return 1
+            __moguet_has_option_id 3; and return 1
+            __moguet_has_option_id 9; and return 1
+            __moguet_has_option_id 20; and return 1
+            __moguet_has_option_id 21; and return 1
             __moguet_has_option_id 23; and return 1
+            __moguet_has_option_id 26; and return 1
+            __moguet_has_option_id 27; and return 1
         case 21
+            __moguet_has_option_id 15; and return 1
             __moguet_has_option_id 23; and return 1
             __moguet_has_option_id 22; and return 1
         case 23
             __moguet_has_option_id 21; and return 1
             __moguet_has_option_id 5; and return 1
             __moguet_has_option_id 15; and return 1
+            __moguet_has_option_id 22; and return 1
         case 24
             __moguet_has_option_id 25; and return 1
+            __moguet_has_option_id 12; and return 1
         case 25
             __moguet_has_option_id 24; and return 1
+            __moguet_has_option_id 12; and return 1
         case 26
             __moguet_has_option_id 27; and return 1
+            __moguet_has_option_id 3; and return 1
+            __moguet_has_option_id 4; and return 1
+            __moguet_has_option_id 5; and return 1
+            __moguet_has_option_id 12; and return 1
+            __moguet_has_option_id 15; and return 1
+            __moguet_has_option_id 22; and return 1
         case 27
             __moguet_has_option_id 26; and return 1
+            __moguet_has_option_id 5; and return 1
+            __moguet_has_option_id 12; and return 1
+            __moguet_has_option_id 15; and return 1
+            __moguet_has_option_id 22; and return 1
         case 22
             __moguet_has_option_id 0; and return 1
             __moguet_has_option_id 5; and return 1
             __moguet_has_option_id 21; and return 1
+            __moguet_has_option_id 2; and return 1
+            __moguet_has_option_id 3; and return 1
+            __moguet_has_option_id 9; and return 1
+            __moguet_has_option_id 20; and return 1
+            __moguet_has_option_id 23; and return 1
+            __moguet_has_option_id 26; and return 1
+            __moguet_has_option_id 27; and return 1
     end
     return 0
 end
 
 function __moguet_no_operation
-    __moguet_option_context; or return 1
+    __moguet_option_context >/dev/null; or return 1
     not __moguet_operation >/dev/null
 end
 
@@ -560,35 +724,35 @@ complete -c moguet -f -n '__moguet_no_operation' -a '-Su' -d 'Update repository 
 complete -c moguet -f -n '__moguet_no_operation' -a '-Ss' -d 'Search for packages'
 complete -c moguet -f -n '__moguet_no_operation' -a '-Si' -d 'Show package information'
 complete -c moguet -f -n '__moguet_no_operation' -a '-Qua' -d 'Check AUR and foreign-package updates'
-complete -c moguet -f -n '__moguet_candidate_available 13' -a '-h' -d 'Moguet options: Show the help message and exit'
-complete -c moguet -f -n '__moguet_candidate_available 13' -a '--help' -d 'Moguet options: Show the help message and exit'
-complete -c moguet -f -n '__moguet_candidate_available 14' -a '-V' -d 'Moguet options: Show version information and exit'
-complete -c moguet -f -n '__moguet_candidate_available 14' -a '--version' -d 'Moguet options: Show version information and exit'
-complete -c moguet -f -n '__moguet_candidate_available 0' -a '--edit' -d 'Moguet options: Open or edit PKGBUILD and .install files for this invocation'
-complete -c moguet -f -n '__moguet_candidate_available 1' -a '--noedit' -d 'Moguet options: Skip invocation-local PKGBUILD and .install editing'
-complete -c moguet -f -n '__moguet_candidate_available 2' -a '--diff' -d 'Moguet options: Review repository updates; for AUR, review the exact target from the previous reviewed revision or all tracked source initially'
-complete -c moguet -f -n '__moguet_candidate_available 3' -a '--nodiff' -d 'Moguet options: Skip repository diff / reviewed-source review without advancing reviewed state'
-complete -c moguet -f -n '__moguet_candidate_available 4' -a '--noconfirm' -d 'Moguet options: Skip prompts on supported routes; forwarding remains route-owned'
-complete -c moguet -f -n '__moguet_candidate_available 5' -a '--dry-run' -d 'Moguet options: Observe a supported mutating operation without changing persistent state'
-complete -c moguet -f -n '__moguet_candidate_available 6' -a '--build-mode=' -d 'Moguet options: Select the source-build mode'
-complete -c moguet -f -n '__moguet_candidate_available 7' -a '--rebuild' -d 'Moguet options: Compatibility alias for --build-mode=rebuild'
-complete -c moguet -f -n '__moguet_candidate_available 8' -a '--cleanbuild' -d 'Moguet options: Compatibility alias for --build-mode=clean'
-complete -c moguet -f -n '__moguet_candidate_available 9' -a '--rmdeps' -d 'Moguet options: Preview newly installed build dependencies after remote AUR build success; remove only with explicit approval'
-complete -c moguet -f -n '__moguet_candidate_available 10' -a '--select' -d 'Moguet options: Interactively select source-aware package candidates for plain -S'
-complete -c moguet -f -n '__moguet_candidate_available 11' -a '--aur' -d 'Moguet options: Limit supported sync operations to AUR'
-complete -c moguet -f -n '__moguet_candidate_available 12' -a '--repo' -d 'Moguet options: Use only official binary repositories; with -Syu / -Su, run the repository system upgrade only'
-complete -c moguet -f -n '__moguet_candidate_available 20' -a '--details' -d 'Moguet options: Show detailed diagnostic and provenance information for remote build, plan, deps, -S --select, -Qua, -Syu/-Su, upgrade-aur/all, --dry-run -S, and list-patch; presentation only'
-complete -c moguet -f -n '__moguet_candidate_available 15' -a '--local' -d 'Moguet options: Use one local PKGBUILD directory as the build root'
-complete -c moguet -f -n '__moguet_candidate_available 21' -a '--use-preference' -d 'Moguet options: Use the saved source-build preference for one remote build; conflicts with V=K assignments'
-complete -c moguet -f -n '__moguet_candidate_available 23' -a '--save-preference' -d 'Moguet options: Save explicit V=K after remote build/install success as a new preference; conflicts with --use-preference and --dry-run'
-complete -c moguet -f -n '__moguet_candidate_available 24' -a '--devel' -d 'Moguet options: Request Git revision tracking in addition to AUR package-version updates; explicit CLI overrides config, default OFF'
-complete -c moguet -f -n '__moguet_candidate_available 25' -a '--no-devel' -d 'Moguet options: Disable Git revision tracking for this invocation, overriding config'
-complete -c moguet -f -n '__moguet_candidate_available 26' -a '--auto-accept-upstream' -d 'Moguet options: Accept eligible canonical AUR recipe forward updates after complete review display for this invocation'
-complete -c moguet -f -n '__moguet_candidate_available 27' -a '--no-auto-accept-upstream' -d 'Moguet options: Disable policy acceptance of canonical AUR recipe updates for this invocation, overriding config'
-complete -c moguet -f -n '__moguet_candidate_available 22' -a '--use-patches' -d 'Moguet options: Explicitly select saved recipe patches for build --local; requires metadata evaluation consent'
-complete -c moguet -f -n '__moguet_candidate_available 16' -a '--output-dir=' -d 'Moguet options: Select an existing export parent for -G'
-complete -c moguet -f -n '__moguet_candidate_available 17' -a '--recursive' -d 'Moguet options: Resolve dependencies recursively'
-complete -c moguet -f -n '__moguet_candidate_available 18' -a '--needed' -d 'pacman-compatible options: Preserve pacman --needed semantics at the installation phase owned by the selected route'
+complete -c moguet -f -n '__moguet_candidate_available 13 -h' -a '-h' -d 'Moguet options: Show the help message and exit'
+complete -c moguet -f -n '__moguet_candidate_available 13 --help' -a '--help' -d 'Moguet options: Show the help message and exit'
+complete -c moguet -f -n '__moguet_candidate_available 14 -V' -a '-V' -d 'Moguet options: Show version information and exit'
+complete -c moguet -f -n '__moguet_candidate_available 14 --version' -a '--version' -d 'Moguet options: Show version information and exit'
+complete -c moguet -f -n '__moguet_candidate_available 0 --edit' -a '--edit' -d 'Moguet options: Open or edit PKGBUILD and .install files for this invocation'
+complete -c moguet -f -n '__moguet_candidate_available 1 --noedit' -a '--noedit' -d 'Moguet options: Skip invocation-local PKGBUILD and .install editing'
+complete -c moguet -f -n '__moguet_candidate_available 2 --diff' -a '--diff' -d 'Moguet options: Review repository updates; for AUR, review the exact target from the previous reviewed revision or all tracked source initially'
+complete -c moguet -f -n '__moguet_candidate_available 3 --nodiff' -a '--nodiff' -d 'Moguet options: Skip repository diff / reviewed-source review without advancing reviewed state'
+complete -c moguet -f -n '__moguet_candidate_available 4 --noconfirm' -a '--noconfirm' -d 'Moguet options: Skip prompts on supported routes; forwarding remains route-owned'
+complete -c moguet -f -n '__moguet_candidate_available 5 --dry-run' -a '--dry-run' -d 'Moguet options: Observe a supported mutating operation without changing persistent state'
+complete -c moguet -f -n '__moguet_candidate_available 6 --build-mode=' -a '--build-mode=' -d 'Moguet options: Select the source-build mode'
+complete -c moguet -f -n '__moguet_candidate_available 7 --rebuild' -a '--rebuild' -d 'Moguet options: Compatibility alias for --build-mode=rebuild'
+complete -c moguet -f -n '__moguet_candidate_available 8 --cleanbuild' -a '--cleanbuild' -d 'Moguet options: Compatibility alias for --build-mode=clean'
+complete -c moguet -f -n '__moguet_candidate_available 9 --rmdeps' -a '--rmdeps' -d 'Moguet options: Preview newly installed build dependencies after remote AUR build success; remove only with explicit approval'
+complete -c moguet -f -n '__moguet_candidate_available 10 --select' -a '--select' -d 'Moguet options: Interactively select source-aware package candidates for plain -S'
+complete -c moguet -f -n '__moguet_candidate_available 11 --aur' -a '--aur' -d 'Moguet options: Limit supported sync operations to AUR'
+complete -c moguet -f -n '__moguet_candidate_available 12 --repo' -a '--repo' -d 'Moguet options: Use only official binary repositories; with -Syu / -Su, run the repository system upgrade only'
+complete -c moguet -f -n '__moguet_candidate_available 20 --details' -a '--details' -d 'Moguet options: Show detailed diagnostic and provenance information for remote build, plan, deps, -S --select, -Qua, -Syu/-Su, upgrade-aur/all, --dry-run -S, and list-patch; presentation only'
+complete -c moguet -f -n '__moguet_candidate_available 15 --local' -a '--local' -d 'Moguet options: Use one local PKGBUILD directory as the build root'
+complete -c moguet -f -n '__moguet_candidate_available 21 --use-preference' -a '--use-preference' -d 'Moguet options: Use the saved source-build preference for one remote build; conflicts with V=K assignments'
+complete -c moguet -f -n '__moguet_candidate_available 23 --save-preference' -a '--save-preference' -d 'Moguet options: Save explicit V=K after remote build/install success as a new preference; conflicts with --use-preference and --dry-run'
+complete -c moguet -f -n '__moguet_candidate_available 24 --devel' -a '--devel' -d 'Moguet options: Request Git revision tracking in addition to AUR package-version updates; explicit CLI overrides config, default OFF'
+complete -c moguet -f -n '__moguet_candidate_available 25 --no-devel' -a '--no-devel' -d 'Moguet options: Disable Git revision tracking for this invocation, overriding config'
+complete -c moguet -f -n '__moguet_candidate_available 26 --auto-accept-upstream' -a '--auto-accept-upstream' -d 'Moguet options: Accept eligible canonical AUR recipe forward updates after complete review display for this invocation'
+complete -c moguet -f -n '__moguet_candidate_available 27 --no-auto-accept-upstream' -a '--no-auto-accept-upstream' -d 'Moguet options: Disable policy acceptance of canonical AUR recipe updates for this invocation, overriding config'
+complete -c moguet -f -n '__moguet_candidate_available 22 --use-patches' -a '--use-patches' -d 'Moguet options: Explicitly select saved recipe patches for build --local; requires metadata evaluation consent'
+complete -c moguet -f -n '__moguet_candidate_available 16 --output-dir=' -a '--output-dir=' -d 'Moguet options: Select an existing export parent for -G'
+complete -c moguet -f -n '__moguet_candidate_available 17 --recursive' -a '--recursive' -d 'Moguet options: Resolve dependencies recursively'
+complete -c moguet -f -n '__moguet_candidate_available 18 --needed' -a '--needed' -d 'pacman-compatible options: Preserve pacman --needed semantics at the installation phase owned by the selected route'
 
 function __moguet_repository_packages
     set -l before (commandline -opc)
@@ -676,6 +840,7 @@ function __moguet_typed_values
         case '*'
             return 0
     end
+    set -l option_context (__moguet_option_context); or return $status
     __moguet_operation_allows $option_id; or return 0
     set -l pending false
     set -l fixed ''

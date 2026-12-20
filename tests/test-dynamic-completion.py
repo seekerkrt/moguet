@@ -231,6 +231,67 @@ def option_context_scenarios(schema):
     for token, _ in schema.lexical_value_options:
         cases.append(("pending " + token, ["-S", token, "--ne"], ()))
         cases.append(("marker consumed as value " + token, ["-S", token, marker, "--ne"], ("--needed",)))
+    # Compare the whole set for a typed prefix, including the inverse order.
+    # The CLI fixtures own actual acceptance (test-cli-parser, test-needed-contract).
+    for operation in ("-Fb", "-Qub", "-Sb", "-S -yb", "-F -yr"):
+        cases.append(("short value " + operation, operation.split() + ["--noc"], ()))
+    # Mixed search/info is unsupported for either selector. Letters after
+    # the first short option taking a value belong to that value.
+    for operation in ("-S -is", "-Si --search", "-Ss --info", "-S -s -i", "-S -i -s"):
+        for selector in ("--aur", "--repo"):
+            cases.append((operation + selector, operation.split() + [selector[:-1]], ()))
+    for operation in ("-Si -bs", "-Ss -ri", "-S -sbi", "-S -ir -s", "-Si --config --search"):
+        cases.append((operation, operation.split() + ["--au"], ("--aur",)))
+    for flag in ("--edit", "--noedit", "--diff", "--nodiff", "--build-mode=clean", "--rebuild", "--cleanbuild"):
+        cases.extend([
+            ("selected repo " + flag, ["-S", "--select", "--repo", flag[:-1]], ()),
+            ("repo after " + flag, ["-S", "--select", flag, "--repo"], ()),
+            ("select after " + flag, ["-S", "--repo", flag, "--sel"], ()),
+        ])
+    for operation in ("-Ss", "-Si", "-S -s", "-S --info"):
+        args = operation.split()
+        cases.extend([
+            ("AUR needed " + operation, args + ["--aur", "pkg", "--nee"], ()),
+            ("needed AUR " + operation, args + ["--needed", "pkg", "--au"], ()),
+            ("repo needed " + operation, args + ["--repo", "pkg", "--nee"], ("--needed",)),
+        ])
+    for flag in ("--diff", "--nodiff", "--use-preference", "--details", "--rmdeps",
+                 "--auto-accept-upstream", "--no-auto-accept-upstream"):
+        cases.append(("local conflict " + flag, ["build", flag, "--loc"], ()))
+    for op in ("-Su", "-Syu"):
+        for flag in ("--devel", "--no-devel", "--auto-accept-upstream", "--no-auto-accept-upstream"):
+            cases.append(("repo conflict " + op + flag, [op, flag, "--repo"], ()))
+        cases.append(("repo tail " + op, [op, "--repo", "--config", "cfg", "--nee"], ("--needed",)))
+    for line, expected in (
+        ("-Qua --nee", ""), ("-Qua --det", "--details"), ("-Qua --noc", "--noconfirm"),
+        ("-Qau --noc", ""), ("-Qau --nee", ""), ("-Qua pkg --det", ""),
+        ("-F -rb --noc", "--noconfirm"), ("-Fb/tmp/mydb --noc", "--noconfirm"),
+        ("-Qb -- --noc", "--noconfirm"), ("-Qb db -- --noc", ""),
+        ("-S --config --select --edi", ""), ("-S --config --dry-run --det", ""),
+        ("-S --config=cfg --sel", ""), ("-S --config --aur --rep", "--repo"),
+        ("-S -y --au", ""), ("-S -u --rep", ""), ("-Ss --refresh --au", ""),
+        ("-S -b/tmp/mydb --au", "--aur"), ("-S --config --refresh --au", "--aur"),
+        ("-Su --config cfg --rep", "--repo"), ("-Su --config cfg pkg --rep", ""),
+        ("-S pkg --sel", "--select"), ("-S pkg other --sel", ""),
+        ("-S pkg --dry", "--dry-run"), ("-Si --au", "--aur"), ("-Ss --rep", "--repo"),
+        ("-S --aur --nee", "--needed"), ("-S --select --noc", ""), ("--noconfirm -S --sel", ""),
+        ("-S --select --repo --needed pkg --dry", "--dry-run"),
+        ("-S --select --aur --edi", "--edit"), ("-S --select --repo --bui", ""),
+        ("-S --select --aur --build-mode=c", "--build-mode=clean"),
+        ("-S --repo --edi", ""), ("-S --edit --repo", "--repo"),
+        ("-S --select --dry-run --repo --nee", "--needed"),
+        ("-S --select --dry-run x y --det", ""), ("-Su --repo --local --dry", ""),
+        ("-S --select --auto-accept-upstream --repo", ""),
+        ("-S --aur pkg --auto-accept-upstream --noc", ""),
+        ("upgrade-all --auto-accept-upstream --nod", ""),
+        ("upgrade --no-auto-accept-upstream --nod", "--nodiff"),
+        ("upgrade-aur --no-auto-accept-upstream --dry", ""),
+        ("build --auto-accept-upstream --dry", ""), ("build --use-patches --sav", ""),
+        ("build pkg --use-p", "--use-preference"), ("build pkg V= --use-p", ""),
+        ("build pkg V=1 --use-p", ""), ("build pkg V=1 --sav", "--save-preference"),
+        ("--details pl", "plan"), ("--noconfirm bui", "build"),
+    ):
+        cases.append((line, line.split(), (expected,) if expected else ()))
     return cases
 
 
@@ -530,7 +591,18 @@ for name in names:
                 calls.write_text("")
                 tab(shell, adapter, "moguet " + " ".join(args), args[-1], env)
                 assert not calls.read_text(), (shell, args)
-            print(f"{shell}: {len(lexical_cases)} shared lexical contexts and 4 native PTY option-looking suppressions PASS")
+            # True Tab exercises Readline word breaks, Zsh discovery state and
+            # Fish fuzzy fallback. A blocked option must not insert another flag.
+            for tail, expected in (("-Qua --nee", "--nee"), ("-Qau --noc", "--noc"),
+                                   ("-Ss --aur pkg --nee", "--nee"), ("-Si --repo pkg --nee", "--needed"),
+                                   ("-Fb --noc", "--noc"), ("-S --config --dry-run --det", "--det"),
+                                   ("-S --select --noc", "--noc"), ("-S --select --repo --nee", "--needed"),
+                                   ("build pkg V=1 --use-p", "--use-p"), ("build pkg V=1 --sav", "--save-preference"),
+                                   ("--build-mode=clean bui", "build"), ("--details pl", "plan")):
+                calls.write_text("")
+                tab(shell, adapter, "moguet " + tail, expected, env)
+                assert not calls.read_text(), (shell, tail, "unexpected package lookup")
+            print(f"{shell}: {len(lexical_cases)} shared lexical contexts and 16 native PTY option checks PASS")
         if options.results:
             options.results.parent.mkdir(parents=True, exist_ok=True)
             options.results.write_text(json.dumps(report, sort_keys=True, indent=2) + "\n")

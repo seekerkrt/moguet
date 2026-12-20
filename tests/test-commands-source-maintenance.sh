@@ -1390,6 +1390,62 @@ assert_command_content_absent "sudo pacman"
 assert_path_absent "$local_root/.SRCINFO"
 assert_source_tree_unchanged "$local_root" "$source_tree_before"
 
+setup_case build-local-metadata-short-prompt
+local_root=$case_dir/local-source
+prepare_local_source_root "$local_root" local-eval local-eval
+mv "$local_root/.SRCINFO" "$case_dir/original-srcinfo"
+refresh_repository_metadata_fixture
+MOGUET_TEST_MAKEPKG_PRINTSRCINFO_EXIT_CODE=97 python3 - "$test_binary" "$local_root" "$command_log" <<'PYTHON'
+import os
+from pathlib import Path
+import pty
+import resource
+import select
+import signal
+import subprocess
+import sys
+
+binary, source, log = sys.argv[1:]
+events = Path(log)
+prefix = b":: Evaluate PKGBUILD metadata"
+
+
+def limit_output():
+    signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (bound, bound))
+
+
+for short in (False, True):
+    events.write_text("")
+    master, slave = pty.openpty()
+    try:
+        os.write(master, b"yes\n")
+        with (events.parent / "stdout").open("w+b") as output:
+            # Offset only stdout so the independent state log stays writable.
+            output.seek(8192)
+            result = subprocess.run([binary, "--noedit", "build", "--local", source],
+                                    stdin=slave, stdout=output, stderr=subprocess.PIPE,
+                                    preexec_fn=limit_output if short else None, timeout=10)
+            output.seek(0)
+            raw = output.read()
+        assert result.returncode == 1, result
+        if not short:
+            bound = raw.index(prefix) + len(prefix)
+            assert b"failed with exit code 97" in result.stderr
+            assert "makepkg --printsrcinfo" in events.read_text()
+            assert not select.select([slave], [], [], 0)[0]
+        else:
+            assert len(raw) == bound and raw.endswith(prefix)
+            assert b"Failed to display the confirmation prompt" in result.stderr
+            assert select.select([slave], [], [], 0)[0] and os.read(slave, 16) == b"yes\n"
+            assert not events.read_text(), events.read_text()
+    finally:
+        os.close(master)
+        os.close(slave)
+PYTHON
+assert_request_log_empty
+assert_path_absent "$local_root/.SRCINFO"
+
 for metadata_decline in n no; do
     setup_case "build-local-metadata-tty-$metadata_decline-declined"
     local_root=$case_dir/local-source
@@ -1603,6 +1659,34 @@ for package in alpha beta gamma; do
         exit 1
     fi
 done
+
+setup_case add-src-interrupted
+entry=$preference_dir/demo
+residue=$preference_dir/-.moguet-source-preference-demo-123-7
+printf 'recovery\n' > "$residue"
+printf 'recovery\n' > "$case_dir/recovery"
+run_fail add-src demo X=1
+[ ! -e "$entry" ]
+assert_contains "Invalid source preference entry name" "$output_file"
+printf 'Y=old' > "$entry"
+chmod 600 "$entry"
+original=$(stat -c '%d:%i:%a' "$entry")
+run_fail add-src demo
+run_fail add-src demo demo-other X=1
+[ "$(stat -c '%d:%i:%a' "$entry")" = "$original" ]
+printf 'Y=old' > "$case_dir/original"
+assert_file_equals "$case_dir/original" "$entry"
+assert_file_equals "$case_dir/recovery" "$residue"
+printf 'X=1\n' > "$case_dir/other"
+assert_file_equals "$case_dir/other" "$preference_dir/demo-other"
+mv "$residue" "$case_dir/recovered"
+for suffix in other-123-7 1-2-3 1- 1-x 12x-3 1-2x; do
+    : > "$preference_dir/-.moguet-source-preference-demo-$suffix"
+done
+run_ok add-src demo X=1
+printf 'Y=old\nX=1\n' > "$case_dir/retry"
+assert_file_equals "$case_dir/retry" "$entry"
+assert_total_command_count 0
 
 setup_case add-src-no-final-lf
 printf 'CFLAGS=-O2' > "$preference_dir/demo"

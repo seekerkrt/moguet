@@ -1213,6 +1213,56 @@ for execution_case in syu-explicit syu-dependency su-explicit; do
     fi
 done
 
+# A structurally supported transition still requires a strictly newer replacement
+# before approval and again immediately before the first removal.
+for scenario in equal-version older-version uncomparable became-equal; do
+    setup_coordinated_execution "$scenario" explicit
+    if [ "$scenario" = older-version ]; then
+        export MOGUET_TEST_ALPM_VERCMP_EXPECTED_LHS=7.2.15-1
+        export MOGUET_TEST_ALPM_VERCMP_EXPECTED_RHS=7.2.16-1
+        export MOGUET_TEST_ALPM_VERCMP_RESULT=-1
+    fi
+    run_status_pty 1 'yes\n' --noedit --nodiff -Syu
+    assert_no_mutation_events
+    assert_contains 'virtualbox-ext-oracle 7.2.16-1 explicit' "$foreign_inventory"
+    if [ "$scenario" = became-equal ]; then
+        assert_event_count 2 'aur info-strict virtualbox-ext-oracle'
+        assert_contains 'Explicitly approve this non-atomic removal' "$output_file"
+        assert_contains 'Cross-source state changed after confirmation' "$output_file"
+    else
+        assert_event_count 1 'aur info-strict virtualbox-ext-oracle'
+        assert_not_contains 'Explicitly approve this non-atomic removal' "$output_file"
+        assert_contains 'Cannot confirm a newer replacement version' "$output_file"
+    fi
+done
+
+# Exercise the actual resolver and coordinator together. The resolved set
+# stays the same even when a duplicate disappears or the check order changes.
+for scenario in tool-first declaration-drift declaration-order; do
+    setup_coordinated_execution "$scenario" dependency
+    write_repository_package tool
+    if [ "$scenario" = tool-first ]; then
+        run_status_pty 0 'yes\nyes\nyes\n' --noedit --nodiff -Syu
+        assert_event_pattern_count 1 '^sudo pacman -U --asdeps -- '
+        assert_event_count 1 'makepkg -sc'
+        assert_contains 'virtualbox-ext-oracle 7.2.18-1 dependency' "$foreign_inventory"
+        assert_contains 'Coordinated cross-source transition completed' "$output_file"
+    else
+        run_status_pty 1 'yes\nyes\nyes\n' --noedit --nodiff -Syu
+        assert_event_prefix_absent '^(git|makepkg) '
+        assert_event_prefix_absent '^sudo pacman -(U|D)'
+        assert_not_contains 'virtualbox-ext-oracle' "$foreign_inventory"
+        assert_contains 'The prepared AUR replacement differs from the confirmed transition' "$output_file"
+        assert_contains 'The repository system upgrade completed.' "$output_file"
+    fi
+    assert_coordinated_only_target
+    assert_event_before 'sudo pacman -R -- virtualbox-ext-oracle' 'sudo pacman -Syu'
+    assert_event_before 'fixture phase repository' 'aur info-many virtualbox-ext-oracle'
+    assert_event_before 'aur info-many virtualbox-ext-oracle' 'alpm sync-query core/tool'
+    assert_event_count_before 4 'aur info-strict virtualbox-ext-oracle' 'alpm sync-query core/tool'
+    assert_contains 'virtualbox 7.2.18-1 explicit' "$foreign_inventory"
+done
+
 # Run the policy-enabled transition with actual Git objects. Strict Git sees
 # the canonical remote identity; this transport can only read the private repo.
 setup_coordinated_execution success explicit policy-on
@@ -2187,7 +2237,14 @@ assert_contains "Repository authority changed" "$output_file"
 assert_no_mutation_events
 unset MOGUET_TEST_MIXED_CONFLICT
 
-setup_case select-mixed-repository-before-aur
+setup_mixed_selection() {
+    setup_case "$1"
+    export MOGUET_TEST_PACMAN_CONF_REPOSITORY_LIST='core
+extra'
+    printf 'core mixed-repo 1 1\nextra mixed-repo 1 1\n' > "$repository_metadata_state"
+}
+
+setup_mixed_selection select-mixed-repository-before-aur
 run_status_pty 0 '1 2\n' --noedit --nodiff -S --select --needed select-mixed
 mixed_repository_transaction='sudo pacman -S --needed -- extra/mixed-repo'
 assert_event "root search all select-mixed"
@@ -2201,20 +2258,21 @@ assert_event_pattern_count 1 '^sudo pacman -U --needed -- .*/mixed-aur-1\.0-1-x8
 assert_event_absent "sudo pacman -S --needed -- extra/mixed-repo mixed-aur"
 assert_cache_entry_present mixed-aur
 
-setup_case select-repository-failure-stops-aur-and-cache
+setup_mixed_selection select-repository-failure-stops-aur-and-cache
 export MOGUET_TEST_SUDO_MAIN_STATUS=42
 run_status_pty 42 '1 2\n' --noedit --nodiff -S --select select-mixed
 failed_selected_repository_transaction='sudo pacman -S -- extra/mixed-repo'
 assert_event "$failed_selected_repository_transaction"
 assert_event_count 1 "$failed_selected_repository_transaction"
-assert_event_count 1 "pacman-conf --verbose RootDir DBPath"
-assert_event_before "pacman-conf --verbose RootDir DBPath" "$failed_selected_repository_transaction"
+# Search eligibility + full repository order, then the existing build preflight.
+assert_event_count 3 "pacman-conf --verbose RootDir DBPath"
+assert_event_count_before 3 "pacman-conf --verbose RootDir DBPath" "$failed_selected_repository_transaction"
 assert_event_prefix_absent '^(git|makepkg) '
 assert_event_pattern_count 0 '^sudo pacman -U '
 assert_contains "The selected repository package transaction failed; selected AUR packages were not executed." "$output_file"
 assert_cache_entry_absent mixed-aur
 
-setup_case select-aur-failure-keeps-completed-repository-transaction
+setup_mixed_selection select-aur-failure-keeps-completed-repository-transaction
 export MOGUET_TEST_MAKEPKG_EXIT_CODE=47
 export MOGUET_TEST_MAKEPKG_PACKAGELIST_EXIT_CODE=0
 run_status_pty 1 '1 2\n' --noedit --nodiff -S --select select-mixed

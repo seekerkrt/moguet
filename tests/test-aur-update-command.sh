@@ -874,6 +874,31 @@ assert_not_contains "external makepkg -sc fixture" "$command_log"
 assert_not_contains "external sudo pacman -U fixture" "$command_log"
 assert_no_real_package_command
 
+for detail in normal detailed; do
+    for stop in blocked unknown; do
+        setup_case "provider-$stop-$detail" "provider-transaction-$stop"
+        if [ "$detail" = normal ]; then run_status 1 upgrade-aur; else run_status 1 --details upgrade-aur; fi
+        if [ "$stop" = blocked ]; then
+            assert_exact_line "AUR update: blocked before execution" "$stdout_file"
+            assert_output_count 1 "selected repository provider transaction did not start" "$stderr_file"
+            assert_not_contains "external " "$command_log"
+        else
+            assert_exact_line "AUR update: repository provider transaction outcome unknown" "$stdout_file"
+            assert_output_count 1 "selected repository provider transaction outcome unknown" "$stderr_file"
+            assert_output_count 1 "external sudo pacman -S provider fixture" "$command_log"
+        fi
+        assert_exact_line "provider-pkg: not attempted" "$stdout_file"
+        for file in "$stdout_file" "$stderr_file"; do
+            assert_not_contains "unsafe-provider-detail" "$file"
+            assert_not_contains "prior work item stopped" "$file"
+        done
+        assert_not_contains "external git" "$command_log"
+        assert_not_contains "external makepkg" "$command_log"
+        assert_not_contains "external sudo pacman -U" "$command_log"
+        assert_no_real_package_command
+    done
+done
+
 setup_case updated-cleanup-failure updated-cleanup-failure
 run_status 1 upgrade-aur
 assert_exact_line \
@@ -1331,8 +1356,8 @@ assert_not_contains "git " "$command_log"
 assert_not_contains "sudo pacman -U" "$command_log"
 assert_cache_absent
 
-# 108 existing cases plus 11 guard modes and Unknown outcome in EN/JA/views.
-if [ "$case_count" -ne 156 ]; then
+# Include blocked and unknown provider outcomes in both display modes.
+if [ "$case_count" -ne 160 ]; then
     fail_case "internal test case count changed: $case_count"
 fi
 echo "AUR update command integration tests passed ($case_count cases)."

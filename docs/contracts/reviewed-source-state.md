@@ -150,6 +150,8 @@ ManualInspectionRequiredなど次の停止条件を維持する。
 - manual inspection requiredまたはreview-sensitive source unrenderable
 - lifecycle / Git / checkout / state-store failure
 
+通常の手動質問での明示的な辞退は、policy ONの初回でも履歴を進めず互換ビルドと導入を続け得る。
+受諾が必須の経路では辞退しても互換ビルドへ移らない。取消は `q` / `quit` / `cancel` または対話中のEOF。
 policyがOFFでcurrent compatibilityを維持できる明示skip、decline、safe No、`--noconfirm`、non-TTY経路は、
 reviewed authorityを持たないcompatibility-only buildとして継続し得る。ただしstateは据え置く。
 q-family、EOF、input failure、unsupported review、unsafe / future / inconsistent state等、operation
@@ -166,10 +168,11 @@ v1のoriginはmanual。v2の `acceptance_origin` は `manual`、`policy_cli`、`
 
 ### Initial devel tracking bootstrapのfull review
 
-ordinary exact target-less `-Syu`の明示bootstrap intentは、通常のreview lifecycleとは別purposeで
+ordinary exact target-less `-Su` / `-Syu`の明示bootstrap intentは、通常のreview lifecycleとは別purposeで
 full inventory reviewを要求する。valid reviewed stateが同一revisionでもAlreadyReviewedへ短絡せず、
 異なるrevisionでも差分reviewだけにはしない。元のstore observationとexact CAS predecessorを保持し、
 Missingへの偽装・削除・修復は行わない。bootstrapの開始確認と、このfull reviewの明示acceptanceは別である。
+開始時のNoは見送り、開始後の必須受諾でのNoは失敗として停止する。いずれも先行した公式更新を保持する。
 このpurposeはexisting valid provenanceのnormal updateやexplicit source-buildへ伝播しない。
 
 ### CAS publicationとstate advancement

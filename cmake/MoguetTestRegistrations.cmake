@@ -80,6 +80,12 @@ moguet_add_ctest(
 )
 set_tests_properties(cli.reviewed_source_policy PROPERTIES TIMEOUT 180)
 moguet_add_ctest(
+    NAME cli.review_refusals
+    TARGETS moguet-local-patch-cli-test
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/tests/test-upgrade-patch-cli.py" "$<TARGET_FILE:moguet-local-patch-cli-test>" review-refusals
+)
+set_tests_properties(cli.review_refusals PROPERTIES TIMEOUT 120)
+moguet_add_ctest(
     NAME cli.upgrade_patch_bootstrap
     TARGETS devel-tracking-bootstrap-test
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/tests/test-devel-tracking-bootstrap.py" "$<TARGET_FILE:devel-tracking-bootstrap-test>" patch-selection

@@ -140,6 +140,11 @@ def main():
         "acquire-metadata": b"y\n",
         "acquire-unavailable": b"y\n",
         "acquire-unsafe": b"y\n",
+        "observation-cancel-initial": b"",
+        "observation-cancel-initial-42": b"",
+        "observation-cancel-before-42": b"",
+        "observation-cancel-approved-42": b"y\n",
+        "observation-cancel-execution-42": b"y\n",
         "observation-cancel-before": b"",
         "observation-cancel-approved": b"y\n",
         "observation-cancel-execution": b"y\n",
@@ -192,6 +197,8 @@ def main():
         "multi-required-provider": b"",
         "multi-shared-base": b"",
     }
+    for name in ("decline", "review-decline", "review-cancel", "review-eof", "multi-decision-cancel"):
+        cases["optin-" + name] = b"y\n\x04" if name == "multi-decision-cancel" else cases[name]
     closure_failure_details = {
         "closure-acquire-nonzero": ("pinned source object unavailable", "Git process exit code: 42"),
         "closure-acquire-timeout": ("Git process failed", "Git process timed out"),
@@ -276,12 +283,12 @@ def main():
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         for case, answer in cases.items():
-            policy_case = case.removeprefix("version-only-").removeprefix("tracking-version-")
+            policy_case = case.removeprefix("optin-").removeprefix("version-only-").removeprefix("tracking-version-")
             split_mode = policy_case.removeprefix("multi-").removeprefix("split-")
             Rpc.relation = case.removeprefix("multi-") if case in ("multi-required-dependency", "multi-required-provider", "multi-shared-base") else ""
             Rpc.provider_case = case if case.startswith("multi-provider-") or case == "multi-before-provider" else ""
             Rpc.version = "3-1" if case in ordinary_version_split_cases and split_mode in ("guard-same", "guard-older") else "3-1" if case in registered_version_cases and case.endswith("rpc-unmet") else "1-1" if case in registered_version_cases else "2-1" if policy_case.endswith("rpc-unmet") else "1-1" if case in ordinary_version_split_cases or (case in version_only_cases and policy_case not in ("same", "older")) else "1-1" if Rpc.relation else "1-1" if case in ("newer", "multi-provider-ordinary") else "0-0" if policy_case == "older" else "0-1"
-            Rpc.decisions_only = case in ("multi-all-decline", "multi-decision-cancel", "multi-decisions", "multi-before-cache", "multi-before-provider")
+            Rpc.decisions_only = policy_case in ("multi-all-decline", "multi-decision-cancel", "multi-decisions", "multi-before-cache", "multi-before-provider")
             suffix = "-git" if Rpc.decisions_only else ""
             Rpc.names = ["bootstrap-a" + suffix, PACKAGE, "zz-bootstrap-c" + suffix] if policy_case.startswith("multi-") else [PACKAGE]
             Rpc.split = "split-" in case
@@ -349,6 +356,18 @@ def main():
                 "default-no": "devel tracking bootstrap was declined; rerun when ready to review the source",
                 "advance-before-revalidation": "source/update observation changed before bootstrap; re-check the current state before retrying",
             }
+            if policy_case in ("multi-decision-cancel", "multi-cancel"):
+                if (f"{PACKAGE}: Cancelled" not in output or
+                        not any(f"required child: {PACKAGE} (" in line and line.endswith("): Cancelled")
+                                for line in output.splitlines())):
+                    raise SystemExit(f"cancelled child lost its own status: {output}")
+                if "prior work item stopped" in output:
+                    raise SystemExit(f"bootstrap questions were still in progress: {output}")
+            if policy_case == "multi-decision-cancel":
+                if ("the shared devel tracking bootstrap did not proceed" in output or
+                        "bootstrap-a-git: not attempted\n" not in output or
+                        "required child: bootstrap-a-git (explicit): not attempted\n" not in output):
+                    raise SystemExit(f"accepted item misreported after cancellation: {output}")
             if case == "split-both-mixed-decline":
                 if ("The repository system upgrade completed." not in output or "AUR update: incomplete" not in output
                         or output.count("not attempted: the shared devel tracking bootstrap did not proceed") != 2 or "prior work item stopped" in output
@@ -367,7 +386,12 @@ def main():
             if case in ("non-tty", "noconfirm"):
                 if "Requires check: skipped: devel update requires check" not in output or "devel tracking bootstrap interaction was unavailable" in output or "AUR update: Cancelled" in output or "Error:" in output:
                     raise SystemExit(f"ineligible bootstrap invented a decision or failed: {case}")
-            if case in ("cancel", "eof") or case.startswith("observation-cancel-"):
+            if case.startswith("observation-cancel-initial"):
+                if ("The repository system upgrade completed." not in output or
+                        "The AUR update was not attempted." not in output or
+                        "Remote revision observation was cancelled." not in output or "Query failure" in output):
+                    raise SystemExit(f"initial observation lost cancellation or completion: {output}")
+            if policy_case in ("cancel", "eof", "review-cancel", "review-eof") or case.startswith("observation-cancel-"):
                 if "AUR update: Cancelled" not in output or any(reason in output for reason in bootstrap_reasons.values()):
                     raise SystemExit(f"bootstrap cancellation became an optional skip: {case}")
             if case in ("acquire-cleanup", "review-decline-cleanup", "review-cancel-cleanup", "multi-pinned-review-q-cleanup"):

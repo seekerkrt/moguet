@@ -644,8 +644,7 @@ def query_context_function(schema: CliSchema, shell: str) -> str:
             "    test $seen = true; and test $pending = false", "end",
         ])
     loop = ('for word in "${COMP_WORDS[@]:1:COMP_CWORD-1}"; do' if shell == 'bash' else
-            'for ((index=2; index<CURRENT; ++index)); do\n        word=$words[index]\n'
-            '        [[ ${words_are_logical-false} == true ]] || word=${(Q)word}')
+            'for ((index=2; index<CURRENT; ++index)); do\n        word=$words[index]')
     return f'''_moguet_query_context() {{
     local seen=false pending=false word index
     {loop}
@@ -778,12 +777,86 @@ def union_completion_form_ids(
 
 
 def completion_conflicts(schema: CliSchema, option: Option) -> tuple[int, ...]:
-    # A local selector can exclude a global option that already owns a
-    # final-value override relation. Render the local exclusion both ways.
+    # These pairs cannot lead to a usable invocation in either order. In
+    # particular --select accepts --noconfirm lexically, but never selects.
+    exclusions = {
+        "--select": {"--noconfirm"},
+        "--local": {"--use-preference", "--diff", "--nodiff", "--details", "--rmdeps"},
+        "--use-patches": {"--save-preference", "--diff", "--nodiff", "--details", "--rmdeps"},
+        "--auto-accept-upstream": {"--local", "--use-patches", "--dry-run", "--repo", "--nodiff", "--noconfirm"},
+        "--no-auto-accept-upstream": {"--local", "--use-patches", "--dry-run", "--repo"},
+        "--repo": {"--devel", "--no-devel"},
+    }
     return tuple(dict.fromkeys(option.conflicts + tuple(
         other.identity for other in schema.options
-        if other.conflict_rule == "operation-local-exclusion" and option.identity in other.conflicts
+        if (other.conflict_rule == "operation-local-exclusion" and option.identity in other.conflicts)
+        or other.token in exclusions.get(option.token, ())
+        or option.token in exclusions.get(other.token, ())
     )))
+
+
+def open_option_ids(schema: CliSchema, operation: str, form: Form | None = None) -> tuple[int, ...]:
+    """Static discovery only. Never widen the plain -S package provider."""
+    delegated = tuple(o.identity for o in options_for_ids(schema, schema.delegated_option_ids))
+    if form is not None:
+        delegated += form.selector_ids + targeted_policy_ids(schema, form)
+    additions = {"--aur", "--repo"} if operation in ("-S", "-Si", "-Ss") else set()
+    if operation == "-S":
+        additions.add("--dry-run")
+    return tuple(dict.fromkeys(delegated + tuple(
+        option.identity for option in schema.options if option.token in additions
+    )))
+
+
+def context_exclusions(schema: CliSchema, shell: str) -> str:
+    """Candidate-specific guards shared by all three static renderers."""
+    ids = {option.token: str(option.identity) for option in schema.options}
+    # Each tuple is a conjunction of facts about the completed prefix.
+    # Plain -S can still gain --select until a second operand is present.
+    rules = [
+        ("build", "--use-preference", ("assignment",)),
+        ("-S", "--select", ("multiple",)),
+        ("-S", "--select", ("tail",)),
+        ("-S", "--dry-run", ("tail",)),
+        ("-S", "--details", ("tail",)),
+        ("-S", "--details", ("--select", "multiple")),
+        ("-S", "--dry-run", ("--repo", "multiple")),
+        ("-S", "--repo", ("--dry-run", "multiple")),
+        ("-S", "--dry-run", ("--repo", "--noconfirm")),
+        ("-S", "--repo", ("--dry-run", "--noconfirm")),
+        ("-Qua", "--needed", ()),
+    ]
+    for op in ("-Ss", "-Si", "-S"):
+        rules.extend(((op, "--needed", ("lookup", "--aur")),
+                      (op, "--aur", ("lookup", "--needed")),
+                      (op, "--aur", ("refresh",)),
+                      (op, "--aur", ("incompatible",)),
+                      (op, "--repo", ("incompatible",))))
+    # Only explicit repository selection excludes all possible AUR roots.
+    for option in schema.options:
+        if option.conflict_value_identity in {"review.pkgbuild", "review.diff", "build.mode"}:
+            rules.extend((("-S", option.token, ("--select", "--repo")),
+                          ("-S", "--repo", ("--select", option.token)),
+                          ("-S", "--select", ("--repo", option.token))))
+    # One case arm per candidate. An unknown option is a generator error.
+    grouped: dict[str, list[list[str]]] = {}
+    for operation, candidate, facts in rules:
+        key = f"{operation}:{ids[candidate]}"
+        grouped.setdefault(key, []).append([ids[f] if f.startswith("-") else f for f in facts])
+    lines = []
+    for key, conditions in grouped.items():
+        if shell == "fish":
+            lines.append(f"        case {fish_quote(key)}")
+            for facts in conditions:
+                tests = "".join(f"contains -- {f} $option_context; and " for f in facts)
+                lines.append(f"            {tests}return 1")
+        else:
+            lines.append(f"            {key})")
+            for facts in conditions:
+                tests = "".join(f"_moguet_has_option_id {f} && " for f in facts)
+                lines.append(f"                {tests}continue")
+            lines.append("                ;;")
+    return "\n".join(lines)
 
 
 def option_case_patterns(schema: CliSchema) -> list[tuple[int, tuple[str, ...]]]:
@@ -1428,7 +1501,7 @@ end'''
     cases = "\n".join(f"        {shell_quote(token)}) allowed=({' '.join(map(str, ids))}) ;;"
                       for token, ids in scopes.items())
     loop = ('for word in "${COMP_WORDS[@]:1:COMP_CWORD-1}"; do' if shell == "bash" else
-            'for ((index=2; index<CURRENT; ++index)); do\n        word=${(Q)words[index]}')
+            'for ((index=2; index<CURRENT; ++index)); do\n        word=$words[index]')
     resolve = ('actual="$(_moguet_option_id "$word")" || return 1' if shell == "bash" else
                '_moguet_option_id "$word" || return 1; actual=$REPLY')
     return f'''_moguet_tracking_context() {{
@@ -1518,15 +1591,12 @@ def reviewed_policy_context_function(schema: CliSchema, shell: str) -> str:
 end'''
     cases = "\n".join(f"        {shell_quote(op)}) allowed=({' '.join(map(str, ids))}) ;;" for op, ids in scopes.items())
     if shell == "bash":
-        setup = '''    local -a COMP_WORDS=("${COMP_WORDS[@]}")
-    local COMP_CWORD=$COMP_CWORD
-    _moguet_logical_words || return 1
-    for word in "${COMP_WORDS[@]:1:COMP_CWORD-1}"; do'''
+        setup = '    for word in "${COMP_WORDS[@]:1:COMP_CWORD-1}"; do'
         resolve = 'actual="$(_moguet_option_id "$word")"'
     else:
         setup = '''    local index
     for ((index=2; index<CURRENT; ++index)); do
-        word=${(Q)words[index]}'''
+        word=$words[index]'''
         resolve = '_moguet_option_id "$word" && actual=$REPLY'
     return f'''_moguet_reviewed_policy_context() {{
     local operation="$1" candidate="$2" actual word seen_operation=false selected=false operand=false
@@ -1727,38 +1797,124 @@ _moguet_typed_values() {{
 
 
 def option_context_function(schema: CliSchema, shell: str) -> str:
-    """Project shared lexical arity and the opaque boundary, not route grammar."""
+    """Only completed option IDs and bounded operand facts enter conflict checks."""
     lexical = tuple(token for token, _ in schema.lexical_value_options)
     boundary = tuple(token for token, _ in schema.parser_boundaries)
+    short = "".join(token[1] for token in lexical if len(token) == 2)
+    # The first value-taking short option consumes the rest of the cluster.
+    pending = f"^-[^-{short}][^{short}]*[{short}]$"
+    search = f"^-[^-{short}]*s"
+    info = f"^-[^-{short}]*i"
+    refresh = f"^-[^-{short}]*y"
+    incompatible = f"^-[^-{short}]*[cglu]"
+    alternate = f"^-Q[^{short}]*(u[^{short}]*a|a[^{short}]*u)"
+    local_id = next(o.identity for o in schema.options if o.token == "--local")
+    global_ids = {o.identity for o in schema.options if o.placement == "parser-global"}
+    globals_ = tuple(pattern for identity, patterns in option_case_patterns(schema)
+                     if identity in global_ids for pattern in patterns)
     if shell == "fish":
-        return "\n".join([
-            "function __moguet_option_context", "    set -l pending false",
-            "    for word in (commandline -opc)[2..-1]",
-            "        set word (string unescape -- \"$word\"); or return 1",
-            "        if test $pending = true; set pending false; continue; end",
-            "        switch $word",
-            "            case " + " ".join(map(fish_quote, boundary)),
-            "                return 1",
-            "            case " + " ".join(map(fish_quote, lexical)),
-            "                set pending true", "        end", "    end",
-            "    test $pending = false", "end",
-        ])
-    setup = ('''    local -a COMP_WORDS=("${COMP_WORDS[@]}")
-    local COMP_CWORD=$COMP_CWORD
-    _moguet_logical_words || return 1
-    for word in "${COMP_WORDS[@]:1:COMP_CWORD-1}"; do''' if shell == "bash" else
-             '''    local index
-    for ((index=2; index<CURRENT; ++index)); do
-        word=${(Q)words[index]}''')
+        return f'''function __moguet_option_context
+    set -l pending false
+    set -l operation
+    set -l facts
+    for raw in (commandline -opc)[2..-1]
+        set -l word (string unescape -- "$raw"); or return 1
+        if test $pending = true; set pending false; continue; end
+        contains -- "$word" {' '.join(map(fish_quote, boundary))}; and return 1
+        if contains -- "$word" {' '.join(map(fish_quote, lexical))}; or string match -qr -- '{pending}' "$word"
+            set pending true
+        end
+        if not set -q operation[1]
+            switch "$word"
+                case {' '.join(map(fish_quote, globals_))}
+                case '*'
+                    set operation "$word"
+                    test "$word" = -Ss; and set -a facts search
+                    test "$word" = -Si; and set -a facts info
+                    if test "$word" != -Qua; and string match -qr -- '{alternate}' "$word"; return 1; end
+                    continue
+            end
+        end
+        set -l id (__moguet_option_id "$word")
+        if test (count $id) = 1
+            set -a facts $id
+        else if string match -q -- '-*' "$word"
+            set -a facts tail
+            if test "$word" = --search; or string match -qr -- '{search}' "$word"
+                set -a facts search
+            end
+            if test "$word" = --info; or string match -qr -- '{info}' "$word"
+                set -a facts info
+            end
+            if test "$word" = --refresh; or string match -qr -- '{refresh}' "$word"
+                set -a facts refresh
+            end
+            if contains -- "$word" --clean --groups --list --sysupgrade; or string match -qr -- '{incompatible}' "$word"
+                set -a facts incompatible
+            end
+        else
+            contains -- operand $facts; and set -a facts multiple
+            set -a facts operand
+            string match -q -- '*=*' "$word"; and set -a facts assignment
+        end
+    end
+    test $pending = false; or return 1
+    if test "$operation" = -Qua
+        __moguet_tracking_context "$operation"; or return 1
+    end
+    if test "$operation" != build; and contains -- {local_id} $facts; return 1; end
+    contains -- search $facts; and contains -- info $facts; and set -a facts incompatible
+    if contains -- info $facts; or contains -- search $facts; set -a facts lookup; end
+    printf '%s\\n' $facts
+end'''
+    loop = ('for word in "${COMP_WORDS[@]:1:COMP_CWORD-1}"; do' if shell == "bash" else
+            'for ((index=2; index<CURRENT; ++index)); do\n        word=$words[index]')
+    resolve = ('id="$(_moguet_option_id "$word")"' if shell == "bash" else
+               '_moguet_option_id "$word" && id=$REPLY')
     return f'''_moguet_option_context() {{
-    local word pending=false
-{setup}
+    local word pending=false index id op=
+    local cluster='{pending}' search='{search}' info='{info}' alternate='{alternate}'
+    local refresh='{refresh}' incompatible='{incompatible}'
+    option_context=()
+    {loop}
         if [[ $pending == true ]]; then pending=false; continue; fi
         case "$word" in
         {'|'.join(map(shell_quote, boundary))}) return 1 ;;
         {'|'.join(map(shell_quote, lexical))}) pending=true ;;
+        *) [[ $word =~ $cluster ]] && pending=true ;;
         esac
+        if [[ -z $op ]]; then
+            case "$word" in
+            {'|'.join(globals_)}) ;;
+            *)
+                op=$word
+                [[ $op == -Ss ]] && option_context+=(search)
+                [[ $op == -Si ]] && option_context+=(info)
+                [[ $op != -Qua && $op =~ $alternate ]] && return 1
+                continue ;;
+            esac
+        fi
+        if {resolve}; then
+            option_context+=("$id")
+        elif [[ $word == -* ]]; then
+            option_context+=(tail)
+            [[ $word == --search || $word =~ $search ]] && option_context+=(search)
+            [[ $word == --info || $word =~ $info ]] && option_context+=(info)
+            [[ $word == --refresh || $word =~ $refresh ]] && option_context+=(refresh)
+            [[ $word == --clean || $word == --groups || $word == --list || $word == --sysupgrade ||
+               $word =~ $incompatible ]] && option_context+=(incompatible)
+        else
+            _moguet_has_option_id operand && option_context+=(multiple)
+            option_context+=(operand)
+            [[ $word == *=* ]] && option_context+=(assignment)
+        fi
     done
+    if [[ $op == -Qua ]]; then
+        _moguet_tracking_context "$op" || return 1
+    fi
+    [[ $op != build ]] && _moguet_has_option_id {local_id} && return 1
+    _moguet_has_option_id search && _moguet_has_option_id info && option_context+=(incompatible)
+    if _moguet_has_option_id info || _moguet_has_option_id search; then option_context+=(lookup); fi
     [[ $pending == false ]]
 }}
 '''
@@ -1836,6 +1992,7 @@ def fish_typed_functions(schema: CliSchema) -> list[str]:
         "    set -l option_id option_prefix values",
         "    switch $current", typed_value_cases(schema, "fish"),
         "        case '*'", "            return 0", "    end",
+        "    set -l option_context (__moguet_option_context); or return $status",
         "    __moguet_operation_allows $option_id; or return 0",
         "    set -l pending false", "    set -l fixed ''",
         "    for word in (commandline -opc)[2..-1]",
@@ -1909,6 +2066,8 @@ def render_bash(schema: CliSchema, descriptions: Descriptions, locale: str,
             selected = selector_forms[0]
             default = default_forms[0]
             selected_index = operation.forms.index(selected)
+            selected_check = ("! _moguet_has_option_id operand" if selected.delegated_tail_policy == "repository-only"
+                              else f"_moguet_form_prefix_valid {shell_quote(operation.token)} {selected_index}")
             default_index = operation.forms.index(default)
             selector_checks = " || ".join(
                 f"_moguet_has_option_id {identity}"
@@ -1931,7 +2090,10 @@ def render_bash(schema: CliSchema, descriptions: Descriptions, locale: str,
                 )
             )
             if operation.open_grammar:
+                selectors = unique_completion_tokens(options_for_ids(schema, selected.selector_ids))
                 operand_branch = (
+                    "            elif _moguet_has_option_id tail && ! _moguet_has_option_id operand; then\n"
+                    f"                candidates=({bash_array(delegated_tokens + selectors)})\n"
                     f"            elif _moguet_has_operand {shell_quote(operation.token)}; then\n"
                     f"                candidates=({bash_array(delegated_tokens)})\n"
                 )
@@ -1947,7 +2109,7 @@ def render_bash(schema: CliSchema, descriptions: Descriptions, locale: str,
             operation_cases.append(
                 f"        {operation.token})\n"
                 f"            if {selector_checks}; then\n"
-                f"                if _moguet_form_prefix_valid {shell_quote(operation.token)} {selected_index}; then\n"
+                f"                if {selected_check}; then\n"
                 f"                    candidates=({bash_array(selected_tokens)})\n"
                 f"                else\n"
                 f"                    candidates=()\n"
@@ -1969,9 +2131,7 @@ def render_bash(schema: CliSchema, descriptions: Descriptions, locale: str,
                     schema, completion_ids_for_form(schema, form)
                 )
             )
-            preselection_ids = tuple(
-                dict.fromkeys(schema.delegated_option_ids + form.selector_ids + targeted_policy_ids(schema, form))
-            )
+            preselection_ids = open_option_ids(schema, operation.token, form)
             preselection_tokens = unique_completion_tokens(
                 options_for_ids(schema, preselection_ids)
             )
@@ -2005,21 +2165,15 @@ def render_bash(schema: CliSchema, descriptions: Descriptions, locale: str,
                 f"            ;;"
             )
         else:
-            operation_cases.append(
-                f"        {operation.token}) candidates=({bash_array(delegated_tokens)}) ;;"
-            )
+            ids = open_option_ids(schema, operation.token)
+            tokens = unique_completion_tokens(options_for_ids(schema, ids))
+            operation_cases.append(f"        {operation.token}) candidates=({bash_array(tokens)}) ;;")
     for terminal in schema.terminal_tokens:
         operation_cases.append(f"        {terminal}) candidates=() ;;")
     if schema.query_tokens:
         operation_cases.append(f'''        {shell_quote(QUERY_OPERATION)})
-            if [[ $words_are_logical == true ]] || _moguet_logical_words; then
-                words_are_logical=true
-                cur=${{COMP_WORDS[COMP_CWORD]}}
-                if _moguet_query_context; then
-                    candidates=({bash_array(query_completion_tokens(schema))})
-                else
-                    candidates=()
-                fi
+            if _moguet_query_context; then
+                candidates=({bash_array(query_completion_tokens(schema))})
             else
                 candidates=()
             fi
@@ -2042,12 +2196,7 @@ _moguet_option_id() {{
 }}
 
 _moguet_has_option_id() {{
-    local expected="$1" word actual
-    for word in "${{COMP_WORDS[@]:1:COMP_CWORD-1}}"; do
-        actual="$(_moguet_option_id "$word" || true)"
-        [[ $actual == "$expected" ]] && return 0
-    done
-    return 1
+    [[ " ${{option_context[*]}} " == *" $1 "* ]]
 }}
 
 _moguet_find_operation() {{
@@ -2120,14 +2269,12 @@ _moguet_conflicts_with_present_option() {{
 
 _moguet() {{
     local cur operation candidate option_id REPLY strip_prefix typed_insert_prefix
-    local words_are_logical=false
+    local -a raw_words=("${{COMP_WORDS[@]}}") option_context=()
     local current_word_start original_cword=$COMP_CWORD
     local -a COMP_WORDS=("${{COMP_WORDS[@]}}")
     local COMP_CWORD=$COMP_CWORD
     local -a candidates filtered
     COMPREPLY=()
-    _moguet_option_context || return 0
-    cur="${{COMP_WORDS[COMP_CWORD]}}"
     _moguet_current_word
     case "$REPLY" in
     {'|'.join(shell_quote(o.completion_token) + '*' for o in finite_completion_options(schema)) or '__no_finite_value__'})
@@ -2137,11 +2284,11 @@ _moguet() {{
         else
             typed_insert_prefix=
         fi
-        _moguet_logical_words || {{ COMPREPLY=(); return 0; }}
-        words_are_logical=true
-        cur=${{COMP_WORDS[COMP_CWORD]}}
         ;;
     esac
+    _moguet_logical_words || return 0
+    _moguet_option_context || return 0
+    cur=${{COMP_WORDS[COMP_CWORD]}}
     operation="$(_moguet_find_operation || true)"
 
     if [[ -z $operation ]]; then
@@ -2157,12 +2304,19 @@ _moguet() {{
 {presentation_additions(schema, "bash")}
 {tracking_additions(schema, "bash")}
 
-    _moguet_typed_values && return 0
+    # Attached build modes normally bypass alias conflicts for value agreement.
+    # A repository-only selection cannot consume any source-build mode.
+    if [[ $operation != -S ]] || ! _moguet_has_option_id {next(o.identity for o in schema.options if o.token == "--repo")}; then
+        _moguet_typed_values && return 0
+    fi
 
     filtered=()
     for candidate in "${{candidates[@]}}"; do
         option_id="$(_moguet_option_id "$candidate" || true)"
         if [[ -n $option_id ]]; then
+            case "$operation:$option_id" in
+{context_exclusions(schema, "bash")}
+            esac
             case "$option_id" in
             {'|'.join(str(option.identity) for option in reviewed_policy_options(schema))})
                 _moguet_reviewed_policy_context "$operation" "$option_id" || continue
@@ -2186,6 +2340,9 @@ _moguet() {{
         COMPREPLY+=("$candidate")
     done < <(compgen -W "${{filtered[*]}}" -- "$cur" || true)
 
+    # Readline replaces fragments of the original word, e.g. after @.
+    COMP_WORDS=("${{raw_words[@]}}")
+    COMP_CWORD=$original_cword
     # One provider call, outside all static candidate scans.
     _moguet_repository_context && _moguet_repository_packages "$REPLY" "$strip_prefix"
     return 0
@@ -2330,6 +2487,8 @@ def render_zsh(schema: CliSchema, descriptions: Descriptions, locale: str,
             selected = next(form for form in operation.forms if form.selector_ids)
             default = next(form for form in operation.forms if not form.selector_ids)
             selected_index = operation.forms.index(selected)
+            selected_check = ("! _moguet_has_option_id operand" if selected.delegated_tail_policy == "repository-only"
+                              else f"_moguet_form_prefix_valid {shell_quote(operation.token)} {selected_index}")
             default_index = operation.forms.index(default)
             selector_checks = " || ".join(
                 f"_moguet_has_option_id {identity}"
@@ -2352,7 +2511,10 @@ def render_zsh(schema: CliSchema, descriptions: Descriptions, locale: str,
                 )
             )
             if operation.open_grammar:
+                selectors = unique_completion_tokens(options_for_ids(schema, selected.selector_ids))
                 operand_branch = (
+                    "            elif _moguet_has_option_id tail && ! _moguet_has_option_id operand; then\n"
+                    f"                reply=({zsh_case_values(delegated_tokens + selectors)})\n"
                     f"            elif _moguet_has_operand {shell_quote(operation.token)}; then\n"
                     f"                reply=({zsh_case_values(delegated_tokens)})\n"
                 )
@@ -2368,7 +2530,7 @@ def render_zsh(schema: CliSchema, descriptions: Descriptions, locale: str,
             operation_cases.append(
                 f"        {operation.token})\n"
                 f"            if {selector_checks}; then\n"
-                f"                if _moguet_form_prefix_valid {shell_quote(operation.token)} {selected_index}; then\n"
+                f"                if {selected_check}; then\n"
                 f"                    reply=({zsh_case_values(selected_tokens)})\n"
                 f"                else\n"
                 f"                    reply=()\n"
@@ -2390,9 +2552,7 @@ def render_zsh(schema: CliSchema, descriptions: Descriptions, locale: str,
                     schema, completion_ids_for_form(schema, form)
                 )
             )
-            preselection_ids = tuple(
-                dict.fromkeys(schema.delegated_option_ids + form.selector_ids + targeted_policy_ids(schema, form))
-            )
+            preselection_ids = open_option_ids(schema, operation.token, form)
             preselection_tokens = unique_completion_tokens(
                 options_for_ids(schema, preselection_ids)
             )
@@ -2426,9 +2586,9 @@ def render_zsh(schema: CliSchema, descriptions: Descriptions, locale: str,
                 f"            ;;"
             )
         else:
-            operation_cases.append(
-                f"        {operation.token}) reply=({zsh_case_values(delegated_tokens)}) ;;"
-            )
+            ids = open_option_ids(schema, operation.token)
+            tokens = unique_completion_tokens(options_for_ids(schema, ids))
+            operation_cases.append(f"        {operation.token}) reply=({zsh_case_values(tokens)}) ;;")
     for terminal in schema.terminal_tokens:
         operation_cases.append(f"        {terminal}) reply=() ;;")
     if schema.query_tokens:
@@ -2499,15 +2659,7 @@ _moguet_option_ownership() {{
 }}
 
 _moguet_has_option_id() {{
-    local expected="$1" word actual
-    local index
-    for (( index=2; index<CURRENT; ++index )); do
-        word=$words[index]
-        _moguet_option_id "$word" || continue
-        actual=$REPLY
-        [[ $actual == "$expected" ]] && return 0
-    done
-    return 1
+    [[ " ${{option_context[*]}} " == *" $1 "* ]]
 }}
 
 _moguet_find_operation() {{
@@ -2526,6 +2678,7 @@ _moguet_find_operation() {{
         REPLY=__invalid__
         return 0
     done
+    REPLY=
     return 1
 }}
 
@@ -2577,6 +2730,10 @@ _moguet_collect_candidates() {{
     local operation="$1"
     typeset -ga reply
     reply=()
+    if (( ! ${{+option_context}} )); then
+        local -a option_context
+        _moguet_option_context || return 0
+    fi
     case "$operation" in
 {chr(10).join(operation_cases)}
         __delegated__) reply=({zsh_case_values(delegated_tokens)}) ;;
@@ -2600,21 +2757,13 @@ _moguet_description() {{
 
 _moguet() {{
     local operation candidate option_id cur=${{PREFIX-${{(Q)words[CURRENT]}}}}
-    local words_are_logical=false
-    local -a words=("${{words[@]}}")
+    local -a words=("${{words[@]}}") option_context
     local -a candidates filtered described {group_arrays}
-    local ownership
+    local ownership index
+    for ((index=2; index<CURRENT; ++index)); do
+        words[index]=${{(Q)words[index]}}
+    done
     _moguet_option_context || return 0
-    case "$cur" in
-    {'|'.join(shell_quote(o.completion_token) + '*' for o in finite_completion_options(schema)) or '__no_finite_value__'})
-        # Applicability and agreement consume the same logical prior words.
-        local index
-        for ((index=2; index<CURRENT; ++index)); do
-            words[index]=${{(Q)words[index]}}
-        done
-        words_are_logical=true
-        ;;
-    esac
     _moguet_find_operation
     operation=$REPLY
 
@@ -2625,11 +2774,18 @@ _moguet() {{
         candidates=("${{reply[@]}}")
     fi
 
-    _moguet_typed_values && return 0
+    # Attached build modes normally bypass alias conflicts for value agreement.
+    # A repository-only selection cannot consume any source-build mode.
+    if [[ $operation != -S ]] || ! _moguet_has_option_id {next(o.identity for o in schema.options if o.token == "--repo")}; then
+        _moguet_typed_values && return 0
+    fi
 
     for candidate in "${{candidates[@]}}"; do
         if _moguet_option_id "$candidate"; then
             option_id=$REPLY
+            case "$operation:$option_id" in
+{context_exclusions(schema, "zsh")}
+            esac
             case "$option_id" in
             {'|'.join(str(option.identity) for option in reviewed_policy_options(schema))})
                 _moguet_reviewed_policy_context "$operation" "$option_id" || continue
@@ -2760,6 +2916,8 @@ def render_fish(schema: CliSchema, descriptions: Descriptions, locale: str,
             selected = next(form for form in operation.forms if form.selector_ids)
             default = next(form for form in operation.forms if not form.selector_ids)
             selected_index = operation.forms.index(selected)
+            selected_check = ("not contains -- operand $option_context" if selected.delegated_tail_policy == "repository-only"
+                              else f"__moguet_form_prefix_valid {fish_quote(operation.token)} {selected_index}")
             default_index = operation.forms.index(default)
             selector_test = "\n".join(
                 f"            __moguet_has_option_id {identity}; and set selected true"
@@ -2772,6 +2930,8 @@ def render_fish(schema: CliSchema, descriptions: Descriptions, locale: str,
             )
             if operation.open_grammar:
                 operand_branch = (
+                    "            else if contains -- tail $option_context; and not contains -- operand $option_context\n"
+                    f"                {fish_contains(delegated_ids + selected.selector_ids)}\n"
                     f"            else if __moguet_has_operand {fish_quote(operation.token)}\n"
                     f"                {fish_contains(delegated_ids)}\n"
                 )
@@ -2786,7 +2946,7 @@ def render_fish(schema: CliSchema, descriptions: Descriptions, locale: str,
                 f"            set -l selected false\n"
                 f"{selector_test}\n"
                 f"            if test $selected = true\n"
-                f"                __moguet_form_prefix_valid {fish_quote(operation.token)} {selected_index}; or return 1\n"
+                f"                {selected_check}; or return 1\n"
                 f"                {fish_contains(selected_ids)}\n"
                 f"{operand_branch}"
                 f"            else\n"
@@ -2799,9 +2959,7 @@ def render_fish(schema: CliSchema, descriptions: Descriptions, locale: str,
                 f"            __moguet_has_option_id {identity}; and set selected true"
                 for identity in form.selector_ids
             )
-            preselection_ids = tuple(
-                dict.fromkeys(delegated_ids + form.selector_ids + targeted_policy_ids(schema, form))
-            )
+            preselection_ids = open_option_ids(schema, operation.token, form)
             allow_cases.append(
                 f"        case {fish_quote(operation.token)}\n"
                 f"            set -l selected false\n"
@@ -2823,7 +2981,7 @@ def render_fish(schema: CliSchema, descriptions: Descriptions, locale: str,
         else:
             allow_cases.append(
                 f"        case {fish_quote(operation.token)}\n"
-                f"            {fish_contains(delegated_ids)}"
+                f"            {fish_contains(open_option_ids(schema, operation.token))}"
             )
 
     conflict_cases = "\n".join(
@@ -2853,12 +3011,8 @@ def render_fish(schema: CliSchema, descriptions: Descriptions, locale: str,
         "    return 1",
         "end",
         "",
-        "function __moguet_has_option_id --argument-names expected",
-        "    for word in (commandline -opc)[2..-1]",
-        "        set -l actual (__moguet_option_id $word)",
-        "        test \"$actual\" = \"$expected\"; and return 0",
-        "    end",
-        "    return 1",
+        "function __moguet_has_option_id --no-scope-shadowing --argument-names expected",
+        "    contains -- $expected $option_context",
         "end",
         "",
         "function __moguet_operation",
@@ -2912,9 +3066,11 @@ def render_fish(schema: CliSchema, descriptions: Descriptions, locale: str,
         option_context_function(schema, "fish"), "",
         tracking_context_function(schema, "fish"), "",
         reviewed_policy_context_function(schema, "fish"), "",
-        "function __moguet_operation_allows --argument-names option_id",
-        "    __moguet_option_context; or return 1",
+        "function __moguet_operation_allows --no-scope-shadowing --argument-names option_id",
         "    set -l operation (__moguet_operation)",
+        '    switch "$operation:$option_id"',
+        context_exclusions(schema, "fish"),
+        "    end",
         "    if contains -- $option_id " + " ".join(str(o.identity) for o in reviewed_policy_options(schema)),
         '        __moguet_reviewed_policy_context "$operation" "$option_id"; or return 1',
         "    end",
@@ -2934,13 +3090,22 @@ def render_fish(schema: CliSchema, descriptions: Descriptions, locale: str,
         "    return 1",
         "end",
         "",
-        "function __moguet_candidate_available --argument-names option_id",
+        "function __moguet_candidate_available --argument-names option_id token",
+        # Fish fuzzy fallback can insert --no-devel for a suppressed --nee.
+        # Keep option prefixes literal without changing bare-word matching.
+        '    if test -n "$token"',
+        '        set -l current (__moguet_value_word)',
+        '        if string match -q -- "--*" "$current"',
+        '            test (string sub -l (string length -- "$current") -- "$token") = "$current"; or return 1',
+        '        end',
+        '    end',
         "    if contains -- $option_id " + " ".join(str(o.identity) for o in finite_completion_options(schema)),
         "        switch \"$option_id:\"(__moguet_value_word)",
         "            case " + " ".join(fish_quote(str(o.identity) + ':' + o.completion_token + '*') for o in finite_completion_options(schema)),
         "                return 1",
         "        end",
         "    end",
+        "    set -l option_context (__moguet_option_context); or return $status",
         "    __moguet_operation_allows $option_id; or return 1",
         f"    contains -- $option_id {' '.join(str(identity) for identity in once_ids)}; and __moguet_has_option_id $option_id; and return 1",
         "    switch $option_id",
@@ -2950,7 +3115,7 @@ def render_fish(schema: CliSchema, descriptions: Descriptions, locale: str,
         "end",
         "",
         "function __moguet_no_operation",
-        "    __moguet_option_context; or return 1",
+        "    __moguet_option_context >/dev/null; or return 1",
         "    not __moguet_operation >/dev/null",
         "end",
         "",
@@ -2966,7 +3131,7 @@ def render_fish(schema: CliSchema, descriptions: Descriptions, locale: str,
             continue
         lines.append(
             "complete -c moguet -f -n "
-            f"{fish_quote(f'__moguet_candidate_available {option.identity}')} "
+            f"{fish_quote(f'__moguet_candidate_available {option.identity} {option.completion_token}')} "
             f"-a {fish_quote(option.completion_token)} -d "
             f"{fish_quote(descriptions.ownership[option.ownership] + ': ' + descriptions.options[option.token])}"
         )
