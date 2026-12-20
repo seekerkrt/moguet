@@ -85,6 +85,7 @@ struct ConfirmationUnavailable {
 };
 
 struct ConfirmationInputFailure {
+    bool prompt_output_failed = false;
     bool operator==(const ConfirmationInputFailure&) const = default;
 };
 

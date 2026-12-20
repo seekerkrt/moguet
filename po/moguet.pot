@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Moguet 2.13.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-20 10:29+0900\n"
+"POT-Creation-Date: 2026-12-20 10:31+0900\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -5994,6 +5994,10 @@ msgid "Unknown interactive confirmation default."
 msgstr ""
 
 #, c++-format
+msgid "(type {} to cancel)"
+msgstr ""
+
+#, c++-format
 msgid "Skipping prompt ({}): {} -> yes"
 msgstr ""
 
@@ -6003,10 +6007,6 @@ msgstr ""
 
 #, c++-format
 msgid "Skipping prompt (non-interactive {}): {} -> no"
-msgstr ""
-
-#, c++-format
-msgid "(type {} to cancel)"
 msgstr ""
 
 msgid "Please answer yes, no, or cancel."
@@ -6023,6 +6023,9 @@ msgid "The required confirmation is unavailable while {} is set. Any earlier com
 msgstr ""
 
 msgid "The required confirmation is unavailable because standard input is non-interactive. Any earlier completed phases remain unchanged."
+msgstr ""
+
+msgid "Failed to display the confirmation prompt."
 msgstr ""
 
 msgid "Failed to read the interactive confirmation input."

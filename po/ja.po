@@ -6017,6 +6017,9 @@ msgstr "標準入力が非対話のため、必須の確認を利用できませ
 msgid "Remote revision observation was cancelled."
 msgstr "リモートのリビジョン確認を取り消しました。"
 
+msgid "Failed to display the confirmation prompt."
+msgstr "確認の質問を表示できませんでした。"
+
 msgid "Failed to read the interactive confirmation input."
 msgstr "対話確認の入力を読み取れませんでした。"
 
