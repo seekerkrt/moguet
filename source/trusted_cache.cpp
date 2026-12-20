@@ -2389,6 +2389,9 @@ RetainedTrustedCacheDirectory DirCleanupGuard::retain_for_lease() const {
 
 void DirCleanupGuard::begin_clone() {
     if(!created_ || committed_ || clone_started_) throw std::logic_error("Invalid checkout clone transition.");
+    // Unexpected contents predate Git and never belong to recursive rollback.
+    if(!directory_entry_names(retained_descriptor_, TrustedCacheStage::ChildCreation).empty())
+        throw_cache_error(TrustedCacheStage::ChildCreation, TrustedCacheErrorCode::ConcurrentReplacement);
     static_cast<void>(revalidate_trusted_cache_path(path_, CachePathRequirement::ExistingDirectory));
     clone_started_ = true;
 }

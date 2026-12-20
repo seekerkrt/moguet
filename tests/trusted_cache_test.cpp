@@ -1849,6 +1849,8 @@ void test_new_checkout_handoff() {
         {
             DirCleanupGuard guard(root, "checkout");
             write_file(checkout / "unexpected", "preserve");
+            expect_cache_error([&] { guard.begin_clone(); }, TrustedCacheErrorCode::ConcurrentReplacement,
+                               "unexpected contents before clone");
         }
         expect(fs::exists(checkout / "unexpected"), "pre-clone rollback removed unexpected contents");
         {
