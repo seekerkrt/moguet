@@ -1194,6 +1194,8 @@ schema_version = 1
 pkgbuild = "prompt"
 diff = "prompt"
 # Accept eligible forward AUR recipe updates after complete interactive display.
+# Initial reviews still require a manual answer. At an ordinary recipe prompt,
+# n declines recording but may allow installation. Use q to cancel.
 # Remove this key entirely before using an older binary, even when false.
 auto_accept_upstream = false
 

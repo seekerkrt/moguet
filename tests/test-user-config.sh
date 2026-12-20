@@ -113,6 +113,8 @@ canonical_sample_expected=$tmp_dir/canonical-sample.expected
     printf '%s\n' 'pkgbuild = "prompt"'
     printf '%s\n' 'diff = "prompt"'
     printf '%s\n' '# Accept eligible forward AUR recipe updates after complete interactive display.'
+    printf '%s\n' '# Initial reviews still require a manual answer. At an ordinary recipe prompt,'
+    printf '%s\n' '# n declines recording but may allow installation. Use q to cancel.'
     printf '%s\n' '# Remove this key entirely before using an older binary, even when false.'
     printf '%s\n' 'auto_accept_upstream = false'
     printf '%s\n' ''
