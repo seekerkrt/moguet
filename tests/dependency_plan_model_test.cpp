@@ -2012,6 +2012,16 @@ void test_nested_provider_choices() {
         expect(selected_edges == (route == "independent" ? 5U : 3U), "nested edge cardinality changed");
         require_fetchable_build_plan("nested-app", plan);
     }
+    for(const std::string blocker : {"case18-cycle-a", "case9-app", "preflight-dependency-failure-root"}) {
+        std::size_t choices = 0;
+        const auto blocked = resolve_build_plan_for_preflight({"nested-app", blocker}, [&](const auto&, const auto& candidates) {
+            ++choices;
+            return std::optional{ProviderSelectionSet::from_candidate_indices(candidates, {2})};
+        });
+        expect(choices == 0 && !blocked.ambiguous_providers.empty() &&
+                   (!blocked.cycles.empty() || !blocked.unresolved.empty() || !blocked.resolution_failures.empty()),
+               "discovery continued past a known blocker");
+    }
     // A shallow graph can keep exposing fresh siblings independently of depth.
     std::size_t prompts = 0;
     auto growing = resolve_build_plan("growing-app", [&](const std::string&, const auto& candidates) {

@@ -2227,11 +2227,14 @@ auto resolve_with_provider_interaction(
     auto discovered = resolve_once(resolve_or_collect);
     for(std::size_t round = 0; round < MAX_PROVIDER_REPLANS; ++round) {
         const auto& plan = provider_interaction_plan(discovered);
-        if(requests.empty() || !plan.incomplete_provider_candidate_sets.empty()) break;
-        // Keep the first pass for independent choices and existing session
-        // decisions (including a singleton local back-edge). Never expand
-        // an incomplete or cyclic plan into another round of questions.
-        if(round != 0 && (!plan.unresolved.empty() || !plan.resolution_failures.empty() || !plan.cycles.empty())) break;
+        if(requests.empty() || !plan.incomplete_provider_candidate_sets.empty() ||
+           !plan.resolution_failures.empty()) break;
+        // Local projection retains its initial independent classifications
+        // beside confirmed absence and validates a singleton local back-edge.
+        // Neither is permission to prompt through a cycle or start a new layer.
+        const bool initial_local = round == 0 && std::is_same_v<decltype(discovered), dependency_plan_projection_support::ResolutionResult>;
+        if(!plan.cycles.empty() && (!initial_local || !plan.ambiguous_providers.empty())) break;
+        if(!plan.unresolved.empty() && !initial_local) break;
         std::vector<ProviderSelectionRequest> unique_requests;
         std::map<std::string, std::size_t> request_by_dependency;
         for(const auto& request : requests) {
