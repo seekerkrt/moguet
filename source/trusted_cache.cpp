@@ -529,9 +529,8 @@ void rollback_staged_cache_directory_noexcept(
     try {
         require_root_unchanged(root, TrustedCacheStage::Rollback);
     } catch(...) {
-        Logger::warn_noexcept([]() {
-            return localization::translate_message(
-                "Refusing staged cache rollback after root authority was revoked.");
+        Logger::warn_noexcept([&]() {
+            return leaf_name + ": " + localization::translate_message("Refusing staged cache rollback after root authority was revoked.");
         });
         return;
     }
@@ -540,9 +539,8 @@ void rollback_staged_cache_directory_noexcept(
            root_descriptor, leaf_name.c_str(), &current_status,
            AT_SYMLINK_NOFOLLOW) != 0) {
         if(errno == ENOENT) return;
-        Logger::warn_noexcept([]() {
-            return localization::translate_message(
-                "Unable to inspect a staged trusted cache directory during rollback.");
+        Logger::warn_noexcept([&]() {
+            return leaf_name + ": " + localization::translate_message("Unable to inspect a staged trusted cache directory during rollback.");
         });
         return;
     }
@@ -558,16 +556,14 @@ void rollback_staged_cache_directory_noexcept(
            status_permissions(current_status) ||
        status_permissions(current_status) != 0700 ||
        (current_status.st_mode & FORBIDDEN_WRITE_PERMISSIONS) != 0) {
-        Logger::warn_noexcept([]() {
-            return localization::translate_message(
-                "Refusing rollback of a replaced or unsafe staged trusted cache directory.");
+        Logger::warn_noexcept([&]() {
+            return leaf_name + ": " + localization::translate_message("Refusing rollback of a replaced or unsafe staged trusted cache directory.");
         });
         return;
     }
     if(unlinkat(root_descriptor, leaf_name.c_str(), AT_REMOVEDIR) != 0) {
-        Logger::warn_noexcept([]() {
-            return localization::translate_message(
-                "Unable to remove a staged trusted cache directory during rollback.");
+        Logger::warn_noexcept([&]() {
+            return leaf_name + ": " + localization::translate_message("Unable to remove a staged trusted cache directory during rollback.");
         });
     }
 }
@@ -1457,7 +1453,7 @@ bool rollback_trusted_cache_path(
     const ValidatedCachePath& expected, int retained_descriptor,
     std::uintmax_t retained_device, std::uintmax_t retained_inode,
     std::uintmax_t retained_owner,
-    std::uintmax_t retained_permissions) {
+    std::uintmax_t retained_permissions, bool created, bool clone_started) {
     try {
         const auto& root_state = require_root_state(
             TrustedCacheAccess::root(expected),
@@ -1507,6 +1503,16 @@ bool rollback_trusted_cache_path(
             throw_cache_error(
                 TrustedCacheStage::Rollback,
                 TrustedCacheErrorCode::RollbackRefusal);
+        }
+        if(created) {
+            // The locked descriptor pins the original generation. Empty removal
+            // needs no additional FD, including when lease duplication hit EMFILE.
+            require_root_unchanged(TrustedCacheAccess::root(expected), TrustedCacheStage::Rollback);
+            if(unlinkat(root_state->directory_descriptor, TrustedCacheAccess::leaf(expected).c_str(), AT_REMOVEDIR) == 0)
+                return true;
+            const int error = errno;
+            if(!clone_started || error != ENOTEMPTY)
+                throw_cache_error(TrustedCacheStage::Rollback, TrustedCacheErrorCode::RollbackRefusal, error);
         }
         RemovalPlan plan = make_removal_plan(
             expected, TrustedCacheStage::Rollback);
@@ -1930,8 +1936,9 @@ RetainedTrustedCacheDirectory retain_trusted_cache_directory(
     return directory;
 }
 
-ValidatedCachePath create_trusted_cache_directory(
-    const ValidatedCacheRoot& root, const fs::path& path) {
+namespace {
+ValidatedCachePath create_cache_directory(
+    const ValidatedCacheRoot& root, const fs::path& path, int* checkout_descriptor) {
     ValidatedCachePath missing = inspect_cache_child(
         root, path, CachePathRequirement::Missing);
     const auto& state = require_root_state(
@@ -1947,9 +1954,12 @@ ValidatedCachePath create_trusted_cache_directory(
     // first retained descriptor acquisition. A hostile same-euid process can
     // race mkdtemp() -> openat2(); while the descriptor acquired below stays
     // open, nofollow checks and named identity comparisons pin and validate
-    // the observed inode. This function returns a path capability, so a later
-    // DirCleanupGuard starts a separate retained interval. We do not claim
-    // atomic ownership from creation time or across those intervals.
+    // the observed inode. For persistent clones, transfer that very descriptor
+    // to the guard. Allocate both possible rollback names before creation.
+    auto staging_leaf = fs::path(staging_template).filename().string();
+    const auto leaf_offset = staging_template.size() - staging_leaf.size();
+    std::string final_leaf = TrustedCacheAccess::leaf(missing);
+    OwnedFileDescriptor opened_staging;
     char* created_path = mkdtemp(writable_template.data());
     if(created_path == nullptr) {
         const int creation_error = errno;
@@ -1961,16 +1971,14 @@ ValidatedCachePath create_trusted_cache_directory(
             creation_error);
     }
 
-    std::string staging_leaf =
-        fs::path(created_path).filename().string();
+    std::copy_n(created_path + leaf_offset, staging_leaf.size(), staging_leaf.begin());
     struct stat created_status{};
     if(fstatat(
            state->directory_descriptor, staging_leaf.c_str(),
            &created_status, AT_SYMLINK_NOFOLLOW) != 0) {
         const int metadata_error = errno;
-        Logger::warn_noexcept([]() {
-            return localization::translate_message(
-                "Unable to prove ownership of a newly staged trusted cache directory; leaving it untouched.");
+        Logger::warn_noexcept([&]() {
+            return staging_leaf + ": " + localization::translate_message("Unable to prove ownership of a newly staged trusted cache directory; leaving it untouched.");
         });
         throw_cache_error(
             TrustedCacheStage::ChildCreation,
@@ -2000,7 +2008,7 @@ ValidatedCachePath create_trusted_cache_directory(
                 TrustedCacheStage::ChildCreation,
                 child_directory_open_error_code(open_error), open_error);
         }
-        OwnedFileDescriptor opened_staging(staging_descriptor);
+        opened_staging = OwnedFileDescriptor(staging_descriptor);
         struct stat opened_status{};
         if(fstat(opened_staging.get(), &opened_status) != 0) {
             const int metadata_error = errno;
@@ -2046,7 +2054,21 @@ ValidatedCachePath create_trusted_cache_directory(
                 TrustedCacheStage::ChildCreation,
                 TrustedCacheErrorCode::UnsafePermissions);
         }
-        const std::string final_leaf = TrustedCacheAccess::leaf(missing);
+        if(checkout_descriptor) {
+            int status;
+            do {
+                status = flock(opened_staging.get(), LOCK_EX | LOCK_NB);
+            } while(status != 0 && errno == EINTR);
+            if(status != 0) {
+                const int error = errno;
+                rollback_required = false;
+                Logger::warn_noexcept([&]() {
+                    return localization::format_translated_message(
+                        "Cannot lock staged checkout {} for {}. The directory was preserved.", staging_leaf, final_leaf);
+                });
+                throw std::system_error(error, std::generic_category(), "Failed to lock staged checkout");
+            }
+        }
         if(syscall(
                SYS_renameat2, state->directory_descriptor,
                staging_leaf.c_str(), state->directory_descriptor,
@@ -2061,15 +2083,16 @@ ValidatedCachePath create_trusted_cache_directory(
                            : TrustedCacheErrorCode::CreationFailure),
                 rename_error);
         }
-        staging_leaf = final_leaf;
+        staging_leaf.swap(final_leaf);
 
         ValidatedCachePath created = TrustedCacheAccess::make_path(
-            root, root.path() / final_leaf, final_leaf, true, true,
+            root, root.path() / staging_leaf, staging_leaf, true, true,
             status_device(created_status), status_inode(created_status),
             status_owner(created_status),
             status_permissions(created_status));
         created = revalidate_trusted_cache_path(
             created, CachePathRequirement::ExistingDirectory);
+        if(checkout_descriptor) *checkout_descriptor = opened_staging.release();
         rollback_required = false;
         return created;
     } catch(...) {
@@ -2080,6 +2103,13 @@ ValidatedCachePath create_trusted_cache_directory(
         }
         throw;
     }
+}
+
+} // namespace
+
+ValidatedCachePath create_trusted_cache_directory(
+    const ValidatedCacheRoot& root, const fs::path& path) {
+    return create_cache_directory(root, path, nullptr);
 }
 
 void remove_trusted_cache_path(const ValidatedCachePath& expected) {
@@ -2341,6 +2371,28 @@ DirCleanupGuard::DirCleanupGuard(const ValidatedCachePath& path)
     retained_permissions_ = status_permissions(retained_status);
 }
 
+DirCleanupGuard::DirCleanupGuard(const ValidatedCacheRoot& root, const fs::path& path)
+    : path_(create_cache_directory(root, path, &retained_descriptor_)), created_(true),
+      retained_device_(path_.device_), retained_inode_(path_.inode_), retained_owner_(path_.owner_),
+      retained_permissions_(path_.permissions_) {
+}
+
+RetainedTrustedCacheDirectory DirCleanupGuard::retain_for_lease() const {
+    if(!created_ || committed_ || clone_started_) throw std::logic_error("Invalid checkout lease handoff.");
+    // A second open would contend with our own flock. Duplicates share the lock.
+    auto duplicate = duplicate_descriptor(retained_descriptor_, TrustedCacheStage::ChildOpen);
+    RetainedTrustedCacheDirectory directory(path_, duplicate.get(), retained_device_, retained_inode_);
+    static_cast<void>(duplicate.release());
+    directory.require_unchanged_identity();
+    return directory;
+}
+
+void DirCleanupGuard::begin_clone() {
+    if(!created_ || committed_ || clone_started_) throw std::logic_error("Invalid checkout clone transition.");
+    static_cast<void>(revalidate_trusted_cache_path(path_, CachePathRequirement::ExistingDirectory));
+    clone_started_ = true;
+}
+
 void DirCleanupGuard::commit() noexcept {
     committed_ = true;
 }
@@ -2351,21 +2403,20 @@ DirCleanupGuard::~DirCleanupGuard() noexcept {
             if(rollback_trusted_cache_path(
                    path_, retained_descriptor_, retained_device_,
                    retained_inode_, retained_owner_,
-                   retained_permissions_)) {
+                   retained_permissions_, created_, clone_started_)) {
                 Logger::warn_noexcept([]() {
                     return localization::translate_message(
                         "Rolled back a failed clone cache entry.");
                 });
             }
         } catch(const std::exception& error) {
-            Logger::warn_noexcept([&error]() {
+            Logger::warn_noexcept([this, &error]() {
                 return localization::format_translated_message(
-                    "Refusing unsafe clone rollback: {}", error.what());
+                    "Refusing unsafe clone rollback: {}", path_.leaf_name_ + ": " + error.what());
             });
         } catch(...) {
-            Logger::warn_noexcept([]() {
-                return localization::translate_message(
-                    "Refusing unsafe clone rollback: unknown error.");
+            Logger::warn_noexcept([this]() {
+                return path_.leaf_name_ + ": " + localization::translate_message("Refusing unsafe clone rollback: unknown error.");
             });
         }
     }

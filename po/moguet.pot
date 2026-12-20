@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Moguet 2.13.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-20 14:55+0900\n"
+"POT-Creation-Date: 2026-12-20 15:01+0900\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -9054,6 +9054,10 @@ msgid "Failed to restore the working directory after a trusted cache operation: 
 msgstr ""
 
 msgid "Unable to prove ownership of a newly staged trusted cache directory; leaving it untouched."
+msgstr ""
+
+#, c++-format
+msgid "Cannot lock staged checkout {} for {}. The directory was preserved."
 msgstr ""
 
 msgid "Clone rollback requires an existing validated directory."

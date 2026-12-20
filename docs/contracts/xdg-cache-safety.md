@@ -44,6 +44,11 @@ fetch / resetしてbuildを続けず、後続makepkg / installやdurable reviewe
 維持する。このinvocationが新規作成したentryの取得失敗時は、既存のownership、containment、
 generation / named-lineage検証に基づくabort rollbackを維持する。
 
+新規の永続checkoutは一時名で保持したFDに排他leaseを取得し、非置換で公開する。
+同じFDの複製でleaseを引き継ぎ、clone開始前は確認済みの空ディレクトリだけを回収する。
+取得中の失敗は保持した世代の検証を経て回収し、取得確定後のレビュー失敗では保持する。
+競合や同一性の不一致で回収できない場合は対象と理由を表示する。
+
 ### Bounded recursive cleanup（v2.8.0 / #550）
 
 trusted cacheのrecursive cleanup planはentry総数に比例する同時open descriptorを必要としない。

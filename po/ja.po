@@ -11253,3 +11253,7 @@ msgstr "公式リポジトリのシステム更新は完了しましたが、一
 #, c++-format
 msgid "No repository offering dependency {} permits installation ({})."
 msgstr "依存先 {} を提供するリポジトリのいずれも導入を許可していません（{}）。"
+
+#, c++-format
+msgid "Cannot lock staged checkout {} for {}. The directory was preserved."
+msgstr "一時チェックアウト {}（対象 {}）をロックできません。ディレクトリを保持しました。"

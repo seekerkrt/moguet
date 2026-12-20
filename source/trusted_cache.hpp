@@ -264,6 +264,7 @@ class RetainedTrustedCacheDirectory final {
     friend RetainedTrustedCacheDirectory retain_trusted_cache_directory(
         const ValidatedCachePath& path);
     friend class ArtifactMakepkgContext;
+    friend class DirCleanupGuard;
     friend struct PersistentCheckoutDirectoryAccess;
     friend ReviewedSourcePackageBaseLease
     acquire_reviewed_source_package_base_lease(
@@ -390,8 +391,11 @@ public:
 
 // failed cloneが所有するexact child inodeを、成功確定までrollback可能に保つ。
 class DirCleanupGuard final {
-    ValidatedCachePath path_;
+    // Creation transfers the locked staging descriptor before path_ returns.
     int retained_descriptor_ = -1;
+    ValidatedCachePath path_;
+    bool created_ = false;
+    bool clone_started_ = false;
     std::uintmax_t retained_device_ = 0;
     std::uintmax_t retained_inode_ = 0;
     std::uintmax_t retained_owner_ = 0;
@@ -400,6 +404,11 @@ class DirCleanupGuard final {
 
 public:
     explicit DirCleanupGuard(const ValidatedCachePath& path);
+    // Only for missing persistent checkouts. Before begin_clone(), rollback
+    // may remove only the empty, newly created directory.
+    DirCleanupGuard(const ValidatedCacheRoot& root, const std::filesystem::path& path);
+    RetainedTrustedCacheDirectory retain_for_lease() const;
+    void begin_clone();
     DirCleanupGuard(const DirCleanupGuard&) = delete;
     DirCleanupGuard& operator=(const DirCleanupGuard&) = delete;
     DirCleanupGuard(DirCleanupGuard&&) = delete;

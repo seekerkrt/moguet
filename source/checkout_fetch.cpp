@@ -107,14 +107,12 @@ void fetch_persistent_checkout(
     Logger::info(localization::format_translated_message(
         "Cloning {}...", package_base));
     revalidate_trusted_cache_path(repo_path, CachePathRequirement::Missing);
-    ValidatedCachePath clone_path = create_trusted_cache_directory(
-        cache_root, package_base);
-    ReviewedSourcePackageBaseLease lease =
-        acquire_reviewed_source_package_base_lease(
-            retain_trusted_cache_directory(clone_path));
     WorkDirGuard wd_cache(cache_root);
-    DirCleanupGuard cleanup_guard(clone_path);
+    DirCleanupGuard cleanup_guard(cache_root, package_base);
+    auto lease = acquire_reviewed_source_package_base_lease(cleanup_guard.retain_for_lease());
+    const auto& clone_path = lease.path();
     ScopedPrivateUmask private_umask;
+    cleanup_guard.begin_clone();
     if(trusted_git_clone_persistent_checkout(
            clone_path, expected_remote_url, lease) != 0) {
         // TRANSLATORS: The placeholder is a PackageBase identity.
