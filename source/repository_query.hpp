@@ -14,7 +14,8 @@ enum class RepositoryMetadataFailureKind {
     ConfigurationUnavailable,
     ConfigurationMalformed,
     SyncDatabaseUnavailable,
-    SyncDatabaseMalformed
+    SyncDatabaseMalformed,
+    InstallationDisabled
 };
 
 struct RepositoryMetadataFailure {
@@ -70,6 +71,8 @@ using StrictRepositoryProvidersQueryResult = std::variant<
     RepositoryProviderQuerySnapshot,
     RepositoryMetadataFailure>;
 
+// Dependency selection checks Install usage without changing inventory/root queries.
+StrictRepositoryPackageQueryResult query_repository_dependency_strict(const std::string& package_name);
 StrictRepositoryPackageQueryResult query_repository_package_strict(
     const std::string& package_name);
 // Reuses one already-resolved read-only repository configuration. The result

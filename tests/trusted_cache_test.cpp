@@ -1814,6 +1814,75 @@ void test_cleanup_and_open_reject_unsafe_mode_changes() {
         "post-validation unsafe child mode");
 }
 
+void test_new_checkout_handoff() {
+    run_in_isolated_child([] {
+        TemporaryTree tree;
+        const auto home = tree.path() / "cache";
+        fs::create_directory(home);
+        fs::permissions(home, fs::perms::owner_all, fs::perm_options::replace);
+        const auto root = prepare_root(home);
+        const auto checkout = root.path() / "checkout";
+        const auto before = open_descriptor_count();
+        {
+            FileDescriptorLimitScope lowered(before + 8);
+            std::optional<DirCleanupGuard> guard;
+            guard.emplace(root, "checkout");
+            OccupiedDescriptors occupied;
+            const auto failure = expect_cache_error([&] { (void)guard->retain_for_lease(); },
+                                                    TrustedCacheErrorCode::MetadataFailure, "retaining new lease at FD limit");
+            expect(failure.system_error && failure.system_error->value() == EMFILE, "expected FD exhaustion");
+            guard.reset();
+            expect(!fs::exists(checkout), "empty rollback required another FD");
+        }
+        expect(!fs::exists(checkout) && open_descriptor_count() == before, "lease setup failure left a checkout or FD");
+        {
+            DirCleanupGuard guard(root, "checkout");
+            auto directory = guard.retain_for_lease();
+            const int other = open(checkout.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+            expect(other >= 0 && flock(other, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK, "unlocked checkout exposed");
+            close(other);
+            directory.require_unchanged_identity();
+            guard.begin_clone();
+            write_file(checkout / "partial", "partial");
+        }
+        expect(!fs::exists(checkout), "failed clone was not removable after retry");
+        {
+            DirCleanupGuard guard(root, "checkout");
+            write_file(checkout / "unexpected", "preserve");
+            expect_cache_error([&] { guard.begin_clone(); }, TrustedCacheErrorCode::ConcurrentReplacement,
+                               "unexpected contents before clone");
+        }
+        expect(fs::exists(checkout / "unexpected"), "pre-clone rollback removed unexpected contents");
+        {
+            DirCleanupGuard guard(root, "another");
+            fs::rename(root.path() / "another", root.path() / "moved");
+            fs::create_directory(root.path() / "another");
+        }
+        expect(fs::is_directory(root.path() / "another") && fs::is_directory(root.path() / "moved"),
+               "rollback followed a replacement");
+        for(bool fail_before_lock : {false, true}) {
+            int competing = -1;
+            fs::path busy;
+            StagedDirectoryHookScope hook([&](const fs::path& staged) {
+                busy = staged;
+                competing = open(staged.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+                expect(competing >= 0 && flock(competing, LOCK_EX | LOCK_NB) == 0, "failed to simulate busy staging");
+                if(fail_before_lock) throw std::system_error(EIO, std::generic_category());
+            });
+            bool refused = false;
+            try {
+                DirCleanupGuard guard(root, "busy");
+            } catch(const std::system_error& error) {
+                refused = error.code().value() == (fail_before_lock ? EIO : EWOULDBLOCK);
+            }
+            expect(refused && fs::is_directory(busy) && !fs::exists(root.path() / "busy"), "busy directory removed or published");
+            close(competing);
+        }
+        expect(open_descriptor_count() == before, "checkout guard leaked descriptors");
+    },
+                          "checkout creation handoff");
+}
+
 void test_staged_rollback_refuses_mode_change() {
     TemporaryTree tree;
     fs::path cache_home = tree.path() / "cache-anchor";
@@ -2138,6 +2207,7 @@ int main() {
         test_removal_refuses_revoked_root_and_ancestor_lineage();
         test_clean_and_rollback_refuse_revoked_authority_lineage();
         test_cleanup_and_open_reject_unsafe_mode_changes();
+        test_new_checkout_handoff();
         test_staged_rollback_refuses_mode_change();
         test_staged_rollback_refuses_owner_mismatch();
         test_failed_clone_rollback_refuses_replacement();

@@ -148,6 +148,11 @@ actual build/install; neither guarantees the safety of upstream code or packages
   and excluded while independent targets continue. `revert` checks repository
   metadata before deleting each preference, preserving failed targets and
   grouping successful repository targets into the existing reinstall.
+- Ordinary AUR searches discard results from non-2xx HTTP responses, explicit
+  RPC errors and empty bodies. A warning goes to standard output for each failed
+  term. An empty results array needs no warning. Other terms continue and a
+  successful repository search or a valid AUR match gives exit status zero.
+  Before a refresh, these response failures stop the operation before elevation.
 - Each AUR RPC request has 10 seconds to connect and 30 seconds in total,
   including connection time. Even a response that keeps arriving slowly can
   time out. An update check marks the affected batch as unavailable and
@@ -207,6 +212,10 @@ actual build/install; neither guarantees the safety of upstream code or packages
   only its success allows selected AUR roots to enter the existing source-build
   lifecycle. A later AUR failure does not roll back the completed repository
   transaction.
+- A provider choice can reveal another ambiguous dependency. Interactive planning
+  asks about new complete candidate sets and rechecks earlier choices against
+  fresh results. Cancelling stops further discovery. Unresolved choices remain
+  blocking after at most 32 replans per resolution.
 - Provider choices belong only to the current invocation. `deps` and `plan`
   distinguish selected and ambiguous providers; a selected AUR provider's
   PackageBase flows into fetch/build planning, while a selected repository
@@ -690,8 +699,12 @@ target-less `-Qua`, and `upgrade`, `upgrade-aur`, `upgrade-all`. The five update
 routes also support them with `--dry-run`; `-Qua --dry-run` is unsupported.
 The supported `-Qua` form has no pacman tail or `--` marker; existing Moguet
 `--details` and `--noconfirm` remain accepted.
+The query uses the default database. Targets, database or configuration overrides,
+extra modifiers and the end-of-options marker fail with status 1 before database
+access or RPC. Bare `-Qau` checks versions only, even with tracking enabled.
+Separate forms such as `-Qu -a` still go to pacman.
 Explicit options, including OFF, reject `--repo` / `--aur`, target-bearing
-forms, `-Qau` and other delegated pacman forms, `build`, inspection and source
+forms, `-Qau` and delegated pacman forms, `build`, inspection and source
 maintenance routes before mutation. Help/version reject an actual option
 occurrence before reading config or initializing XDG/logging. A token consumed
 as a pacman option value or after `--` remains a value/operand, rather than
@@ -1183,6 +1196,10 @@ as `"true"` and numeric values are rejected. `--rebuild` and
 `--cleanbuild` are compatibility aliases for the corresponding build modes.
 Conflicting overrides fail before external mutation rather than using
 last-one-wins behavior.
+
+For an existing official source checkout, displaying the diff is optional.
+If you request it and the display fails, the command stops before reset, build
+and installation. The fetch and any earlier system update remain in effect.
 
 `review.diff` and `--diff` / `--nodiff` select the AUR reviewed-source prompt
 policy. Skipping that prompt never advances reviewed state. `review.pkgbuild`

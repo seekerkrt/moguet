@@ -172,6 +172,9 @@ if [ "$1" = "diff" ]; then
             exit "${MOGUET_TEST_GIT_DIFF_NAME_ONLY_EXIT_CODE:-0}"
             ;;
     esac
+    if [ "${MOGUET_TEST_GIT_DIFF_COLOR_EXIT_CODE:-0}" = signal ]; then
+        kill -TERM "$$"
+    fi
     exit "${MOGUET_TEST_GIT_DIFF_COLOR_EXIT_CODE:-0}"
 fi
 if [ "$1" = "clone" ]; then

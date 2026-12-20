@@ -420,6 +420,18 @@ int run_moguet(int argc, char* argv[]) {
         return 1;
     }
 
+    const auto modifiers = cli_authority::pacman_short_options(parsed.operation);
+    const bool is_foreign_updates = modifiers.starts_with("-Q") && modifiers.find('u') != std::string_view::npos &&
+                                    modifiers.find('a') != std::string_view::npos;
+    const bool canonical_query = parsed.operation == cli_authority::PACMAN_FOREIGN_UPDATES_SYNTAX;
+    if(is_foreign_updates && !(canonical_query && supports_devel_update_query(parsed)) &&
+       !(parsed.operation == "-Qau" && parsed.tokens.size() == 1)) {
+        Logger::error(localization::format_translated_message(
+            // TRANSLATORS: The placeholders are a CLI operation, tool name and CLI operation.
+            "Unsupported foreign update query. Use {} without targets or {} options, or {} alone.", "-Qua", "pacman", "-Qau"));
+        return 1;
+    }
+
     std::optional<PreparedRootPackageInstall>
         prepared_root_package_install;
     if(parsed.root_package_selection_requested) {
@@ -752,26 +764,24 @@ int run_moguet(int argc, char* argv[]) {
                     repo_only->ordered_pacman_args, g_config);
             }
 
-            bool requests_refresh = pacman_operation_requests_refresh(operation, flags);
+            bool requests_refresh = pacman_operation_requests_refresh(parsed);
             bool is_sync = operation.starts_with("-S");
-            bool is_query = operation.starts_with("-Q");
-            bool is_foreign_updates = (is_query && operation.find('u') != std::string::npos && operation.find('a') != std::string::npos);
             SourceSelectableSyncOperation selected_sync_operation = source_selectable_sync_operation(parsed);
             bool is_search = parsed.source_selection == PackageSourceSelection::Auto
-                                 ? (is_sync && operation.find('s') != std::string::npos)
+                                 ? (is_sync && modifiers.find('s') != std::string::npos)
                                  : selected_sync_operation == SourceSelectableSyncOperation::Search;
             bool is_info = parsed.source_selection == PackageSourceSelection::Auto
-                               ? (is_sync && operation.find('i') != std::string::npos)
+                               ? (is_sync && modifiers.find('i') != std::string::npos)
                                : selected_sync_operation == SourceSelectableSyncOperation::Info;
-            bool is_clean = (is_sync && operation.find('c') != std::string::npos);
-            bool is_sys_upgrade = (is_sync && (operation.find('u') != std::string::npos || operation.find('y') != std::string::npos));
+            bool is_clean = (is_sync && modifiers.find('c') != std::string::npos);
+            bool is_sys_upgrade = (is_sync && (modifiers.find('u') != std::string::npos || modifiers.find('y') != std::string::npos));
             bool needs_sudo =
                 is_sync || operation.starts_with("-R") || operation.starts_with("-U") ||
                 operation.starts_with("-D") || (operation.starts_with("-F") && requests_refresh);
 
             if(is_foreign_updates) return cmd_query_foreign_updates(
                 g_config.presentation_detail,
-                supports_devel_update_query(parsed) ? aur_update_query_policy(g_config.user_config) : AurUpdateQueryPolicy::VersionOnly);
+                canonical_query ? aur_update_query_policy(g_config.user_config) : AurUpdateQueryPolicy::VersionOnly);
 
             if(is_search) {
                 return cmd_sync_search(
@@ -1123,6 +1133,9 @@ void print_help() {
         localization::format_translated_message(
             // TRANSLATORS: The placeholder is the AUR project identity.
             "Check {} and foreign-package updates", "AUR"));
+    print_help_continuation(localization::format_translated_message(
+        // TRANSLATORS: The placeholders are a tool name and CLI operation.
+        "No targets or {} options. {} alone checks versions only.", "pacman", "-Qau"));
     std::cout << std::endl;
     print_help_section(localization::translate_message("OPTIONS"));
     print_help_entry(
@@ -1423,12 +1436,12 @@ std::optional<int> handle_info_only_option(int argc, char* argv[]) {
 // shell引数 / command construction
 std::vector<std::string> pacman_args_with_global_options(std::vector<std::string> args) {
     if(g_config.no_confirm) {
-        // POLICY(#173): generated optionはoperation直後へ置き、semantic `--`やoption valueを再解釈しない。
+        // POLICY(#173): generated optionはoperation（分離値を含む）の直後へ置き、semantic `--`やoption valueを再解釈しない。
         // 認識済みglobal tokenはordered viewから除外済みなので、ここでは常に1件だけ生成する。
         if(args.empty())
             args.push_back("--noconfirm");
         else
-            args.insert(args.begin() + 1, "--noconfirm");
+            args.insert(args.begin() + (args.size() > 1 && pacman_operation_needs_following_value(args.front()) ? 2 : 1), "--noconfirm");
     }
     return args;
 }

@@ -698,12 +698,11 @@ void confirm_after_build_file_edit(
     }
 }
 
+template <typename Retain>
 ReviewedSourcePackageBaseLease acquire_package_base_lease(
-    const ValidatedCachePath& checkout,
-    bool reviewed_source) {
+    bool reviewed_source, Retain retain) {
     try {
-        return acquire_reviewed_source_package_base_lease(
-            retain_trusted_cache_directory(checkout));
+        return acquire_reviewed_source_package_base_lease(retain());
     } catch(const std::system_error& error) {
         if(!reviewed_source) throw;
         const int lock_error = error.code().value();
@@ -1634,7 +1633,7 @@ SourceBuildCheckoutPreparation prepare_source_build_checkout(
     std::string branch;
 
     if(acquisition) {
-        package_base_lease.emplace(acquire_package_base_lease(pkg_path, true));
+        package_base_lease.emplace(acquire_package_base_lease(true, [&] { return retain_trusted_cache_directory(pkg_path); }));
     } else {
         WorkDirGuard wd(build_root);
         if(pkg_path.exists()) {
@@ -1654,7 +1653,7 @@ SourceBuildCheckoutPreparation prepare_source_build_checkout(
             }
             require_safe_persistent_checkout_descendants(pkg_path);
             package_base_lease.emplace(acquire_package_base_lease(
-                pkg_path, request.aur_review_identity.has_value()));
+                request.aur_review_identity.has_value(), [&] { return retain_trusted_cache_directory(pkg_path); }));
             {
                 WorkDirGuard wd_repo(pkg_path);
                 std::string current_url =
@@ -1691,13 +1690,15 @@ SourceBuildCheckoutPreparation prepare_source_build_checkout(
             package_base_lease->require_unchanged_identity();
             require_safe_persistent_checkout_descendants(pkg_path);
         } else {
-            pkg_path = create_trusted_cache_directory(
-                build_root, request.checkout_name);
+            std::optional<DirCleanupGuard> cleanup_guard;
             package_base_lease.emplace(acquire_package_base_lease(
-                pkg_path, request.aur_review_identity.has_value()));
+                request.aur_review_identity.has_value(), [&] {
+                    return cleanup_guard.emplace(build_root, request.checkout_name).retain_for_lease();
+                }));
+            pkg_path = package_base_lease->path();
             Logger::info(localization::translate_message(
                 "Cloning repository..."));
-            DirCleanupGuard cleanup_guard(pkg_path);
+            cleanup_guard->begin_clone();
             {
                 ScopedPrivateUmask private_umask;
                 if(trusted_git_clone_persistent_checkout(
@@ -1735,7 +1736,7 @@ SourceBuildCheckoutPreparation prepare_source_build_checkout(
                 pkg_path, CachePathRequirement::ExistingDirectory);
             package_base_lease->require_unchanged_identity();
             require_safe_persistent_checkout_descendants(pkg_path);
-            cleanup_guard.commit();
+            cleanup_guard->commit();
         }
 
         if(!package_base_lease.has_value()) {
@@ -1801,8 +1802,19 @@ SourceBuildCheckoutPreparation prepare_source_build_checkout(
                 ConfirmationDefault::No, config.no_confirm);
             if(std::holds_alternative<ConfirmationAccepted>(
                    diff_confirmation)) {
-                static_cast<void>(trusted_git_show_diff(
-                    pkg_path, request.git_url, branch));
+                // A child status (including 130) is not a confirmation cancellation.
+                const auto display_failure = [&]() {
+                    return localization::format_translated_message(
+                        // TRANSLATORS: Tool name, package and revision range.
+                        "Failed to display the requested {} diff for {} ({}). The checkout was fetched but was not reset.", "Git", request.package_name, "HEAD..origin/" + branch);
+                };
+                int status;
+                try {
+                    status = trusted_git_show_diff(pkg_path, request.git_url, branch);
+                } catch(const std::exception& error) {
+                    throw std::runtime_error(display_failure() + " " + error.what());
+                }
+                if(status != 0) throw std::runtime_error(display_failure());
             } else if(!std::holds_alternative<ConfirmationDeclined>(
                           diff_confirmation)) {
                 DiagnosticIdentity identity;

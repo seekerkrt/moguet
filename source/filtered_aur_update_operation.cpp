@@ -1549,6 +1549,7 @@ bool invocation_status_matches_operation(
         case AurUpdateOperationStatus::Completed:
             return result.execution_status ==
                    AurUpdateInvocationExecutionStatus::Completed;
+        case AurUpdateOperationStatus::IncompleteSharedBootstrap:
         case AurUpdateOperationStatus::BlockedBeforeExecution:
         case AurUpdateOperationStatus::StoppedOnProviderTransactionFailure:
         case AurUpdateOperationStatus::StoppedOnWorkItemCancellation:

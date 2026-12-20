@@ -45,12 +45,12 @@ namespace {
 std::vector<std::string> pacman_args_with_global_options(
     std::vector<std::string> args, const AppConfig& config) {
     if(config.no_confirm) {
-        // POLICY(#173): generated optionはoperation直後へ置き、semantic `--`やoption valueを再解釈しない。
+        // POLICY(#173): generated optionはoperation（分離値を含む）の直後へ置き、semantic `--`やoption valueを再解釈しない。
         // 認識済みglobal tokenはordered viewから除外済みなので、ここでは常に1件だけ生成する。
         if(args.empty())
             args.push_back("--noconfirm");
         else
-            args.insert(args.begin() + 1, "--noconfirm");
+            args.insert(args.begin() + (args.size() > 1 && pacman_operation_needs_following_value(args.front()) ? 2 : 1), "--noconfirm");
     }
     return args;
 }
@@ -107,7 +107,14 @@ bool search_aur(
     for(const auto& pkg_name : keywords) {
         if(pkg_name.empty()) continue;
         if(pkg_name[0] == '-') continue;
-        for(const auto& info : AurClient::search(pkg_name)) {
+        std::vector<AurPackageInfo> matches;
+        try {
+            matches = AurClient::search(pkg_name);
+        } catch(const AurSearchResponseFailure& error) {
+            Logger::warn(error.what());
+            continue;
+        }
+        for(const auto& info : matches) {
             found = true;
             const std::string& name = info.Name;
             // NO_TRANSLATE(Issue #308): "aur/" is the stable repository
@@ -804,13 +811,15 @@ SyncRelationRoot observe_selected_repository_root(
     const auto& identity = target.identity();
     // Selection sees only Search+Install repositories. Exact observations
     // retain the full configured order, including sync-only repositories.
-    const auto search = resolve_pacman_root_search_repository_configuration();
+    const auto current = resolve_pacman_root_search_repository_configuration();
+    const auto& search = current.searchable;
     const auto configuration = resolve_pacman_repository_configuration();
     const auto result = observe_repository_exact_package(configuration, identity.package_name);
     const auto* observation = std::get_if<RepositoryExactPackageObservation>(&result);
     // The first same-name package may be from a different repository.
     if(observation && observation->configured_repository_order == configuration.repository_names &&
-       snapshot.repository_order == search.repository_names &&
+       snapshot.repository_order == current.configured_order && current.configured_order == configuration.repository_names &&
+       snapshot.searchable_order == search.repository_names &&
        search.database_paths.root_dir == configuration.database_paths.root_dir &&
        search.database_paths.db_path == configuration.database_paths.db_path &&
        std::find(search.repository_names.begin(), search.repository_names.end(), identity.repository_name) != search.repository_names.end()) {
@@ -1051,6 +1060,10 @@ RootPackageInstallPreparation prepare_root_package_install(
             return roots;
         });
         plan_resolved = true;
+        if(prepared.discovery_snapshot->repository_order && plan.configured_repository_order &&
+           prepared.discovery_snapshot->repository_order != plan.configured_repository_order)
+            throw std::runtime_error(localization::translate_message(
+                "Repository authority changed during sync build-plan resolution."));
         require_selected_aur_root_plan_correlation(
             projection.aur_targets(), plan);
         require_executable_build_plan(
@@ -1973,6 +1986,9 @@ void report_system_aur_partial_failure(
                         "AUR"));
                     break;
             }
+            break;
+        case SystemAurUpdateOperationStatus::IncompleteSharedBootstrap:
+            Logger::error(localization::translate_message("The repository system upgrade completed, but some updates required a shared tracking bootstrap."));
             break;
         case SystemAurUpdateOperationStatus::StoppedOnAurCancellation:
             break; // Target summary already carries cancellation; no failure diagnostic.

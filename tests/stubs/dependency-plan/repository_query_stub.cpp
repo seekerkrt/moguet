@@ -47,6 +47,7 @@ std::vector<ProvidedDependency> repository_providers(
                     std::move(package_version)),
                 provided_version});
     };
+    if(dependency_name.starts_with("layer-") || dependency_name.starts_with("sibling-")) return {};
     if(dependency_name == "case8-virtual") {
         return {
             provider("extra", "case8-provider-a", "case8-provider-a-base", "case8-virtual=2", "2.0-1"),
@@ -186,6 +187,10 @@ InstalledExactPackageObservationResult query_installed_exact_package_strict(
                 "installed database query failure"}};
     }
     return InstalledExactPackageAbsent{package_name};
+}
+
+StrictRepositoryPackageQueryResult query_repository_dependency_strict(const std::string& package_name) {
+    return query_repository_package_strict(package_name);
 }
 
 StrictRepositoryProvidersQueryResult query_repository_providers_strict(

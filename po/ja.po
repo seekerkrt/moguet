@@ -11227,3 +11227,38 @@ msgstr "不明な状態ログエラーコードです。"
 #, c++-format
 #~ msgid "Failed to remove {}"
 #~ msgstr "{}を削除できませんでした"
+
+#. TRANSLATORS: The placeholders are a CLI operation, tool name and CLI operation.
+#, c++-format
+msgid "Unsupported foreign update query. Use {} without targets or {} options, or {} alone."
+msgstr "未対応の外部パッケージ更新照会です。{} には対象や {} オプションを付けずに使うか、{} を単独で指定してください。"
+
+#. TRANSLATORS: The placeholders are a tool name and CLI operation.
+#, c++-format
+msgid "No targets or {} options. {} alone checks versions only."
+msgstr "対象や {} オプションは指定できません。{} 単独では版だけを比較します。"
+
+#. TRANSLATORS: Tool name, package and revision range.
+#, c++-format
+msgid "Failed to display the requested {} diff for {} ({}). The checkout was fetched but was not reset."
+msgstr "{} の差分表示に失敗しました。対象は {}（{}）です。取得は完了しましたが、作業ツリーはリセットしていません。"
+
+msgid "not attempted: the shared devel tracking bootstrap did not proceed"
+msgstr "未試行。同じベースの開発版追跡の初期登録が見送られました"
+
+msgid "The repository system upgrade completed, but some updates required a shared tracking bootstrap."
+msgstr "公式リポジトリのシステム更新は完了しましたが、一部の更新には共通の追跡初期登録が必要です。"
+
+#. TRANSLATORS: Dependency name and the literal repository usage setting.
+#, c++-format
+msgid "No repository offering dependency {} permits installation ({})."
+msgstr "依存先 {} を提供するリポジトリのいずれも導入を許可していません（{}）。"
+
+#, c++-format
+msgid "Cannot lock staged checkout {} for {}. The directory was preserved."
+msgstr "一時チェックアウト {}（対象 {}）をロックできません。ディレクトリを保持しました。"
+
+#. TRANSLATORS: AUR and RPC service identities and search context.
+#, c++-format
+msgid "{} {} reported a search error for {}."
+msgstr "{} {} が {} の検索エラーを返しました。"

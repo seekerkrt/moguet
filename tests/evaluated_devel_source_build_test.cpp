@@ -4060,7 +4060,14 @@ done
                 write_file(path, text);
                 fs::permissions(path, fs::perms::owner_all);
             };
-            script(bin / "pacman-conf", "#!/bin/sh\nif [ \"$1\" = --repo-list ]; then printf 'core\\n'; else printf 'RootDir = /\\nDBPath = %s\\n' \"$MOGUET_TEST_PACKAGE_METADATA_DB_PATH\"; fi\n");
+            script(bin / "pacman-conf", R"(#!/bin/sh
+case "$*" in
+    "--repo-list") echo core ;;
+    "--repo core Usage") echo All ;;
+    "--verbose RootDir DBPath") printf 'RootDir = /\nDBPath = %s\n' "$MOGUET_TEST_PACKAGE_METADATA_DB_PATH" ;;
+    *) exit 99 ;;
+esac
+)");
             const std::string system_update_option = ordinary_version_split && mode == "su" ? "-Su" : "-Syu";
             script(bin / "sudo", "#!/bin/sh\ncase \"$*\" in 'pacman " + system_update_option + "'|'pacman " + system_update_option + " --noconfirm') ;; *) exit 99 ;; esac\nprintf '%s\\n' \"$*\" >> \"$MOGUET_TEST_COMMAND_LOG\"\n");
             const bool provider_case = mode.starts_with("provider-") || mode == "before-provider";
@@ -4757,7 +4764,7 @@ done
                 require(filtered.reduced_operation_result.reduction_issues.empty() &&
                             filtered.reduced_operation_result.status != AurUpdateOperationStatus::InconsistentResult,
                         "valid split outcome became a reducer correlation failure");
-                present_filtered_aur_update_execution_result(filtered);
+                if(mode != "split-both-mixed-decline") present_filtered_aur_update_execution_result(filtered);
                 const bool cancelled_split = mode == "split-review-cancel";
                 const bool failed_install = mode == "split-both-nonzero";
                 const bool failed_binding = mode == "split-both-binding-failure";
@@ -4781,6 +4788,35 @@ done
                                 targets.back().status == AurUpdateOperationTargetStatus::NotAttempted &&
                                 acquisition_creations == 0 && build_entries == 0 && execute_calls == 0,
                             "mixed selected group decline erased intent or became success");
+                    require(result.status == SystemAurUpdateOperationStatus::IncompleteSharedBootstrap &&
+                                !result.has_inconsistency() && result.has_partial_completion(),
+                            "shared decline lost repository completion");
+                    for(int fault : {0, 1, 2, 3}) {
+                        auto execution = *filtered.execution;
+                        auto& item = execution.work_item_results[bootstrap_index];
+                        if(fault == 0) item.bootstrap_decision->confirmation.reset();
+                        if(fault == 1) item.bootstrap_skipped_roots.pop_back();
+                        if(fault == 2) item.child_results.back().status = AurUpdateChildExecutionStatus::Installed;
+                        if(fault == 3) item.bootstrap_decision = AurUpdateBootstrapDecision{AurUpdateBootstrapDecisionState::ObservationChanged, std::nullopt};
+                        const auto reduced = reduce_aur_update_operation_result(filtered.preflight, filtered.preparation, DevelRequiresCheckPolicy::SkipIndependentTarget, execution);
+                        require(reduced.status == (fault == 3 ? AurUpdateOperationStatus::IncompleteSharedBootstrap : AurUpdateOperationStatus::InconsistentResult),
+                                "shared bootstrap decision correlation failed");
+                    }
+                    std::optional<SystemAurUpdateOperationResult> checked(std::move(result));
+                    for(int fault = 0; fault < 6; ++fault) {
+                        auto& nested = *checked->aur.operation_result;
+                        auto& items = fault < 3 ? nested.execution->work_item_results : nested.reduced_operation_result.execution_work_items;
+                        auto saved = items;
+                        if(fault % 3 == 0) items.front().bootstrap_decision->confirmation.reset();
+                        if(fault % 3 == 1) items.front().bootstrap_skipped_roots.clear();
+                        if(fault % 3 == 2) items.front().child_results.back().status = AurUpdateChildExecutionStatus::Installed;
+                        checked.emplace(reduce_system_aur_update_result(std::move(*checked)));
+                        require(checked->has_inconsistency(), "system reduction accepted divergent bootstrap snapshots");
+                        auto& restored = *checked->aur.operation_result;
+                        (fault < 3 ? restored.execution->work_item_results : restored.reduced_operation_result.execution_work_items).swap(saved);
+                        checked->aur.status = SystemAurUpdateAurPhaseStatus::IncompleteSharedBootstrap;
+                    }
+                    present_system_aur_update_operation_result(std::move(*checked));
                     std::cout << "S564 split " << mode << " PASS\nS553 production " << case_name << " PASS\n";
                     continue;
                 }

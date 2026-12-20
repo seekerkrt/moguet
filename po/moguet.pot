@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Moguet 2.13.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-20 10:51+0900\n"
+"POT-Creation-Date: 2026-12-20 15:08+0900\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -652,6 +652,11 @@ msgstr ""
 msgid "{} {} response validation failed for {}: field {} contains a control character"
 msgstr ""
 
+#. TRANSLATORS: AUR and RPC service identities and search context.
+#, c++-format
+msgid "{} {} reported a search error for {}."
+msgstr ""
+
 #, c++-format
 msgid "{} {} response validation failed for {}: field {} reported {}"
 msgstr ""
@@ -1188,6 +1193,9 @@ msgstr ""
 #. TRANSLATORS: The placeholder is a package name.
 #, c++-format
 msgid "  required child: {}"
+msgstr ""
+
+msgid "not attempted: the shared devel tracking bootstrap did not proceed"
 msgstr ""
 
 msgid "input validation"
@@ -2671,6 +2679,9 @@ msgstr ""
 msgid "no updates"
 msgstr ""
 
+msgid "incomplete"
+msgstr ""
+
 msgid "completed"
 msgstr ""
 
@@ -2945,9 +2956,6 @@ msgid "skipped"
 msgstr ""
 
 msgid "unsupported"
-msgstr ""
-
-msgid "incomplete"
 msgstr ""
 
 msgid "failed"
@@ -4346,6 +4354,9 @@ msgstr ""
 msgid "Source-build review and build-mode options require at least one selected {} package."
 msgstr ""
 
+msgid "Repository authority changed during sync build-plan resolution."
+msgstr ""
+
 msgid "Prepared package selection contains no install targets."
 msgstr ""
 
@@ -4399,9 +4410,6 @@ msgstr ""
 msgid "{} root correlation failed for package {}."
 msgstr ""
 
-msgid "Repository authority changed during sync build-plan resolution."
-msgstr ""
-
 msgid "Build plan root ownership is inconsistent with source targets."
 msgstr ""
 
@@ -4445,6 +4453,9 @@ msgstr ""
 #. TRANSLATORS: AUR is a runtime project identity.
 #, c++-format
 msgid "The repository system upgrade completed, but the {} update could not start."
+msgstr ""
+
+msgid "The repository system upgrade completed, but some updates required a shared tracking bootstrap."
 msgstr ""
 
 #. TRANSLATORS: AUR is a runtime project identity.
@@ -6235,6 +6246,11 @@ msgstr ""
 msgid "The combined system and {} update request is incompatible."
 msgstr ""
 
+#. TRANSLATORS: The placeholders are a CLI operation, tool name and CLI operation.
+#, c++-format
+msgid "Unsupported foreign update query. Use {} without targets or {} options, or {} alone."
+msgstr ""
+
 #, c++-format
 msgid "Started {} v{}."
 msgstr ""
@@ -6434,6 +6450,11 @@ msgstr ""
 #. TRANSLATORS: The placeholder is the AUR project identity.
 #, c++-format
 msgid "Check {} and foreign-package updates"
+msgstr ""
+
+#. TRANSLATORS: The placeholders are a tool name and CLI operation.
+#, c++-format
+msgid "No targets or {} options. {} alone checks versions only."
 msgstr ""
 
 msgid "OPTIONS"
@@ -7610,6 +7631,11 @@ msgstr ""
 msgid "Repository provider capability metadata is invalid."
 msgstr ""
 
+#. TRANSLATORS: Dependency name and the literal repository usage setting.
+#, c++-format
+msgid "No repository offering dependency {} permits installation ({})."
+msgstr ""
+
 msgid "Repository provider package architecture is unavailable."
 msgstr ""
 
@@ -8331,6 +8357,11 @@ msgstr ""
 msgid "Updates were detected in the existing cache repository. View the {} diff?"
 msgstr ""
 
+#. TRANSLATORS: Tool name, package and revision range.
+#, c++-format
+msgid "Failed to display the requested {} diff for {} ({}). The checkout was fetched but was not reset."
+msgstr ""
+
 msgid "Failed to reset repository."
 msgstr ""
 
@@ -9028,6 +9059,10 @@ msgid "Failed to restore the working directory after a trusted cache operation: 
 msgstr ""
 
 msgid "Unable to prove ownership of a newly staged trusted cache directory; leaving it untouched."
+msgstr ""
+
+#, c++-format
+msgid "Cannot lock staged checkout {} for {}. The directory was preserved."
 msgstr ""
 
 msgid "Clone rollback requires an existing validated directory."

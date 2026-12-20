@@ -63,6 +63,7 @@ struct ParsedCliArguments {
 
 bool is_moguet_global_option(const std::string& arg);
 bool pacman_option_takes_value(const std::string& arg);
+bool pacman_operation_needs_following_value(const std::string& operation);
 // load_user_config()が解決したbuilt-in→userの結果へ、CLIの最終値だけを重ねるpure境界。
 UserConfig compose_user_config(
     UserConfig user_config, const CliOverrides& cli_overrides);

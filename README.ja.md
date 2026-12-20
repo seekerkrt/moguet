@@ -123,6 +123,10 @@ AUR publicationは別の判断として残します。packageは`jpacker` comman
   確認できた場合だけAURへfallbackし、取得失敗targetをdiagnostic付きで除外して独立targetを
   続行します。`revert`は対象ごとのmetadata確認をpreference削除前に行い、失敗targetの
   preferenceを保持し、成功したrepository targetを既存のgrouped reinstallへ渡します。
+- 通常のAUR検索ではHTTP非2xx、明示的なRPCエラー、空本文の候補を除外し、
+  失敗した検索語ごとに標準出力へ警告します。正常な空配列には警告しません。
+  他の語は検索を続け、公式検索の成功または正常なAUR候補があれば終了0です。
+  refresh前の確認でこれらの応答失敗が分かった場合は権限要求前に停止します。
 - AUR RPCの接続期限は10秒、接続時間を含む1要求全体の期限は30秒です。
   低速で受信が続いていても期限を超えると通信に失敗します。更新確認では、
   そのバッチを取得不能として後続のバッチを照会します。複数の要求を送る操作は
@@ -171,6 +175,9 @@ AUR publicationは別の判断として残します。packageは`jpacker` comman
   `repository/package`の1 transactionとして先に実行し、成功した場合だけselected AUR
   rootを既存source-build lifecycleへ渡します。後続AUR failureは完了済みrepository
   transactionをrollbackしません。
+- 選択したproviderから新たな曖昧な依存が見つかると、対話時は候補が揃った要求について
+  追加で質問し、既存の選択も再取得した候補と照合します。取消後は再探索しません。
+  1回の依存解決で再計画は最大32回で、未解決のまま実行することはありません。
 - provider choiceは現在のinvocation内だけで所有します。`deps` / `plan`はselectedと
   ambiguous providerを区別し、selected AUR providerのPackageBaseはfetch / build planへ
   渡し、selected repository providerはofficial `repository/package` dependencyとして
@@ -594,8 +601,10 @@ last-one-winsにせずusage error（exit 1）とします。対象はexact targe
 5つのupdate routeでは`--dry-run`との併用も対応しますが、`-Qua --dry-run`は非対応です。
 対応する`-Qua`はpacman tailや`--` markerを伴わないformで、既存のMoguet `--details`と
 `--noconfirm`は引き続き利用できます。
-明示optionはOFF指定も含め、`--repo` / `--aur`、target-bearing form、`-Qau`等のdelegated
-pacman form、`build`、inspection、source maintenance routeでmutation前に拒否します。
+既定のDBを照会します。対象、DBや設定の変更、追加の修飾子、終端記号は
+DB照会やRPCの前に終了1で拒否します。単独の`-Qau`は追跡設定にかかわらず
+版だけを比較します。`-Qu -a` などの分離形は引き続きpacmanに委譲します。
+明示optionはOFF指定も含め、`--repo` / `--aur`、target-bearing form、`-Qau`、pacmanへの委譲形、`build`、inspection、source maintenance routeでmutation前に拒否します。
 help/versionでも実際のoption指定はconfig読込み・XDG/logging初期化前に拒否します。
 pacman optionの値や`--`後のoperandとして消費される同名tokenは、Moguetのpolicy指定へ
 変えません。config trueだけでは対象外routeへtrackingを追加しません。
@@ -997,6 +1006,9 @@ Moguetが消費し、pacmanやmakepkgへ渡しません。
 数値は拒否します。`--rebuild`と`--cleanbuild`は対応する
 build modeのcompatibility aliasです。conflicting overrideはlast-one-winsにせず、
 external mutation前に失敗します。
+
+既存の公式ソースの差分表示は任意です。表示を希望して失敗した場合は
+reset、ビルド、導入の前に停止します。完了したfetchや先行のシステム更新は残ります。
 
 `review.diff`と`--diff` / `--nodiff`はAUR reviewed-source prompt policyを選びます。
 promptをskipしてもreviewed stateは進みません。`review.pkgbuild`と`--edit` / `--noedit`は

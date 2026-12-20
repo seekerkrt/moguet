@@ -649,6 +649,41 @@ ambiguous-provider|ambiguous-root|ambiguous providers
 cycle|cycle-root|cyclic dependencies
 GUARDS
 
+# #719 Q02: the mock accepts only the declared libalpm operands.
+for pair in '1.01-1 1.1-1' '1.1-1 1.01-1' '0:1.1-1 1.1-1' '1.1-01 1.1-1'; do
+    set -- $pair
+    for scenario in explicit dependency failure reinstall; do
+        setup_case "split-equivalent-$1-$scenario"
+        reason=explicit
+        case $scenario in dependency|reinstall) reason=dependency ;; esac
+        export MOGUET_TEST_CLEANUP_METADATA_STATE_FILE=$package_metadata_state
+        printf 'split-child %s %s split-base x86_64\n' "$1" "$reason" > "$package_metadata_state"
+        export MOGUET_TEST_MAKEPKG_ARTIFACT_IDENTITIES="split-base|split-child|$2
+split-base|split-sibling|4.0-2"
+        export MOGUET_TEST_ALPM_VERCMP_EXPECTED_LHS=$2 MOGUET_TEST_ALPM_VERCMP_EXPECTED_RHS=$1 MOGUET_TEST_ALPM_VERCMP_RESULT=0
+        case $scenario in
+            explicit)
+                run_ok --noedit --nodiff -S --aur --needed split-child
+                assert_contains "split-child $2 (explicit): skipped as needed" "$output_file"
+                assert_command_prefix_count "sudo pacman -U --needed -- " 1 ;;
+            dependency)
+                run_fail --noedit --nodiff -S --aur --needed split-child
+                assert_command_prefix_count "sudo pacman -U " 0 ;;
+            failure)
+                export MOGUET_TEST_SUDO_EXIT_CODE=43
+                run_fail --noedit --nodiff -S --aur --needed split-child
+                assert_command_prefix_count "sudo pacman -U " 1
+                assert_not_contains "(explicit): skipped as needed" "$output_file" ;;
+            reinstall)
+                run_ok --noedit --nodiff -S --aur split-child
+                assert_command_prefix_count "sudo pacman -U --asexplicit " 1
+                assert_contains "split-child $2 (explicit): installed" "$output_file" ;;
+        esac
+        if [ "$scenario" != reinstall ]; then assert_not_contains "(explicit): installed" "$output_file"; fi
+        unset MOGUET_TEST_CLEANUP_METADATA_STATE_FILE MOGUET_TEST_ALPM_VERCMP_EXPECTED_LHS MOGUET_TEST_ALPM_VERCMP_EXPECTED_RHS MOGUET_TEST_ALPM_VERCMP_RESULT
+    done
+done
+
 setup_case split-child-needed-selected-only
 export MOGUET_TEST_MAKEPKG_ARTIFACT_IDENTITIES='split-base|split-child|4.0-2
 split-base|split-sibling|4.0-2

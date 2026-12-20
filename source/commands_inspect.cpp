@@ -107,10 +107,16 @@ std::vector<RepositoryPackageLookup> collect_repository_package_lookups(
     for(const auto& edge : plan.dependency_edges) {
         if(edge.kind == DependencyKind::Repo &&
            edge.resolved_package_name.has_value()) {
+            // A name-only lookup can land in an earlier Sync/Search-only
+            // repository. Keep the selected identity when the order was observed.
+            std::optional<std::string> repository;
+            if(plan.configured_repository_order && edge.resolved_candidate) {
+                if(const auto* exact = std::get_if<RepositoryExactPackage>(&*edge.resolved_candidate))
+                    repository = exact->repository.repository_name;
+            }
             add_repository_package_lookup(
                 lookups, seen_lookups,
-                RepositoryPackageLookup{
-                    edge.resolved_package_name.value(), std::nullopt});
+                RepositoryPackageLookup{*edge.resolved_package_name, std::move(repository)});
             continue;
         }
 

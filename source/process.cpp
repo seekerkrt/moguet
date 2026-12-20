@@ -673,7 +673,7 @@ bool promote_process_descriptor(int& descriptor) noexcept {
     return true;
 }
 
-bool create_bounded_pipe(int descriptors[2]) noexcept {
+bool create_process_pipe(int descriptors[2]) noexcept {
     if(pipe2(descriptors, O_CLOEXEC) == -1) return false;
     if(promote_process_descriptor(descriptors[0]) &&
        promote_process_descriptor(descriptors[1])) {
@@ -901,7 +901,7 @@ BoundedCapturedProcessResult execute_bounded_explicit_process(
     environment_vector.push_back(nullptr);
 
     int output_pipe[2] = {-1, -1};
-    if(!create_bounded_pipe(output_pipe)) {
+    if(!create_process_pipe(output_pipe)) {
         return bounded_launch_failure(
             BoundedProcessLaunchStage::StandardOutputPipe, errno);
     }
@@ -913,7 +913,7 @@ BoundedCapturedProcessResult execute_bounded_explicit_process(
     }
 
     int exec_status_pipe[2] = {-1, -1};
-    if(!create_bounded_pipe(exec_status_pipe)) {
+    if(!create_process_pipe(exec_status_pipe)) {
         return bounded_launch_failure(
             BoundedProcessLaunchStage::ExecStatusPipe, errno);
     }
@@ -1481,8 +1481,10 @@ CapturedCommandResult execute_explicit_process(
        has_embedded_nul(invocation.executable)) {
         return CapturedCommandResult{};
     }
-    if(invocation.executable_fd.has_value() &&
-       fcntl(*invocation.executable_fd, F_GETFD) == -1) {
+    // Reject invalid borrows before allocating descriptors that could alias them.
+    if((invocation.standard_input_fd && fcntl(*invocation.standard_input_fd, F_GETFD) == -1) ||
+       (invocation.working_directory_fd && fcntl(*invocation.working_directory_fd, F_GETFD) == -1) ||
+       (invocation.executable_fd && fcntl(*invocation.executable_fd, F_GETFD) == -1)) {
         return CapturedCommandResult{};
     }
     for(const std::string& argument : invocation.arguments) {
@@ -1524,7 +1526,9 @@ CapturedCommandResult execute_explicit_process(
     environment_vector.push_back(nullptr);
 
     int output_pipe[2] = {-1, -1};
-    if(capture_standard_output && pipe2(output_pipe, O_CLOEXEC) != 0) {
+    // Child stdio binding must never overwrite an endpoint or self-dup
+    // a CLOEXEC writer. Promote both ends even when only stdin is closed.
+    if(capture_standard_output && !create_process_pipe(output_pipe)) {
         return CapturedCommandResult{};
     }
 

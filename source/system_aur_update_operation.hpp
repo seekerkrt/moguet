@@ -230,6 +230,7 @@ enum class SystemAurUpdateOperationStatus {
     InconsistentResult,
     StoppedOnAurCancellation,
     StoppedOnCoordinatedTransition,
+    IncompleteSharedBootstrap,
 };
 
 enum class CrossSourceExecutionPhaseStatus { NotAttempted,
@@ -312,6 +313,7 @@ enum class SystemAurUpdateAurPhaseStatus {
     StoppedAfterCleanupFailure,
     InconsistentResult,
     StoppedOnWorkItemCancellation,
+    IncompleteSharedBootstrap,
 };
 
 enum class SystemAurUpdateNotAttemptedReason {

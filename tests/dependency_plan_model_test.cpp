@@ -23,6 +23,7 @@ std::size_t strict_repo_provider_query_count();
 
 namespace dependency_plan_aur_rpc_stub {
 
+void reveal_sibling();
 void set_case21_exact(bool available);
 void reset_selected_provider_identity_queries();
 
@@ -1972,6 +1973,65 @@ void test_selected_provider_package_identity_conflict_guard() {
         "compatible-provider-alias-root", compatible_aliases);
 }
 
+void test_nested_provider_choices() {
+    for(const std::string route : {"build", "fetch", "preflight", "sync", "cycle", "cancel", "independent", "no-progress"}) {
+        std::size_t prompts = 0;
+        std::size_t cancelled_at = 0;
+        ProviderSelectionCallback select = [&](const std::string& dep, const auto& candidates) -> std::optional<ProviderSelectionSet> {
+            ++prompts;
+            expect(dep == "layer-" + std::to_string(prompts) && candidates.size() == 2, "repeated or wrong provider prompt");
+            if(route == "no-progress" || (route == "cancel" && prompts == 2)) {
+                cancelled_at = dependency_plan_repository_query_stub::strict_repo_provider_query_count();
+                return std::nullopt;
+            }
+            return ProviderSelectionSet::from_candidate_indices(candidates, {prompts == 3 && route != "cycle" ? 1U : 2U});
+        };
+        const auto plan = [&] {
+            if(route == "fetch") return resolve_fetch_plan("nested-app", select);
+            if(route == "preflight") return resolve_build_plan_for_preflight({"nested-app"}, select);
+            if(route == "sync") return resolve_sync_build_plan({"nested-app"}, select, {0}, {});
+            return resolve_build_plan(route == "independent" ? "independent-app" : "nested-app", select);
+        }();
+        if(cancelled_at) {
+            expect(dependency_plan_repository_query_stub::strict_repo_provider_query_count() == cancelled_at &&
+                       prompts == (route == "cancel" ? 2U : 1U) && !plan.ambiguous_providers.empty(),
+                   "continued discovery after cancellation");
+            continue;
+        }
+        expect(prompts == 3 && plan.ambiguous_providers.empty(), "nested choices were not resolved");
+        expect(!plan.cycles.empty() == (route == "cycle"), "nested cycle classification lost");
+        if(route == "cycle") continue;
+        std::size_t selected_edges = 0;
+        for(const auto& edge : plan.dependency_edges) {
+            if(edge.kind != DependencyKind::Provided) continue;
+            ++selected_edges;
+            expect(edge.provider_resolution == ProviderResolutionKind::UserSelected && edge.resolved_provider &&
+                       edge.resolved_provider->package_name == (edge.dependency_spec == "layer-3" ? "left-" : "right-") + edge.dependency_spec,
+                   "nested provider choice was not retained on every edge");
+        }
+        expect(selected_edges == (route == "independent" ? 5U : 3U), "nested edge cardinality changed");
+        require_fetchable_build_plan("nested-app", plan);
+    }
+    for(const std::string blocker : {"case18-cycle-a", "case9-app", "preflight-dependency-failure-root"}) {
+        std::size_t choices = 0;
+        const auto blocked = resolve_build_plan_for_preflight({"nested-app", blocker}, [&](const auto&, const auto& candidates) {
+            ++choices;
+            return std::optional{ProviderSelectionSet::from_candidate_indices(candidates, {2})};
+        });
+        expect(choices == 0 && !blocked.ambiguous_providers.empty() &&
+                   (!blocked.cycles.empty() || !blocked.unresolved.empty() || !blocked.resolution_failures.empty()),
+               "discovery continued past a known blocker");
+    }
+    // A shallow graph can keep exposing fresh siblings independently of depth.
+    std::size_t prompts = 0;
+    auto growing = resolve_build_plan("growing-app", [&](const std::string&, const auto& candidates) {
+        expect(++prompts <= 32, "provider replan limit exceeded");
+        dependency_plan_aur_rpc_stub::reveal_sibling();
+        return std::optional{ProviderSelectionSet::from_candidate_indices(candidates, {1})};
+    });
+    expect(prompts == 32 && growing.ambiguous_providers.size() == 1, "replan bound did not retain the blocker");
+}
+
 void test_selected_aur_provider_revalidation_boundary() {
     for(const std::string route : {"build", "preflight", "fetch"}) {
         std::size_t calls = 0;
@@ -3545,6 +3605,7 @@ int main() {
         run_case(
             "selected provider package identity conflict guard",
             test_selected_provider_package_identity_conflict_guard);
+        run_case("nested provider choices", test_nested_provider_choices);
         run_case(
             "selected AUR provider revalidation boundary",
             test_selected_aur_provider_revalidation_boundary);

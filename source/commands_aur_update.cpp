@@ -26,6 +26,8 @@ std::string operation_status_label(AurUpdateOperationStatus status) {
             return localization::translate_message("no updates");
         case AurUpdateOperationStatus::StoppedOnWorkItemCancellation:
             return localization::translate_message("Cancelled");
+        case AurUpdateOperationStatus::IncompleteSharedBootstrap:
+            return localization::translate_message("incomplete");
         case AurUpdateOperationStatus::Completed:
             return localization::translate_message("completed");
         case AurUpdateOperationStatus::BlockedBeforeExecution:
@@ -316,6 +318,8 @@ std::string target_status_label(
         case AurUpdateOperationTargetStatus::NoChangeCleanupFailed:
             return localization::translate_message("no package change, but cleanup failed");
         case AurUpdateOperationTargetStatus::NotAttempted:
+            if(target.bootstrap_decision && target.bootstrap_decision->state != AurUpdateBootstrapDecisionState::Accepted)
+                return localization::translate_message("not attempted: the shared devel tracking bootstrap did not proceed");
             if(operation_status == AurUpdateOperationStatus::
                                        StoppedOnProviderTransactionFailure) {
                 return localization::translate_message(
@@ -546,7 +550,7 @@ void print_operation_result(
                   << target_status_label(target, result.status)
                   << std::endl;
     }
-    if(result.has_partial_completion() &&
+    if(result.has_partial_completion() && result.status != AurUpdateOperationStatus::IncompleteSharedBootstrap &&
        result.status != AurUpdateOperationStatus::StoppedOnWorkItemCancellation) {
         std::cout << localization::format_translated_message(
                          // TRANSLATORS: AUR is a runtime project identity.

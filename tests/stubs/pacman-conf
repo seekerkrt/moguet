@@ -3,7 +3,7 @@ set -eu
 
 printf 'pacman-conf %s\n' "$*" >> "$MOGUET_TEST_COMMAND_LOG"
 
-if [ "$#" -eq 3 ] && [ "$1" = --repo ] && [ "$3" = Usage ] && [ -n "${MOGUET_TEST_MIXED_CONFLICT:-}" ]; then
+if [ "$#" -eq 3 ] && [ "$1" = --repo ] && [ "$3" = Usage ]; then
     if [ "$2" = archive ]; then echo Sync; else echo All; fi
     exit 0
 fi

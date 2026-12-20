@@ -2677,6 +2677,17 @@ AurUpdateOperationResult reduce_aur_update_operation_result(
         result.status = AurUpdateOperationStatus::InconsistentResult;
     } else if(execution.has_value()) {
         result.status = map_invocation_status(execution->status);
+        // The runner can finish all independent work while a shared decision
+        // leaves ordinary siblings unattempted. Only classify validated snapshots.
+        if(result.status == AurUpdateOperationStatus::Completed && result.has_not_attempted_targets() &&
+           result.preparation_issues.empty() && result.selected_repository_provider_transaction.is_success() &&
+           std::all_of(result.targets.begin(), result.targets.end(), [&](const auto& target) {
+               if(target.status != AurUpdateOperationTargetStatus::NotAttempted)
+                   return is_valid_success_target_snapshot(target, devel_requires_check_policy);
+               return target.bootstrap_decision && target.bootstrap_decision->state != AurUpdateBootstrapDecisionState::Accepted &&
+                      !has_aur_update_bootstrap_intent(target.update) && target.execution_work_item_index &&
+                      !target.bootstrap_skipped_roots.empty() && target.preparation_issues.empty() && !target.execution_failure_kind;
+           })) result.status = AurUpdateOperationStatus::IncompleteSharedBootstrap;
     } else if(has_preflight_blocker || !preparation.issues.empty()) {
         result.status = AurUpdateOperationStatus::BlockedBeforeExecution;
     } else if(!has_executable_target && all_targets_are_skipped) {

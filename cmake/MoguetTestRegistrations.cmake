@@ -473,6 +473,7 @@ foreach(_moguet_repository_query_case IN ITEMS
     present-later-failure
     absent-later-failure
     unrelated-malformed-exact
+    dependency-usage
     provider-capabilities
     provider-partial-failure
     repository-named-aur

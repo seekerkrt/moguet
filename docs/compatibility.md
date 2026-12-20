@@ -215,6 +215,9 @@ ONでは下記の既存P/I/R・GitRevision assessmentを追加する。
 
 明示optionはexact target-less Auto `-Syu` / `-Su`、exact target-less `-Qua`、`upgrade` / `upgrade-aur` /
 `upgrade-all`だけに対応する。5 update routeのdry-runにも対応するが、`-Qua --dry-run`は非対応。
+既定のDBを照会します。対象、DBや設定の変更、追加の修飾子、終端記号は
+DB照会やRPCの前に終了1で拒否します。単独の`-Qau`は追跡設定にかかわらず
+版だけを比較します。`-Qu -a` などの分離形は引き続きpacmanに委譲します。
 同値反復は可、ON/OFF併用はusage error（exit 1）。`--repo` / `--aur`、target-bearing、alternate `-Qau`や
 delegated tail、build/inspection/source maintenanceではOFF指定も含め副作用前に拒否する。
 help/versionの実際のoption occurrenceはconfig/XDG/logging前に拒否するが、pacman option valueや`--`後の
@@ -488,7 +491,7 @@ root search/rankingは#436のownerである。ここで扱うのは選択後のp
 
 ## Planのofficial package size summary
 
-`plan <pkg>...`で表示するofficial repository dependencyのpackage sizeはpresentation metadataであり、BuildPlanのgraph safety、AUR build unitのsize、dependency resolution、provider selection、transactionを変更しない。configured repository orderとread-only sync metadataをauthorityとし、package absence、query failure、malformed metadata、configuration failure、0 bytesを区別する。size metadataが取得できなくても、既存のplan本文を表示できる場合はgraph statusやexit codeを不必要に変えない。
+`plan <pkg>...`で表示するofficial repository dependencyのpackage sizeはpresentation metadataであり、BuildPlanのgraph safety、AUR build unitのsize、dependency resolution、provider selection、transactionを変更しない。全設定順を観測した場合は解決済みのrepoとpackageの組でサイズを照会し、導入対象外の同名packageを合計しない。configured repository orderとread-only sync metadataをauthorityとし、package absence、query failure、malformed metadata、configuration failure、0 bytesを区別する。size metadataが取得できなくても、既存のplan本文を表示できる場合はgraph statusやexit codeを不必要に変えない。
 
 dependency edgeはmetadata trust boundaryで構成したtyped requirement、installed / configured repository / AUR / local / providerのsource-aware candidate、`ConstraintEvaluation`を保持し、production downstreamでraw constraintを再parseしない。`deps`は`Satisfied` / `Unconstrained`を通常表示では件数へ集約し、`Unsatisfied` / `Unknown`をresult / reason付きwarningとして継続する。`plan`は同じ2状態をincompleteとする。`Invalid` / `Conflicting`はread-only plan constructionでもfail-closedとする。`fetch`、build、install、upgrade、local buildは`Unsatisfied` / `Unknown`を含め、成功を証明できないconstraint resultをclone、fetch、source mutation、build、sudo、pacman、transaction開始前に拒否する。preflight successはtransaction successを意味しない。
 
@@ -771,6 +774,10 @@ directory snapshot、strict read、PackageBase fallback read、preference-derive
 
 ## Dependency provider compatibility
 
+選択したproviderから新たな曖昧な依存が見つかると、対話時は候補が揃った要求について
+追加で質問し、既存の選択も再取得した候補と照合します。取消後は再探索しません。
+1回の依存解決で再計画は最大32回で、未解決のまま実行することはありません。
+
 official exact、AUR exact、unique providerを先に扱い、複数providerはambiguousとして扱う。候補identityはsource kind、package、repositoryまたはPackageBase、provided dependency、available constraint metadataを保持する。interactive TTYでは同一sourceの候補について番号1件、ASCII空白・comma区切りの複数番号、inclusive range、`^N` / `^N-M`の除外を受け付ける。provider promptで独立した `a` / `all` はASCIIの大文字小文字を区別せず、未インストールの候補も含め表示中の全候補を `1-N` と同じ順序で選ぶ。includeからexcludeを引き、exclude-onlyは全候補から引く。`all,^2` のように全選択にも除外を適用する。重複を除き候補順に正規化し、invalid lineと空resultは取消にせずatomicに再入力する。defaultは設けない。
 
 non-TTY、`--noconfirm`、cancel、EOFではpromptや自動選択を開始しない。choiceはinvocation-localであり、config / cacheへ保存しない。selected repository providerはexact `repository/package`のofficial dependency、selected AUR providerはPackageBase build unitとして扱う。selectionとstatic preflight前にclone、build、pacman、sudoを開始しない。詳細は[ambiguous provider contract](contracts/ambiguous-provider-selection.md)を参照する。
@@ -854,6 +861,9 @@ pacmanへ直接委譲する経路では、Moguetが明示的に消費しないpa
 ### Moguet固有 option
 
 - `--edit` / `--noedit`: PKGBUILD / detected top-level `.install`のinvocation-local editor prompt policyを選ぶ。upstream reviewed-source acceptanceではない。
+既存の公式ソースの差分表示は任意です。表示を希望して失敗した場合は
+reset、ビルド、導入の前に停止します。完了したfetchや先行のシステム更新は残ります。
+
 - `--diff`: previous reviewed revisionからexact targetまでのreviewed source change、またはinitial / rebaseline full reviewのprompt policyを選ぶ。state advancementには別の手動受諾、または適格なforward updateへのpolicy受諾が必要である。
 - `--nodiff`: reviewed source changeのreview / acceptance導線を省略し、reviewed stateを進めない。
 - `--rebuild`: build-only makepkgの`-f`へ変換する。
@@ -880,10 +890,14 @@ RepoOnly `-Syu --repo`ではcompatible pacman pass-throughの一部としてrepo
 
 ### 値を取るoption
 
-`--arch`、`--assume-installed`、`--cachedir`、`--color`、`--config`、`--dbpath`、`--gpgdir`、`--hookdir`、`--ignore`、`--ignoregroup`、`--logfile`、`--overwrite`、`--print-format`、`--root`、`--sysroot`、および`-b`、`-r`はvalueとの組として扱う。option value待ちのtokenや`--`後のopaque operandをMoguet global optionとして再解釈しない。
+`--arch`、`--assume-installed`、`--cachedir`、`--color`、`--config`、`--dbpath`、`--gpgdir`、`--hookdir`、`--ignore`、`--ignoregroup`、`--logfile`、`--overwrite`、`--print-format`、`--root`、`--sysroot`、および`-b`、`-r`はvalueとの組として扱う。先頭operation内の短縮形にも適用し、値を次の引数から取る場合は生成する`--noconfirm`をその値の後に置く。option value待ちのtokenや`--`後のopaque operandをMoguet global optionとして再解釈しない。
 
 ## Exit code、partial completion、failure
 
+- 通常のAUR検索ではHTTP非2xx、明示的なRPCエラー、空本文の候補を除外し、
+  失敗した検索語ごとに標準出力へ警告します。正常な空配列には警告しません。
+  他の語は検索を続け、公式検索の成功または正常なAUR候補があれば終了0です。
+  refresh前の確認でこれらの応答失敗が分かった場合は権限要求前に停止します。
 - AUR RPCの接続期限は10秒、接続時間を含む1要求全体の期限は30秒。低速でも受信が続いている応答が期限を超えた場合は通信失敗とし、受信途中の本文は使わない。検索語、バッチ、個別確認などで複数回要求する操作は合計30秒を超え得る。端末で応答待ちを中断するには `Ctrl+C` を使う。
 - AUR更新照会で通信に失敗したバッチは全件を取得不能として扱い、後続バッチの照会を続ける。取得不能のパッケージは版比較・更新の対象にしない。正常な全件空の場合だけ個別確認し、その途中で通信に失敗した場合も同じバッチの途中結果を破棄する。正常な部分応答を補う追加照会は行わず、応答の構造・意味の違反では照会を停止する。
 - pacmanへ直接委譲したcommandはpacmanの終了codeを返す。

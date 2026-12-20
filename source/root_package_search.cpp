@@ -342,13 +342,13 @@ RootPackageSearchResult aggregate_root_package_search(
     }
 
     std::optional<std::vector<std::string>> configured_repository_order;
-    if(repository_snapshot.has_value()) {
-        configured_repository_order.emplace(
-            std::move(repository_snapshot->repository_order));
+    std::optional<std::vector<std::string>> searchable_order;
+    if(repository_snapshot) {
+        configured_repository_order = std::move(repository_snapshot->configured_order);
+        searchable_order.emplace(std::move(repository_snapshot->repository_order));
     }
     return RootPackageSearchSnapshot{
-        std::move(aggregated),
-        std::move(configured_repository_order)};
+        std::move(aggregated), std::move(configured_repository_order), std::move(searchable_order)};
 }
 
 } // namespace

@@ -349,6 +349,12 @@ def main():
                 "default-no": "devel tracking bootstrap was declined; rerun when ready to review the source",
                 "advance-before-revalidation": "source/update observation changed before bootstrap; re-check the current state before retrying",
             }
+            if case == "split-both-mixed-decline":
+                if ("The repository system upgrade completed." not in output or "AUR update: incomplete" not in output
+                        or output.count("not attempted: the shared devel tracking bootstrap did not proceed") != 2 or "prior work item stopped" in output
+                        or "result is inconsistent" in output or output.count("bootstrap was declined") != 1):
+                    print(output)
+                    raise SystemExit("shared bootstrap decline lost its ordinary child or completed prefix")
             if case in bootstrap_reasons:
                 reason = bootstrap_reasons[case]
                 if output.count(reason) != 1 or "AUR update: Cancelled" in output or "Error:" in output:

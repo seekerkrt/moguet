@@ -325,6 +325,9 @@ clone、build、install、build order計算は行いません。
 1件以上のpackageについてAUR build-order planとdirect official repository package
 sizeを表示します。
 unknown dependency、未選択のambiguous provider、cycleがあるplanはincompleteです。
+選択したproviderから新たな曖昧な依存が見つかると、対話時は候補が揃った要求について
+追加で質問し、既存の選択も再取得した候補と照合します。取消後は再探索しません。
+1回の依存解決で再計画は最大32回で、未解決のまま実行することはありません。
 unique resolve、user-selected provider、未選択のambiguous providerを区別します。
 size metadataが利用できなくてもplan bodyを省略しません。
 Unsatisfied / Unknownのdependency constraintはplanをincompleteとし、result / reasonを
@@ -587,8 +590,10 @@ assessmentをplan / build preflightへ延期したことを明示します。
 .
 .TP
 .B "-Qua"
-pacmanへforeign-package updateを問い合わせ、AUR update候補になり得るinstalled
-packageも表示します。
+導入済みの外部パッケージについてAURの更新を確認します。
+既定のDBを照会します。対象、DBや設定の変更、追加の修飾子、終端記号は
+DB照会やRPCの前に終了1で拒否します。単独の-Qauは追跡設定にかかわらず
+版だけを比較します。-Qu -a などの分離形は引き続きpacmanに委譲します。
 既定はpackage version比較で、未観測のGit revisionをGit UpToDateと表示しません。
 --develはGit revision assessmentを追加します。tracking ON時にnormal versionが新しくないconventionalなexact AUR devel suffix candidateは、version
 update arrowではなく確認が必要なreason付きで表示します。
@@ -724,6 +729,8 @@ source、artifact、identity、transaction validationは無効化しません。
 .
 .TP
 .B "--diff"
+既存の公式ソースの差分表示は任意です。表示を希望して失敗した場合は
+reset、ビルド、導入の前に停止します。完了したfetchや先行のシステム更新は残ります。
 AUR sourceについて、previous reviewed revisionからexact fetched targetまでの変更を
 reviewするprompt policyを選びます。reviewed stateがない場合、またはold baseline objectが
 利用できない場合は、cache HEADへfallbackせずcurrent tracked file全体をreviewします。
@@ -892,7 +899,7 @@ configによるONも含め、当回のGit revision trackingを無効化します
 .PP
 対象はexact target-less Auto -Syu / -Su、exact target-less -Qua、upgrade、upgrade-aur、upgrade-allです。
 5 update routeでは--dry-runとも併用できますが、-Qua --dry-runは非対応です。--repo / --aur、target-bearing
-form、alternate -Qau等のdelegated pacman form、build、inspection、source maintenance routeはOFF指定も
+form、単独の-Qau、pacmanへの委譲形、build、inspection、source maintenance routeはOFF指定も
 mutation前に拒否します。help/versionの実際のoption occurrenceはconfig/XDG/logging初期化前に拒否します。
 対応する-Quaはpacman tailや-- markerを伴わず、既存Moguet --details / --noconfirmは利用できます。
 pacman option valueや--後のopaque operandは値/operandのままです。config trueだけではscope外へtrackingを追加しません。
@@ -1123,6 +1130,10 @@ authoritativeに確定できなければ、対応するexternal mutation前に�
 でguardを突破しません。
 .
 .PP
+通常のAUR検索ではHTTP非2xx、明示的なRPCエラー、空本文の候補を除外し、
+失敗した検索語ごとに標準出力へ警告します。正常な空配列には警告しません。
+他の語は検索を続け、公式検索の成功または正常なAUR候補があれば終了0です。
+refresh前の確認でこれらの応答失敗が分かった場合は権限要求前に停止します。
 AUR RPCの接続期限は10秒、接続時間を含む1要求全体の期限は30秒です。
 低速で受信が続いていても期限を超えると通信に失敗します。
 更新確認では、そのバッチを取得不能として後続のバッチを照会します。

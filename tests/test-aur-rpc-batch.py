@@ -124,6 +124,13 @@ class TransportTest(unittest.TestCase):
                              reply(["alpha"], status=429), reply(["alpha"], status=503)):
                 with self.subTest(operation=operation, response=response):
                     result = self.request(operation, response)
+                    # #719 supersedes #717 only for ordinary search responses.
+                    # The CLI handles this typed failure per term, or stops before refresh.
+                    if isinstance(response, tuple) and operation == "search-legacy":
+                        self.assertEqual(result.returncode, 1)
+                        self.assertNotIn("alpha", result.stdout)
+                        self.assertIn(f"HTTP status {response[1]}", result.stderr)
+                        continue
                     accepted = response == "resume" or (
                         isinstance(response, tuple) and operation in WARN_ONLY)
                     self.assertEqual(result.returncode, 0 if accepted or operation in WARN_ONLY else 1)

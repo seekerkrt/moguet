@@ -97,15 +97,15 @@ const AurRootPackageIdentity& require_aur_identity(
 void test_source_scope_queries_only_enabled_adapters() {
     stub::reset();
     stub::enqueue_repository_result(RepositoryPackageSearchSnapshot{
-        {"core", "extra"}, {}});
+        {"core", "extra"}, {}, std::vector<std::string>{"core", "disabled", "extra"}});
     const RootPackageSearchSnapshot repository = require_snapshot(
         search_root_package_candidates(
             "repo-query", RootPackageSearchScope::Repository),
         "repository-only search");
     expect(repository.candidates.empty(), "repository-only empty differs");
     expect(
-        repository.repository_order ==
-            std::vector<std::string>{"core", "extra"},
+        repository.repository_order == std::vector<std::string>{"core", "disabled", "extra"} && repository.searchable_order ==
+                                                                                                    std::vector<std::string>{"core", "extra"},
         "repository-only search lost configured repository order");
     expect(
         stub::repository_queries() ==
@@ -436,7 +436,7 @@ void test_interleaved_identities_merge_before_ranking() {
          aur_package("shared", "split", {}, "child")});
 
     const auto& entries = snapshot.candidates;
-    expect(snapshot.repository_order == repository.repository_order &&
+    expect(snapshot.searchable_order == repository.repository_order &&
                entries.size() == SHARED_COUNT + OTHER_COUNT,
            "interleaved aggregation changed repository order or membership");
     expect(require_aur_identity(entries[0], "case variant") ==
@@ -540,7 +540,7 @@ void test_match_quality_large_fixture_and_membership_parity() {
     expect(std::is_permutation(canonical.candidates.begin(), canonical.candidates.end(),
                                ranked.candidates.begin(), ranked.candidates.end()),
            "ranking changed identities, metadata, or membership");
-    expect(ranked.repository_order == canonical.repository_order,
+    expect(ranked.searchable_order == canonical.searchable_order && ranked.repository_order == canonical.repository_order,
            "ranking changed configured repository authority");
     const std::vector<std::string> leading_names{
         "chrome", "chrome", "chrome", "chromedriver", "google-chrome",

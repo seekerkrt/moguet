@@ -46,6 +46,12 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+// Explicit search failures are recoverable per term, but block pre-refresh.
+class AurSearchResponseFailure final : public AurRpcResponseError {
+public:
+    using AurRpcResponseError::AurRpcResponseError;
+};
+
 // libcurl の global init/cleanup を 1 実行の寿命に束ねる RAII guard。
 class CurlGlobal {
 public:

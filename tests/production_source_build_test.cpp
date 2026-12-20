@@ -1233,10 +1233,12 @@ void configure_metadata(const UnitPlan& unit) {
             metadata_stub::set_package_absent();
             return;
         case MetadataMode::ExistingDependency:
+            if(unit.needed) metadata_stub::enqueue_version_comparison(ARTIFACT_VERSION, "0.9-1", 1);
             metadata_stub::set_package_metadata(
                 unit.package_name, "0.9-1", ALPM_PKG_REASON_DEPEND);
             return;
         case MetadataMode::ExistingExplicitDifferentVersion:
+            if(unit.needed) metadata_stub::enqueue_version_comparison(ARTIFACT_VERSION, "0.9-1", 1);
             metadata_stub::set_package_metadata(
                 unit.package_name, "0.9-1", ALPM_PKG_REASON_EXPLICIT);
             return;
@@ -1578,6 +1580,7 @@ void require_scenario_complete(
     std::size_t expected_workspace_count,
     const std::string& context) {
     process_stub::require_process_expectations_consumed();
+    metadata_stub::require_version_comparisons_consumed();
     expect(
         scenario.workspace_paths.size() == expected_workspace_count,
         context + ": workspace count differs");
