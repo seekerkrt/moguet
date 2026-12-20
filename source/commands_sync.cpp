@@ -802,12 +802,18 @@ SyncRelationRoot observe_selected_repository_root(
     const RepositoryRootPackageRouteTarget& target,
     const RootPackageSearchSnapshot& snapshot) {
     const auto& identity = target.identity();
+    // Selection sees only Search+Install repositories. Exact observations
+    // retain the full configured order, including sync-only repositories.
+    const auto search = resolve_pacman_root_search_repository_configuration();
     const auto configuration = resolve_pacman_repository_configuration();
     const auto result = observe_repository_exact_package(configuration, identity.package_name);
     const auto* observation = std::get_if<RepositoryExactPackageObservation>(&result);
     // The first same-name package may be from a different repository.
     if(observation && observation->configured_repository_order == configuration.repository_names &&
-       snapshot.repository_order == configuration.repository_names) {
+       snapshot.repository_order == search.repository_names &&
+       search.database_paths.root_dir == configuration.database_paths.root_dir &&
+       search.database_paths.db_path == configuration.database_paths.db_path &&
+       std::find(search.repository_names.begin(), search.repository_names.end(), identity.repository_name) != search.repository_names.end()) {
         for(const auto& source : observation->source_results) {
             const auto* package = std::get_if<RepositoryExactPackage>(&source);
             if(!package || package->repository.repository_name != identity.repository_name) continue;

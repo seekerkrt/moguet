@@ -2141,6 +2141,15 @@ run_status_pty 1 '1 2\n' --details --dry-run -S --select select-mixed
 assert_contains "Planned-target conflict confirmed" "$output_file"
 assert_no_mutation_events
 
+setup_case mixed-search-usage
+export MOGUET_TEST_MIXED_CONFLICT=unrelated
+export MOGUET_TEST_PACMAN_CONF_REPOSITORY_LIST='core
+archive
+extra'
+printf 'core mixed-repo 1 1\nextra mixed-repo 1 1\n' > "$repository_metadata_state"
+run_status_pty 0 '1 2\n' --details --dry-run -S --select select-mixed
+assert_no_mutation_events
+
 setup_case mixed-selected-missing
 write_repository_package mixed-repo
 run_status_pty 1 '1 2\n' -S --select select-mixed
