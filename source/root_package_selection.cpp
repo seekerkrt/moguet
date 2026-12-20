@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <iostream>
 #include <istream>
+#include <map>
 #include <stdexcept>
 #include <string_view>
 #include <variant>
@@ -203,29 +204,26 @@ RootPackageSelectionExpressionResult parse_root_package_selection(
 
     std::vector<SelectedRootPackageTarget> selected_targets;
     std::vector<SelectedPackageIdentitySet> identities_by_package;
-    for(std::size_t selected_index :
-        std::get<std::vector<std::size_t>>(normalized)) {
+    // Keys borrow from this immutable snapshot only. The vector owns the
+    // identities and preserves display order for conflict diagnostics.
+    std::map<std::string_view, std::size_t> package_indices;
+    const auto& indices = std::get<std::vector<std::size_t>>(normalized);
+    for(std::size_t selected_index : indices) {
         const RootPackageCandidate& candidate =
             snapshot.candidates[selected_index - 1].candidate;
 
-        auto duplicate = std::find_if(
-            selected_targets.begin(), selected_targets.end(),
-            [&candidate](const SelectedRootPackageTarget& target) {
-                return same_root_package_identity(
-                    candidate.identity(), target.identity());
-            });
-        if(duplicate != selected_targets.end()) continue;
-
-        auto package = std::find_if(
-            identities_by_package.begin(), identities_by_package.end(),
-            [&candidate](const SelectedPackageIdentitySet& entry) {
-                return entry.package_name == candidate.package_name();
-            });
-        if(package == identities_by_package.end()) {
+        const auto [position, inserted] = package_indices.try_emplace(
+            candidate.package_name(), identities_by_package.size());
+        if(inserted) {
             identities_by_package.push_back(SelectedPackageIdentitySet{
                 candidate.package_name(), {candidate.identity()}});
         } else {
-            package->identities.push_back(candidate.identity());
+            auto& identities = identities_by_package[position->second].identities;
+            if(std::any_of(identities.begin(), identities.end(),
+                           [&candidate](const RootPackageIdentity& identity) {
+                               return same_root_package_identity(candidate.identity(), identity);
+                           })) continue;
+            identities.push_back(candidate.identity());
         }
         selected_targets.push_back(select_root_package_target(candidate));
     }
