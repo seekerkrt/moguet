@@ -3985,6 +3985,14 @@ msgstr "バイナリを再インストールできませんでした。"
 msgid "Failed to revert one or more packages."
 msgstr "1つ以上のパッケージを元へ戻せませんでした。"
 
+#, c++-format
+msgid "Cannot verify clean paths. Use accessible, non-symlink directories for {}, {} and {}."
+msgstr "クリーンアップ対象を確認できません。{}、{}、{} に、シンボリックリンクを含まずアクセス可能なディレクトリを指定してください。"
+
+#, c++-format
+msgid "Cache overlaps configuration or state. Set {} apart from {} and {} before cleaning."
+msgstr "キャッシュが設定または状態の領域と重なっています。クリーンアップ前に {} を {}、{} から分離してください。"
+
 msgid "Cleaning package caches..."
 msgstr "パッケージキャッシュをクリーンアップしています..."
 

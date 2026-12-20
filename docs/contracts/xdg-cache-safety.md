@@ -20,6 +20,7 @@ cache rootはXDG user cache authorityへ切り替える。legacy cacheを正本�
 - symlinkまたはroot escapeをfollowしない。
 - 通常のfilesystem identity replacementを検出し、fail closedする。
 - rollbackはownershipとidentityを証明できるentryだけを対象にする。
+- cleanでは既定log作成前、cache準備前、pacman実行前、削除直前に、管理cacheが設定・状態の各管理領域と同一または包含関係にないことを確認する。既存部分はdirectoryの同一性、未作成部分はpath componentで比較し、symlinkや検査不能時は停止する。
 - cache cleanupは全targetのpreflightが完了する前に削除を開始しない。mutation-before-preflightを許可しない。
 - legacy cacheを自動的に読み込み、移行、変更、削除しない。
 - Git executionは、危険なparent-process routingまたはconfig environmentを暗黙に継承しない。

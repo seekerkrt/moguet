@@ -1231,6 +1231,8 @@ migrate, or remove either XDG preferences or legacy data.
 | Persistent runtime state, reviewed AUR revisions, and log | `$XDG_STATE_HOME/moguet/` | `~/.local/state/moguet/` |
 | Reproducible cache | `$XDG_CACHE_HOME/moguet/` | `~/.cache/moguet/` |
 
+If the Moguet cache overlaps its configuration or state directory, or a path includes a symlink, clean stops before running pacman. Use separate XDG directories.
+
 The default log is `moguet.log` in the state directory. Cache contents are not
 authoritative and may be regenerated; deleting cache must not delete config or
 persistent state. Directories are created only when a command needs them.

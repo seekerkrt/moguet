@@ -1144,6 +1144,7 @@ recloning. Read-only lookup does not create the store.
 Reproducible repository and build cache.
 The fallback is
 .IR ~/.cache/moguet/ .
+If the Moguet cache overlaps its configuration or state directory, or a path includes a symlink, clean stops before running pacman. Use separate XDG directories.
 Cache is not authoritative state.
 .
 .TP

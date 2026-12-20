@@ -1040,6 +1040,8 @@ XDG preferenceもlegacy dataもcreate、migrate、removeしません。
 | 永続runtime state、reviewed AUR revision、log | `$XDG_STATE_HOME/moguet/` | `~/.local/state/moguet/` |
 | 再生成可能cache | `$XDG_CACHE_HOME/moguet/` | `~/.cache/moguet/` |
 
+clean は、Moguet の cache が設定・状態の管理領域と重なる場合や、経路に symlink がある場合は pacman 実行前に停止します。XDG の各領域には独立したディレクトリを指定してください。
+
 default logはstate directory内の`moguet.log`です。cacheはauthorityではなく再生成可能で、
 cache削除によってconfigやpersistent stateを失ってはいけません。directoryはcommandが
 必要としたときだけ作成し、help / version表示では作成しません。

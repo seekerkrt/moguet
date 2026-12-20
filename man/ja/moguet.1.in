@@ -1024,6 +1024,7 @@ storeを作成しません。
 fallbackは
 .I ~/.cache/moguet/
 です。
+clean は、Moguet の cache が設定・状態の管理領域と重なる場合や、経路に symlink がある場合は pacman 実行前に停止します。XDG の各領域には独立したディレクトリを指定してください。
 cacheはauthoritative stateではありません。
 .
 .TP
