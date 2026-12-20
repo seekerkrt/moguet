@@ -73,16 +73,21 @@ class Rpc(BaseHTTPRequestHandler):
         query = parse_qs(urlsplit(self.path).query)
         names = query.get("arg[]", [])
         self.server.requests.append(names)
-        self.send_response(200)
+        status, body = self.server.replies.pop(0) if self.server.replies else (200, payload(names, "multiinfo") if names else payload(["hit"]))
+        if status is None:
+            self.close_connection = True
+            return
+        self.send_response(status)
         self.end_headers()
-        self.wfile.write(json.dumps(payload(names, "multiinfo") if names else payload(["hit"])).encode())
+        self.wfile.write(body if isinstance(body, bytes) else json.dumps(body).encode())
 
 
-def check(argv, status, delegate=None, requests=(), default="D"):
+def check(argv, status, delegate=None, requests=(), default="D", replies=(), official=37):
     events.write_text("")
     server.requests = []
+    server.replies = list(replies)
     result = subprocess.run([binary, *argv], cwd=root, stdin=subprocess.DEVNULL,
-                            env=dict(env, SIMULATED_DEFAULT=root / default),
+                            env=dict(env, SIMULATED_DEFAULT=root / default, RESULT_PACMAN=str(official), RESULT_SUDO=str(official if replies else 43)),
                             capture_output=True, timeout=10)
     records = [json.loads(line) for line in events.read_text().splitlines()]
     calls = [(r["cmd"], r["args"]) for r in records if r["cmd"] != "pacman-conf"]
@@ -91,6 +96,8 @@ def check(argv, status, delegate=None, requests=(), default="D"):
         argv, result, records, server.requests)
     if not delegate and not requests:
         assert not records and result.stderr, (argv, result, records)
+    assert not server.replies
+    return result
 
 
 binary = Path(sys.argv[1]).resolve()
@@ -132,4 +139,32 @@ with tempfile.TemporaryDirectory() as temp, HTTPServer(("127.0.0.1", 0), Rpc) as
         check(args.split(), 1)
     for args in ("-Q -u -a", "-Qu -a", "--query --upgrades --foreign"):
         check(args.split(), 37, "pacman")
+    hit = (200, payload(["healthy"]))
+    empty = (200, payload([]))
+    failed = payload(["excluded"])
+    result = check(["-Ss", "--aur", "word"], 1, requests=[[]], replies=[empty])
+    assert b"Warning:" not in result.stdout and not result.stderr
+    for response, reason in [
+        ((429, failed), b"429"), ((503, failed), b"503"), ((302, failed), b"302"),
+        ((200, dict(failed, error="unavailable")), b"RPC"),
+        ((200, dict(failed, type="error")), b"RPC"), ((200, b""), b"empty response")
+    ]:
+        for replies in ([response], [hit, response], [response, hit]):
+            result = check(["-Ss", "--aur", *["first", "second"][:len(replies)]],
+                           0 if len(replies) == 2 else 1, requests=[[]] * len(replies), replies=replies)
+            assert (b"healthy" in result.stdout) == (len(replies) == 2)
+            assert b"excluded" not in result.stdout and result.stdout.count(b"Warning:") == 1
+            assert reason in result.stdout and not result.stderr, result
+        result = check(["-Ss", "first"], 0, "pacman", [[]], replies=[response], official=0)
+        assert b"excluded" not in result.stdout and reason in result.stdout
+        result = check(["-Ssy", "first", "second"], 1, requests=[[]], replies=[response])
+        assert reason in result.stderr and b"Warning:" not in result.stdout
+        result = check(["-Ssy", "first"], 0, "sudo", [[], []], replies=[empty, response], official=0)
+        assert b"excluded" not in result.stdout and result.stdout.count(b"Warning:") == 1 and reason in result.stdout
+    for bad in (b"{", {"results": [None]}):
+        result = check(["-Ss", "--aur", "first", "second"], 1, requests=[[]], replies=[(200, bad)])
+        assert result.stderr and b"Warning:" not in result.stdout
+    for args, delegate in [(["-Ss", "--aur", "first", "second"], None), (["-Ssy", "first"], "sudo")]:
+        result = check(args, 0, delegate, [[], []], replies=[(None, None), hit])
+        assert b"healthy" in result.stdout and result.stdout.count(b"Warning:") == 1
     server.shutdown()

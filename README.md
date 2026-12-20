@@ -148,6 +148,11 @@ actual build/install; neither guarantees the safety of upstream code or packages
   and excluded while independent targets continue. `revert` checks repository
   metadata before deleting each preference, preserving failed targets and
   grouping successful repository targets into the existing reinstall.
+- Ordinary AUR searches discard results from non-2xx HTTP responses, explicit
+  RPC errors and empty bodies. A warning goes to standard output for each failed
+  term. An empty results array needs no warning. Other terms continue and a
+  successful repository search or a valid AUR match gives exit status zero.
+  Before a refresh, these response failures stop the operation before elevation.
 - Each AUR RPC request has 10 seconds to connect and 30 seconds in total,
   including connection time. Even a response that keeps arriving slowly can
   time out. An update check marks the affected batch as unavailable and

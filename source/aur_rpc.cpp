@@ -532,8 +532,13 @@ AurPackageInfo parse_aur_rpc_package_info(
 }
 
 std::vector<AurPackageInfo> parse_aur_rpc_package_results(
-    const std::string& response, const std::string& context) {
+    const std::string& response, const std::string& context, bool ordinary_search = false) {
     json parsed = parse_aur_rpc_response(response, context);
+    if(ordinary_search && (parsed.contains("error") || (parsed.contains("type") && parsed.at("type") == "error"))) {
+        throw AurSearchResponseFailure(localization::format_translated_message(
+            // TRANSLATORS: AUR and RPC service identities and search context.
+            "{} {} reported a search error for {}.", "AUR", "RPC", context));
+    }
     const json& results = aur_rpc_results_array(parsed, context);
 
     std::vector<AurPackageInfo> packages;
@@ -783,11 +788,25 @@ std::string get_url_strict(const std::string& url) {
     return read_buffer;
 }
 
-std::string get_url(const std::string& url) {
+std::string get_url(const std::string& url, const std::string& search_context = {}) {
     std::string read_buffer;
     char error_buffer[CURL_ERROR_SIZE] = {};
     CurlHandle handle;
     const CURLcode res = perform_rpc(handle.get(), url, read_buffer, error_buffer, false);
+    if(!search_context.empty()) {
+        long code = 0;
+        curl_easy_getinfo(handle.get(), CURLINFO_RESPONSE_CODE, &code);
+        // Zero without a completed transfer is a transport failure. Never
+        // inspect a partial body or change the separate provides policy.
+        if((res == CURLE_OK || code != 0) && (code < 200 || code >= 300))
+            throw AurSearchResponseFailure(localization::format_translated_message(
+                                               "{} request failed with {} status {}.", "AUR", "HTTP", code) +
+                                           " " + search_context);
+        if(res == CURLE_OK && read_buffer.empty())
+            throw AurSearchResponseFailure(localization::format_translated_message(
+                                               "{} request returned an empty response.", "AUR") +
+                                           " " + search_context);
+    }
     if(res != CURLE_OK) {
         // NOTE: 呼び出し側は空 response を「取得不能/未検出」として扱い、CLI 境界で文脈付きに変換する。
         std::string error = error_buffer[0] ? error_buffer : curl_easy_strerror(res);
@@ -808,10 +827,10 @@ std::vector<AurPackageInfo> AurClient::search(const std::string& query) {
     std::string url = aur_rpc_search_url() + escaped;
     curl_free(escaped);
 
-    std::string response = get_url(url);
+    const auto context = aur_rpc_search_context(query);
+    std::string response = get_url(url, context);
     if(response.empty()) return packages;
-    return parse_aur_rpc_package_results(
-        response, aur_rpc_search_context(query));
+    return parse_aur_rpc_package_results(response, context, true);
 }
 
 std::vector<AurPackageInfo> AurClient::search_strict(

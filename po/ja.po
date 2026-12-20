@@ -11257,3 +11257,8 @@ msgstr "依存先 {} を提供するリポジトリのいずれも導入を許�
 #, c++-format
 msgid "Cannot lock staged checkout {} for {}. The directory was preserved."
 msgstr "一時チェックアウト {}（対象 {}）をロックできません。ディレクトリを保持しました。"
+
+#. TRANSLATORS: AUR and RPC service identities and search context.
+#, c++-format
+msgid "{} {} reported a search error for {}."
+msgstr "{} {} が {} の検索エラーを返しました。"

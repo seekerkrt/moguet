@@ -123,6 +123,10 @@ AUR publicationは別の判断として残します。packageは`jpacker` comman
   確認できた場合だけAURへfallbackし、取得失敗targetをdiagnostic付きで除外して独立targetを
   続行します。`revert`は対象ごとのmetadata確認をpreference削除前に行い、失敗targetの
   preferenceを保持し、成功したrepository targetを既存のgrouped reinstallへ渡します。
+- 通常のAUR検索ではHTTP非2xx、明示的なRPCエラー、空本文の候補を除外し、
+  失敗した検索語ごとに標準出力へ警告します。正常な空配列には警告しません。
+  他の語は検索を続け、公式検索の成功または正常なAUR候補があれば終了0です。
+  refresh前の確認でこれらの応答失敗が分かった場合は権限要求前に停止します。
 - AUR RPCの接続期限は10秒、接続時間を含む1要求全体の期限は30秒です。
   低速で受信が続いていても期限を超えると通信に失敗します。更新確認では、
   そのバッチを取得不能として後続のバッチを照会します。複数の要求を送る操作は

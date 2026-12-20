@@ -107,7 +107,14 @@ bool search_aur(
     for(const auto& pkg_name : keywords) {
         if(pkg_name.empty()) continue;
         if(pkg_name[0] == '-') continue;
-        for(const auto& info : AurClient::search(pkg_name)) {
+        std::vector<AurPackageInfo> matches;
+        try {
+            matches = AurClient::search(pkg_name);
+        } catch(const AurSearchResponseFailure& error) {
+            Logger::warn(error.what());
+            continue;
+        }
+        for(const auto& info : matches) {
             found = true;
             const std::string& name = info.Name;
             // NO_TRANSLATE(Issue #308): "aur/" is the stable repository
