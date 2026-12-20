@@ -401,9 +401,10 @@ install.
 .TP
 .B "add-src <item>..."
 Register one or more source-build preferences from ordered items.
-A package item starts a preference and following
-.I V=K
-items belong to that package until the next package item.
+Each assignment applies to all packages listed so far, in order.
+.B moguet add-src target-a KEY1=value1 target-b KEY2=value2
+appends both assignments to target-a and only KEY2=value2 to target-b.
+Use separate commands for independent settings.
 The v2 configuration file is not a source-preference table.
 The first write creates the managed XDG directories when necessary.
 .

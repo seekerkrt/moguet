@@ -44,6 +44,8 @@ preference filesystem操作はdescriptor基準とし、final symlinkを拒否し
 
 source preferenceのfilesystem操作では`sudo`やshell command constructionを使わない。ただし`revert`後のpacman transactionは別責務であり、必要な`sudo`は維持する。
 
+`add-src` は登録に成功した対象を出現順に保持する。各代入はその時点の全対象へ追記し、同名の反復も保持する。変更はファイルごとの置換単位で、先行する成功分は巻き戻さない。
+
 ### One-off environmentの明示promotion
 
 remote `build <pkg> V=K... --save-preference`は最低1件のexplicit assignmentを要求し、

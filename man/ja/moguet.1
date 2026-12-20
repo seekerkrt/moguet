@@ -360,10 +360,10 @@ Unsatisfied / Unknownのdependency constraintはclone / fetch開始前に停止�
 .
 .TP
 .B "add-src <item>..."
-ordered itemから1件以上のsource-build preferenceを登録します。package itemはpreferenceを
-開始し、後続の
-.I V=K
-itemは次のpackage itemまでそのpackageへ属します。
+ソースビルドの設定を登録します。各代入はそれまでに指定した全パッケージに順番に追記されます。
+.B moguet add-src target-a KEY1=value1 target-b KEY2=value2
+では target-a に両方、target-b に KEY2=value2 だけを追記します。
+設定を分けるにはコマンドを分けてください。
 v2 config fileはsource-preference tableではありません。
 最初のwriteは、必要な場合にmanaged XDG directoryを作成します。
 .

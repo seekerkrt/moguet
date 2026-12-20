@@ -77,7 +77,7 @@ remote / local `build`はprimary operandをexactly oneだけ取り、その後�
 assignmentだけを許すため、extra bare operandを拒否する。`upgrade`、`upgrade-aur`、
 `upgrade-all`、`clean`、`list-src`、`list-patch`はtarget-lessであり、target operandを拒否する。一方、
 `deps`、`plan`、`fetch`と`add-src`、`edit-src`、`del-src`、`revert`は表示どおり
-multi-targetを維持する。`add-src`ではpackage itemが後続assignmentのscopeを開始する。
+multi-targetを維持する。`add-src` の各代入は、それまでに列挙した全対象に順に追記する。対象の追加で範囲をリセットせず、追加前の代入は遡って適用しない。
 
 `--local`はlocal `build`、`--recursive`は`deps`、`--select`はplain `-S`だけが所有する。
 `-S --select`の`--needed`はroute-owned final installationだけへ作用する。Moguet固有routeに

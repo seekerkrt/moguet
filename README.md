@@ -987,6 +987,21 @@ moguet add-src example-package \
   CXXFLAGS="-O3 -pipe"
 ```
 
+Each assignment is appended in order to every package already listed in the same
+command. Adding another package keeps earlier packages in scope. Earlier assignments
+are not copied to the new package. For example:
+
+```sh
+moguet add-src target-a KEY1=value1 target-b KEY2=value2
+```
+
+This appends `KEY1=value1` and `KEY2=value2` to target-a, and only `KEY2=value2` to
+target-b. Use separate commands for independent settings. Quote references such as
+`'REF=$KEY1'` to prevent expansion by your shell. When Moguet reads the file, it
+uses the latest preceding definition in that file. Undefined references expand to
+empty strings. Empty values are saved but omitted from the saved build arguments.
+Earlier writes may remain if a later assignment fails.
+
 Or save the result of inheriting and locally modifying the system values:
 
 ```bash
