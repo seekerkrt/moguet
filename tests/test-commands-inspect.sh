@@ -1772,7 +1772,11 @@ for decision in different same requires-check unsupported unknown; do
         different) assert_contains 'observed-git 2.0-1 [Git revision update available]' "$stdout_file" ;;
         same) assert_not_contains '[Git revision update available]' "$stdout_file" ;;
         unknown) assert_contains 'Devel Git observation failed' "$stderr_file" ;;
-        requires-check) assert_contains 'local authority is unavailable or has changed' "$stdout_file" ;;
+        requires-check)
+            assert_contains 'local authority is unavailable or has changed' "$stdout_file"
+            assert_contains 'build provenance is missing' "$stdout_file"
+            assert_contains 'PackageBase observed-git' "$stdout_file"
+            ;;
         unsupported) assert_contains 'Devel automatic update is unsupported' "$stdout_file" ;;
     esac
     assert_no_foreign_update_mutation
@@ -1850,6 +1854,16 @@ mkdir -p "$locale_root"
 localedef --no-archive -i en_US -f UTF-8 "$locale_root/en_US.UTF-8"
 (
     export LOCPATH=$locale_root LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 LANGUAGE=ja
+    setup_case foreign-authoritative-requires-check-ja
+    export MOGUET_TEST_INSPECTION_SCENARIO=foreign-authoritative-requires-check
+    set_foreign_inventory 'observed-child 2.0-1 explicit'
+    run_ok -Qua --devel
+    assert_contains "PackageBase observed-suite" "$stdout_file"
+    assert_contains "observed-child" "$stdout_file"
+    assert_contains "ビルド来歴がありません" "$stdout_file"
+    assert_not_contains "observed-child 2.0-1 ->" "$stdout_file"
+    assert_no_foreign_update_mutation
+
     setup_case foreign-ordinary-failure-ja
     export MOGUET_TEST_INSPECTION_SCENARIO=foreign-ordinary-failure
     set_foreign_packages_101

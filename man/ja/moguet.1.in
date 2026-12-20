@@ -484,6 +484,9 @@ fallback preferenceも参照せず、preference-derived build environmentはempt
 invalid、unreadable、failureとなるpreference dataのいずれもこのrouteへ影響しません。
 .
 .PP
+追跡を有効にした場合、-Qua の要確認表示と登録済みソースの再構築確認には、PackageBase、対象の子パッケージ、確認が必要な理由が表示されます。
+.
+.PP
 tracking ON時にstatusが
 .B RequiresCheck
 のindependent devel targetはnon-blocking warning付きでskipし、unrelatedなnormal AUR

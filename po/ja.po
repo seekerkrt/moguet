@@ -6017,6 +6017,83 @@ msgstr "標準入力が非対話のため、必須の確認を利用できませ
 msgid "Remote revision observation was cancelled."
 msgstr "リモートのリビジョン確認を取り消しました。"
 
+msgid "only the package suffix suggests a development build"
+msgstr "パッケージ名の接尾辞だけが開発版を示しています"
+
+msgid "no verified build provenance is available"
+msgstr "検証済みのビルド来歴を利用できません"
+
+msgid "the installed artifact changed"
+msgstr "導入済みの成果物が変わりました"
+
+msgid "the recipe has advanced"
+msgstr "レシピが更新されています"
+
+msgid "source metadata is missing"
+msgstr "ソースのメタデータがありません"
+
+msgid "source metadata is malformed"
+msgstr "ソースのメタデータが不正です"
+
+msgid "the source identity changed"
+msgstr "ソースの識別情報が変わりました"
+
+msgid "the transport requires review"
+msgstr "転送方法の確認が必要です"
+
+msgid "the revision selector requires review"
+msgstr "リビジョン指定の確認が必要です"
+
+msgid "multiple sources track moving revisions"
+msgstr "複数のソースが可変リビジョンを追跡しています"
+
+msgid "the architecture-specific source is unresolved"
+msgstr "アーキテクチャ別のソースを解決できません"
+
+msgid "build provenance is missing"
+msgstr "ビルド来歴がありません"
+
+msgid "build provenance is invalid"
+msgstr "ビルド来歴が不正です"
+
+msgid "build provenance is corrupted"
+msgstr "ビルド来歴が破損しています"
+
+msgid "build provenance uses a newer schema"
+msgstr "ビルド来歴が新しいスキーマを使用しています"
+
+msgid "build source evidence is unavailable"
+msgstr "ビルド元の証拠を確認できません"
+
+msgid "remote observation failed"
+msgstr "リモートの観測に失敗しました"
+
+msgid "remote observation timed out"
+msgstr "リモートの観測がタイムアウトしました"
+
+msgid "the remote reference was not found"
+msgstr "リモートの参照が見つかりません"
+
+msgid "the remote response is malformed"
+msgstr "リモートの応答が不正です"
+
+msgid "the remote response is ambiguous"
+msgstr "リモートの応答が曖昧です"
+
+msgid "the version control system is unsupported"
+msgstr "バージョン管理システムが未対応です"
+
+msgid "the source form is unsupported"
+msgstr "ソースの形式が未対応です"
+
+#, c++-format
+msgid "{} {}, child {} ({})"
+msgstr "{} {}、子パッケージ {}（{}）"
+
+#, c++-format
+msgid "{} revision matches the validated installed baseline."
+msgstr "{} リビジョンは検証済みの導入時の記録と一致します。"
+
 msgid "Failed to display the confirmation prompt."
 msgstr "確認の質問を表示できませんでした。"
 

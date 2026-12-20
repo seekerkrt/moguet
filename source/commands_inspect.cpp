@@ -1642,7 +1642,7 @@ int cmd_print_pkgbuild(const PkgbuildExportInvocation& invocation) {
 std::string devel_requires_check_query_message(
     const AurUpdatePlanEntry& entry) {
     if(entry.devel_assessment_origin == AurDevelAssessmentOrigin::CurrentObservation && entry.devel_assessment.requires_check_reason())
-        return localization::format_translated_message("{}: devel update requires check; local authority is unavailable or has changed.", entry.installed_name);
+        return localization::format_translated_message("{}: devel update requires check; local authority is unavailable or has changed.", devel_observation_detail(entry));
     if(!entry.devel_classification.has_value() ||
        entry.devel_assessment.requires_check_reason() == nullptr ||
        *entry.devel_assessment.requires_check_reason() !=
@@ -1729,11 +1729,11 @@ int cmd_query_foreign_updates(PresentationDetail detail, AurUpdateQueryPolicy po
             case AurUpdateEffectiveState::Unknown:
                 Logger::error(localization::format_translated_message(
                     // TRANSLATORS: The placeholders are the literal tool name "Git" and a package name.
-                    "Devel {} observation failed: {}", "Git", entry.installed_name));
+                    "Devel {} observation failed: {}", "Git", devel_observation_detail(entry)));
                 query_result.recoverable_failures.push_back({{entry.installed_name}, "Devel Git observation failed"});
                 break;
             case AurUpdateEffectiveState::Unsupported:
-                Logger::warn(localization::format_translated_message("Devel automatic update is unsupported: {}", entry.installed_name));
+                Logger::warn(localization::format_translated_message("Devel automatic update is unsupported: {}", devel_observation_detail(entry)));
                 break;
             case AurUpdateEffectiveState::Inconsistent:
                 throw std::logic_error(localization::format_translated_message(

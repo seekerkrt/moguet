@@ -236,6 +236,8 @@ source buildの`.SRCINFO`由来の版比較では引き続き外部`vercmp`を�
 
 normal AUR `UpdateAvailable`は両policyでdevel assessmentより優先し、suffix候補やauthoritative baseline不足を理由に取り消さない。tracking ONの`moguet -Qua`は`RequiresCheck`をpackage、PackageBase / child根拠、reason付きで表示し、installed versionからAUR Versionへのupdate arrowへ偽装しない。check-required自体はquery transport failureではないため、それだけならqueryの終了codeは0である。
 
+登録済みAURの更新でも、追跡ON/OFFにかかわらず完全一致する子の不存在・メタデータ取得不能・版比較不能の診断を区別する。追跡で確認が必要になった場合は、再構築の質問にBase・child・理由を添える。
+
 `RequiresCheck`はautomatic update / rebuild candidateへ昇格しない。`upgrade-aur`はcurrent all-target contractに従い、1件でもあればoperation全体をAUR mutation前にblockする。dry-runは同じ状態を`Blocked`とnon-zeroへ投影し、`upgrade-all`はsystem、registered source、fresh foreign inventoryまでの完了済みphaseを保持したままfresh AUR phaseをblockする。non-TTYと`--noconfirm`はmanual rebuild promptやimplicit approvalを追加しない。query、recursive plan、provider selection、conflicts / replaces metadata、preparationを全targetについて確認してからexecutionへ進み、blocking targetが1件でもあればcache作成、git checkout、makepkg、`pacman -U`、sudoを開始しない。
 
 v2.5.0のconservative connectionはupstream VCS revisionをquery / 比較せず、provenanceを保存しない。

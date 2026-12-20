@@ -713,6 +713,8 @@ PackageBase/child evidence, and reason instead of silently treating the
 package as up to date. A normal newer AUR version remained an update candidate
 and kept the existing precedence.
 
+With tracking enabled, `-Qua` check notices and registered source rebuild prompts identify the PackageBase, the child package, and the reason for review.
+
 With tracking enabled, `RequiresCheck` is neither `UpToDate` nor an automatic
 rebuild decision. In ordinary exact target-less `-Syu` / `-Su`, an independent target in this state is
 skipped with a non-blocking warning; unrelated normal AUR updates can continue,

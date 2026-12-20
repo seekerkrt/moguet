@@ -335,8 +335,11 @@ std::map<std::string, AurPackageInfo> foreign_info_many(
         }
     } else if(scenario.starts_with("foreign-authoritative-")) {
         std::map<std::string, AurPackageInfo> result;
-        for(const auto& name : package_names)
-            result.emplace(name, package_info(name));
+        for(const auto& name : package_names) {
+            auto info = package_info(name);
+            if(name == "observed-child") info.PackageBase = "observed-suite";
+            result.emplace(name, std::move(info));
+        }
         return result;
     } else if(scenario == "foreign-classification") {
         const std::vector<std::string> expected = {

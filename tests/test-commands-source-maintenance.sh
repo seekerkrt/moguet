@@ -2644,7 +2644,7 @@ for policy in built-in explicit-off; do
     done
 done
 
-# Normal AUR query failures stay distinct in OFF mode and never enter the
+# Normal AUR query failures stay distinct in both modes and never enter the
 # .SRCINFO/system-baseline fallback or any build/install/publication owner.
 # Match the other CLI localization fixtures: use the current build's catalog
 # and a controlled non-C LC_MESSAGES locale, never an installed host catalog.
@@ -2672,7 +2672,7 @@ for language in en ja; do
                 query_diagnostic='AUR の更新メタデータを取得できません (clean-root)。自動ビルドは行いません。'
                 ;;
         esac
-        for route in upgrade-normal upgrade-all-normal upgrade-all-detailed; do
+        for route in upgrade-normal upgrade-all-normal upgrade-all-detailed upgrade-tracking; do
             setup_upgrade_transition_case "registered-version-query-$language-$query_failure-$route" \
                 1.0-1 1.0-1 enabled https://aur.archlinux.org/clean-root.git
             if [ "$language" = ja ]; then
@@ -2682,7 +2682,9 @@ for language in en ja; do
                 unset LANGUAGE LOCPATH
             fi
             export MOGUET_TEST_REGISTERED_DEVEL_STATE=$query_failure
-            if [ "$route" = upgrade-normal ]; then
+            if [ "$route" = upgrade-tracking ]; then
+                set -- --devel --noedit --nodiff --noconfirm upgrade
+            elif [ "$route" = upgrade-normal ]; then
                 set -- --noedit --nodiff --noconfirm upgrade
             else
                 set -- --noedit --nodiff --noconfirm upgrade-all
@@ -2743,6 +2745,7 @@ for check_answer in explicit-no noninteractive noconfirm; do
     else
         run_upgrade_ok --devel --noedit --nodiff upgrade
     fi
+    assert_contains "build provenance is missing" "$output_file"
     assert_contains "  registered source: Requires check [source=aur, package=clean-root, PackageBase=clean-root]" "$output_file"
     assert_contains "Skipped: explicit rebuild was not accepted; inspect devel source metadata before rebuilding." "$output_file"
     assert_output_before "upgrade summary:" "Attention-required details:" "$output_file"

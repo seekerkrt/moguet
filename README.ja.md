@@ -613,6 +613,8 @@ review、build proof、install safety、対応するprovenance publicationは維
 reason付きの`RequiresCheck`を表示しました。normal AUR versionが新しい場合は既存の
 update candidate authorityを優先しました。
 
+追跡を有効にした場合、`-Qua` の要確認表示と登録済みソースの再構築確認には、PackageBase、対象の子パッケージ、確認が必要な理由が表示されます。
+
 tracking ON時の`RequiresCheck`は`UpToDate`でもautomatic rebuild decisionでもありません。通常のexact
 target-less `-Syu` / `-Su`では、independentなtargetだけをnon-blocking warning付きでskipし、
 unrelatedなnormal AUR updateを継続してaggregate successを許します。update statusは

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Moguet 2.13.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-20 10:31+0900\n"
+"POT-Creation-Date: 2026-12-20 10:51+0900\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2295,6 +2295,83 @@ msgstr ""
 msgid "{} update operation could not be reduced to a known status."
 msgstr ""
 
+msgid "only the package suffix suggests a development build"
+msgstr ""
+
+msgid "no verified build provenance is available"
+msgstr ""
+
+msgid "the installed artifact changed"
+msgstr ""
+
+msgid "the recipe has advanced"
+msgstr ""
+
+msgid "source metadata is missing"
+msgstr ""
+
+msgid "source metadata is malformed"
+msgstr ""
+
+msgid "the source identity changed"
+msgstr ""
+
+msgid "the transport requires review"
+msgstr ""
+
+msgid "the revision selector requires review"
+msgstr ""
+
+msgid "multiple sources track moving revisions"
+msgstr ""
+
+msgid "the architecture-specific source is unresolved"
+msgstr ""
+
+msgid "build provenance is missing"
+msgstr ""
+
+msgid "build provenance is invalid"
+msgstr ""
+
+msgid "build provenance is corrupted"
+msgstr ""
+
+msgid "build provenance uses a newer schema"
+msgstr ""
+
+msgid "build source evidence is unavailable"
+msgstr ""
+
+msgid "remote observation failed"
+msgstr ""
+
+msgid "remote observation timed out"
+msgstr ""
+
+msgid "the remote reference was not found"
+msgstr ""
+
+msgid "the remote response is malformed"
+msgstr ""
+
+msgid "the remote response is ambiguous"
+msgstr ""
+
+msgid "the version control system is unsupported"
+msgstr ""
+
+msgid "the source form is unsupported"
+msgstr ""
+
+msgid "Devel check-required update entry is inconsistent."
+msgstr ""
+
+#. TRANSLATORS: The placeholders are the literal PackageBase field, base, installed child and reason.
+#, c++-format
+msgid "{} {}, child {} ({})"
+msgstr ""
+
 #. TRANSLATORS: AUR is a runtime project identity.
 #, c++-format
 msgid "Unknown {} version relation."
@@ -3390,9 +3467,6 @@ msgstr ""
 
 #, c++-format
 msgid "{}: devel update requires check; local authority is unavailable or has changed."
-msgstr ""
-
-msgid "Devel check-required update entry is inconsistent."
 msgstr ""
 
 #. TRANSLATORS: The placeholders are an installed package,
@@ -8349,6 +8423,10 @@ msgstr ""
 #. TRANSLATORS: The placeholders are the AUR project identity and exact child package name.
 #, c++-format
 msgid "{} update metadata is unavailable for {}; no automatic build."
+msgstr ""
+
+#, c++-format
+msgid "{} revision matches the validated installed baseline."
 msgstr ""
 
 #, c++-format
