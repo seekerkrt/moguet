@@ -487,6 +487,11 @@ void test_closed_standard_descriptors(const fs::path& executable_path) {
             invocation.executable += "/absent";
             if(capture_explicit_process_output_raw(invocation).exit_code != 127) _exit(16);
             if(fcntl(input[0], F_GETFD) != FD_CLOEXEC || fcntl(cwd, F_GETFD) != FD_CLOEXEC) _exit(17);
+            invocation.executable = executable_path.string();
+#ifdef MOGUET_ENABLE_PROCESS_TEST_HOOKS
+            // A 127 from exec/loader failure alone cannot prove that fork was avoided.
+            set_explicit_process_post_wait_hook_for_test([] { _exit(22); });
+#endif
             // Even when two stdio slots are free, promotion above stderr must fail cleanly.
             const rlimit limit{3, 3};
             if(setrlimit(RLIMIT_NOFILE, &limit) != 0) _exit(18);
