@@ -336,7 +336,7 @@ std::string target_status_label(
                AurUpdateOperationStatus::BlockedBeforeExecution) {
                 return localization::translate_message("not attempted: operation blocked before execution");
             }
-            if(target.bootstrap_decision) return localization::translate_message("not attempted");
+            if(target.bootstrap_decision || result.execution_phase == AurUpdateInvocationExecutionPhase::BootstrapDecisions) return localization::translate_message("not attempted");
             if(target.execution_failure_kind ==
                AurUpdateWorkItemFailureKind::PriorWorkItemStopped) {
                 return localization::translate_message("not attempted: prior work item stopped");

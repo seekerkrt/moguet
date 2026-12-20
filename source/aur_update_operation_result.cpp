@@ -1459,6 +1459,7 @@ AurUpdateOperationResult reduce_aur_update_operation_result(
     result.preparation_warnings = preparation.warnings;
     if(execution.has_value()) {
         result.execution_status = execution->status;
+        result.execution_phase = execution->phase;
         result.review_policy_diagnostic = execution->review_policy_diagnostic;
         result.execution_work_items = execution->work_item_results;
         result.selected_repository_provider_transaction =

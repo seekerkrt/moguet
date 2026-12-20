@@ -659,7 +659,7 @@ std::string child_outcome_label(
 
 std::string child_summary_line(
     const AurUpdateWorkItemExecutionResult& work_item,
-    const AurUpdateChildExecutionResult& child, bool shared_not_attempted, bool provider_stopped) {
+    const AurUpdateChildExecutionResult& child, bool shared_not_attempted, bool stopped_before_dispatch) {
     if(child.selected_artifact.has_value()) {
         return localization::format_translated_message(
                    // TRANSLATORS: Package names and version are runtime data.
@@ -672,7 +672,7 @@ std::string child_summary_line(
     }
     const auto outcome = [&] {
         if(shared_not_attempted) return localization::translate_message("not attempted: the shared devel tracking bootstrap did not proceed");
-        if(provider_stopped && child.status == AurUpdateChildExecutionStatus::NotAttempted) return localization::translate_message("not attempted");
+        if(stopped_before_dispatch && work_item.status == AurUpdateWorkItemExecutionStatus::NotAttempted && child.status == AurUpdateChildExecutionStatus::NotAttempted) return localization::translate_message("not attempted");
         return child_outcome_label(work_item, child.status);
     };
     return localization::format_translated_message(
@@ -801,8 +801,10 @@ void append_work_item_presentation(
                                                          target.update.installed_name == child.required_package_name && target.bootstrap_decision == work_item.bootstrap_decision &&
                                                          skipped_shared_bootstrap(target);
                                               });
+            const bool stopped_before_dispatch = !result.selected_repository_provider_transaction.is_success() ||
+                                                 (result.execution_phase && *result.execution_phase != AurUpdateInvocationExecutionPhase::WorkItems);
             presentation.summary_lines.push_back(
-                child_summary_line(work_item, child, shared_not_attempted, !result.selected_repository_provider_transaction.is_success()));
+                child_summary_line(work_item, child, shared_not_attempted, stopped_before_dispatch));
         }
         for(const ArtifactPackageIdentity& identity :
             work_item.unselected_artifacts) {

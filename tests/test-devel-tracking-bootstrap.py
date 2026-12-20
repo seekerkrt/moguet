@@ -356,6 +356,13 @@ def main():
                 "default-no": "devel tracking bootstrap was declined; rerun when ready to review the source",
                 "advance-before-revalidation": "source/update observation changed before bootstrap; re-check the current state before retrying",
             }
+            if policy_case in ("multi-decision-cancel", "multi-cancel"):
+                if (f"{PACKAGE}: Cancelled" not in output or
+                        not any(f"required child: {PACKAGE} (" in line and line.endswith("): Cancelled")
+                                for line in output.splitlines())):
+                    raise SystemExit(f"cancelled child lost its own status: {output}")
+                if "prior work item stopped" in output:
+                    raise SystemExit(f"bootstrap questions were still in progress: {output}")
             if policy_case == "multi-decision-cancel":
                 if ("the shared devel tracking bootstrap did not proceed" in output or
                         "bootstrap-a-git: not attempted\n" not in output or

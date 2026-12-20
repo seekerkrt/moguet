@@ -142,6 +142,7 @@ struct AurUpdateOperationResult {
     // attributionが壊れてtargetへ射影できない場合も、runnerが返した既知の
     // partial outcome自体はoperation-level snapshotとして失わない。
     std::optional<AurUpdateInvocationExecutionStatus> execution_status;
+    std::optional<AurUpdateInvocationExecutionPhase> execution_phase = std::nullopt;
     std::vector<AurUpdateWorkItemExecutionResult> execution_work_items;
     std::optional<std::string> review_policy_diagnostic = std::nullopt;
     SelectedRepositoryProviderTransactionResult
