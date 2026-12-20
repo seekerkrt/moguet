@@ -738,6 +738,16 @@ history divergence、rebaseline/rebind、authoritative develの全経路は手�
 policy由来recordに出会った場合は、full reviewを再表示します。provider/root選択、editor、build mode、
 patchとmetadata、upstream application source、submodule closure、install、removalは各々の確認に従います。
 
+通常の AUR レシピの手動確認で n を選ぶと、受諾履歴は更新されません。
+自動受諾が有効な初回でも、ビルドと導入に進む場合があります。
+処理を止めるには q、quit、cancel のいずれかを入力してください。対話中の EOF も取消です。
+公式パッケージの更新など、すでに完了した処理は取り消されません。
+
+Git 追跡の初期登録を開始するか尋ねられたとき [y/N] に n を選ぶと、その PackageBase の
+初期登録を見送ります。独立した更新は続行できます。同じベースに通常更新の対象もある場合、
+その更新は未試行となり、終了値は非 0 です。開始後の必須レビュー [y/n] で n を選ぶと、
+ビルドせずに後続の処理も停止します。
+
 対象はremote `build`、対応するtarget付き`-S` install（Auto・`--aur`・`--select`）、
 登録済みAUR sourceの`upgrade`、`upgrade-aur`、`upgrade-all`、targetなしのexact Auto `-Su` / `-Syu`です。
 対応するcleanup経路を含め、AUR rootと既存のsource planが生成したcanonical AUR依存には各々のreviewが必要です。

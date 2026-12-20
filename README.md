@@ -916,6 +916,16 @@ existing compatibility build behavior, but they do not advance reviewed
 state. Cancellation, EOF, input failure, an unsupported review, and unsafe or
 future state stop without advancing it.
 
+At an ordinary manual AUR recipe prompt, n leaves the review record unchanged.
+The build and installation may still proceed, even on the first review with automatic
+acceptance enabled. Enter q, quit or cancel to stop. Interactive EOF also cancels.
+Completed work, including a repository upgrade, is retained.
+
+At the initial Git tracking prompt [y/N], n skips setup for that PackageBase.
+Independent updates can continue. An ordinary update sharing that base remains
+unattempted and the command exits nonzero. After you agree to start, n at the
+required full review [y/n] stops the build and subsequent work.
+
 An accepted build is checked out at the exact target commit; mutable checkout
 HEAD, branches, and remote refs are not build authority. Publication uses a
 compare-and-swap guard so a concurrent review is not overwritten, and a later

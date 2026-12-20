@@ -615,6 +615,16 @@ review表示とacceptanceは別eventである。手動受諾ではdefaultなし�
 `yes`だけがstate advancementを許可する。対応する通常のforward updateでは、明示的に選択したpolicyでも
 受諾できる。全reviewと対象・由来の通知をそれぞれflushした後、入力を読まずにreceiptを発行する。
 初回/full、divergence、rebaseline/rebind、authoritative develは手動必須である。policy受諾は人間による明示reviewを証明しない。
+通常の AUR レシピの手動確認で n を選ぶと、受諾履歴は更新されません。
+自動受諾が有効な初回でも、ビルドと導入に進む場合があります。
+処理を止めるには q、quit、cancel のいずれかを入力してください。対話中の EOF も取消です。
+公式パッケージの更新など、すでに完了した処理は取り消されません。
+
+Git 追跡の初期登録を開始するか尋ねられたとき [y/N] に n を選ぶと、その PackageBase の
+初期登録を見送ります。独立した更新は続行できます。同じベースに通常更新の対象もある場合、
+その更新は未試行となり、終了値は非 0 です。開始後の必須レビュー [y/n] で n を選ぶと、
+ビルドせずに後続の処理も停止します。
+
 policyがOFFなら、`--nodiff`、review decline、safe default No、
 `--noconfirm`、non-TTYはreviewed authorityを作らず、compatibility buildを継続し得る場合もstateを
 進めない。q-family、EOF、input failure、materialization / presentation failure、manual inspection
