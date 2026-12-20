@@ -42,6 +42,41 @@ bool filtered_result_has_inconsistency(
                AurUpdateOperationStatus::InconsistentResult;
 }
 
+// A completed runner is compatible with unfinished ordinary siblings only
+// while its decision, root set and child outcomes still match the projection.
+bool shared_bootstrap_matches_execution(const FilteredAurUpdateExecutionResult& filtered) noexcept {
+    const auto& reduced = filtered.reduced_operation_result;
+    if(!filtered.execution || filtered.execution->status != AurUpdateInvocationExecutionStatus::Completed ||
+       reduced.execution_status != filtered.execution->status ||
+       reduced.execution_work_items.size() != filtered.execution->work_item_results.size()) return false;
+    for(std::size_t i = 0; i < reduced.execution_work_items.size(); ++i) {
+        const auto& work = filtered.execution->work_item_results[i];
+        const auto& projected = reduced.execution_work_items[i];
+        if(work.status != projected.status || work.bootstrap_decision != projected.bootstrap_decision) return false;
+        if(work.status != AurUpdateWorkItemExecutionStatus::BootstrapSkipped) continue;
+        if(work.work_item_index != projected.work_item_index || work.package_base != projected.package_base ||
+           work.bootstrap_skipped_roots.empty() || work.bootstrap_skipped_roots != work.affected_update_plan_indices ||
+           work.bootstrap_skipped_roots != projected.bootstrap_skipped_roots || work.affected_update_plan_indices != projected.affected_update_plan_indices ||
+           work.affected_roots != projected.affected_roots || work.child_results.size() != projected.child_results.size()) return false;
+        for(std::size_t j = 0; j < work.child_results.size(); ++j) {
+            const auto& child = work.child_results[j];
+            const auto& copy = projected.child_results[j];
+            if(child.status != AurUpdateChildExecutionStatus::BootstrapSkipped || child.status != copy.status ||
+               child.selected_artifact || copy.selected_artifact || child.required_package_name != copy.required_package_name ||
+               child.affected_roots != copy.affected_roots || child.affected_update_plan_indices != copy.affected_update_plan_indices) return false;
+        }
+    }
+    for(const auto& target : reduced.targets) {
+        if(target.status != AurUpdateOperationTargetStatus::NotAttempted) continue;
+        if(!target.execution_work_item_index || *target.execution_work_item_index >= reduced.execution_work_items.size()) return false;
+        const auto& work = reduced.execution_work_items[*target.execution_work_item_index];
+        if(work.status != AurUpdateWorkItemExecutionStatus::BootstrapSkipped || !target.bootstrap_decision ||
+           target.bootstrap_decision != work.bootstrap_decision || target.bootstrap_skipped_roots != work.bootstrap_skipped_roots ||
+           std::find(work.bootstrap_skipped_roots.begin(), work.bootstrap_skipped_roots.end(), target.update_plan_index) == work.bootstrap_skipped_roots.end()) return false;
+    }
+    return true;
+}
+
 SystemAurUpdateAurPhaseStatus projected_aur_phase_status(
     const FilteredAurUpdateExecutionResult& filtered) noexcept {
     if(filtered.has_query_failure()) {
@@ -595,7 +630,7 @@ SystemAurUpdateOperationResult reduce_system_aur_update_result(
             result.stopped_phase = SystemAurUpdateOperationPhase::None;
             return result;
         case AurUpdateOperationStatus::IncompleteSharedBootstrap:
-            if(!filtered.execution || filtered.execution->status != AurUpdateInvocationExecutionStatus::Completed ||
+            if(!shared_bootstrap_matches_execution(filtered) ||
                filtered.has_planning_issue() || !filtered.has_not_attempted_targets() || filtered.has_cleanup_failure())
                 return inconsistent_result(std::move(result), SystemAurUpdateOperationPhase::Reduction);
             result.aur.status = projected_aur_status;

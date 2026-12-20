@@ -4795,7 +4795,21 @@ done
                         require(reduced.status == (fault == 3 ? AurUpdateOperationStatus::IncompleteSharedBootstrap : AurUpdateOperationStatus::InconsistentResult),
                                 "shared bootstrap decision correlation failed");
                     }
-                    present_system_aur_update_operation_result(std::move(result));
+                    std::optional<SystemAurUpdateOperationResult> checked(std::move(result));
+                    for(int fault = 0; fault < 6; ++fault) {
+                        auto& nested = *checked->aur.operation_result;
+                        auto& items = fault < 3 ? nested.execution->work_item_results : nested.reduced_operation_result.execution_work_items;
+                        auto saved = items;
+                        if(fault % 3 == 0) items.front().bootstrap_decision->confirmation.reset();
+                        if(fault % 3 == 1) items.front().bootstrap_skipped_roots.clear();
+                        if(fault % 3 == 2) items.front().child_results.back().status = AurUpdateChildExecutionStatus::Installed;
+                        checked.emplace(reduce_system_aur_update_result(std::move(*checked)));
+                        require(checked->has_inconsistency(), "system reduction accepted divergent bootstrap snapshots");
+                        auto& restored = *checked->aur.operation_result;
+                        (fault < 3 ? restored.execution->work_item_results : restored.reduced_operation_result.execution_work_items).swap(saved);
+                        checked->aur.status = SystemAurUpdateAurPhaseStatus::IncompleteSharedBootstrap;
+                    }
+                    present_system_aur_update_operation_result(std::move(*checked));
                     std::cout << "S564 split " << mode << " PASS\nS553 production " << case_name << " PASS\n";
                     continue;
                 }
