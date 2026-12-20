@@ -4060,7 +4060,14 @@ done
                 write_file(path, text);
                 fs::permissions(path, fs::perms::owner_all);
             };
-            script(bin / "pacman-conf", "#!/bin/sh\nif [ \"$1\" = --repo-list ]; then printf 'core\\n'; else printf 'RootDir = /\\nDBPath = %s\\n' \"$MOGUET_TEST_PACKAGE_METADATA_DB_PATH\"; fi\n");
+            script(bin / "pacman-conf", R"(#!/bin/sh
+case "$*" in
+    "--repo-list") echo core ;;
+    "--repo core Usage") echo All ;;
+    "--verbose RootDir DBPath") printf 'RootDir = /\nDBPath = %s\n' "$MOGUET_TEST_PACKAGE_METADATA_DB_PATH" ;;
+    *) exit 99 ;;
+esac
+)");
             const std::string system_update_option = ordinary_version_split && mode == "su" ? "-Su" : "-Syu";
             script(bin / "sudo", "#!/bin/sh\ncase \"$*\" in 'pacman " + system_update_option + "'|'pacman " + system_update_option + " --noconfirm') ;; *) exit 99 ;; esac\nprintf '%s\\n' \"$*\" >> \"$MOGUET_TEST_COMMAND_LOG\"\n");
             const bool provider_case = mode.starts_with("provider-") || mode == "before-provider";
