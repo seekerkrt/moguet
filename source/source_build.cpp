@@ -1418,13 +1418,23 @@ std::optional<std::string> read_srcinfo_version(const fs::path& pkg_dir) {
     std::string line;
     while(std::getline(file, line)) {
         std::string trimmed = trim(line);
-        if(trimmed.starts_with("pkgver =")) {
-            pkgver = trim(trimmed.substr(trimmed.find('=') + 1));
-        } else if(trimmed.starts_with("pkgrel =")) {
-            pkgrel = trim(trimmed.substr(trimmed.find('=') + 1));
-        } else if(trimmed.starts_with("epoch =")) {
+        const auto separator = trimmed.find('=');
+        if(separator == std::string::npos) continue;
+        const auto key = trim(trimmed.substr(0, separator));
+        if(key != "pkgver" && key != "pkgrel" && key != "epoch") continue;
+        // A malformed duplicate cannot hide behind noncanonical spacing.
+        if(!trimmed.starts_with(key + " =")) return std::nullopt;
+        if(key == "pkgver") {
+            if(!pkgver.empty()) return std::nullopt;
+            pkgver = trim(trimmed.substr(separator + 1));
+            if(pkgver.empty()) return std::nullopt;
+        } else if(key == "pkgrel") {
+            if(!pkgrel.empty()) return std::nullopt;
+            pkgrel = trim(trimmed.substr(separator + 1));
+            if(pkgrel.empty()) return std::nullopt;
+        } else if(key == "epoch") {
             if(!epoch.empty()) return std::nullopt;
-            epoch = trim(trimmed.substr(trimmed.find('=') + 1));
+            epoch = trim(trimmed.substr(separator + 1));
             if(epoch.empty() ||
                epoch.find_first_not_of("0123456789") != std::string::npos) {
                 return std::nullopt;

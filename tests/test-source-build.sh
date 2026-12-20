@@ -948,6 +948,30 @@ for invalid_epoch in '' -1 1a 1.2 '1 2' '1;false'; do
     assert_command_prefix_absent "makepkg "
 done
 
+for field in pkgver pkgrel epoch; do
+    for values in '1 2' '2 1' '1 1'; do
+        setup_case "duplicate-$field-${values% *}-${values#* }"
+        prepare_upgrade_case
+        write_srcinfo 1 1 1
+        sed -i "/$field =/d" "$checkout_dir/.SRCINFO"
+        printf '%s = %s\n%s = %s\n' "$field" "${values% *}" "$field" "${values#* }" >> "$checkout_dir/.SRCINFO"
+        export MOGUET_TEST_VERCMP_OUTPUT=0
+        run_upgrade_ok --noedit --nodiff --noconfirm upgrade
+        assert_contains "Skipping clean-root: update status is unknown" "$output_file"
+        assert_command_prefix_absent "vercmp "
+        assert_command_prefix_absent "makepkg "
+    done
+done
+
+setup_case update-split-version
+prepare_upgrade_case
+write_srcinfo 1.0 1
+printf 'pkgname = clean-root\npkgname = clean-utils\n' >> "$checkout_dir/.SRCINFO"
+export MOGUET_TEST_VERCMP_OUTPUT=0
+run_upgrade_ok --noedit --nodiff --noconfirm upgrade
+assert_command "vercmp 1.0-1 1.0-1"
+assert_command_prefix_absent "makepkg "
+
 setup_case update-duplicate-epoch
 prepare_upgrade_case
 write_srcinfo 2.0 1 1
