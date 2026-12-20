@@ -480,6 +480,8 @@ raw stdout bytesをresultやdiagnosticへ保持しない。
 | `MalformedOutput` | accepted grammarを満たさない非ambiguous transcript |
 | `AmbiguousOutput` | duplicate expected OIDまたはexpected + extra OID record |
 
+親が取消signalを受けた場合は、子の終了結果にかかわらず `GitObservationCancelled` でsignalと機械的結果を保持して観測列を中断する。正常な出力も採用せず、後続metadata照会に進まない。
+
 `TransportFailure` armは存在しない。Git exit statusとstderr wordingだけからTLS、DNS、authentication、
 protocol denial、remote failure、Git internal / usage failureをlosslessに区別できないためである。
 `GitExitFailure`をroot-cause transport証明として表示せず、stderr textをcontrol-flow authorityにしない。

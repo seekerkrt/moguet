@@ -32,6 +32,7 @@ source/dependency_spec.cpp
 source/diagnostic_projection.cpp
 source/dry_run.cpp
 source/filtered_aur_update_operation.cpp
+source/git_remote_revision_observer.cpp
 source/interactive_confirmation.cpp
 source/local_source_build_dependency_preparation.cpp
 source/local_source_install.cpp

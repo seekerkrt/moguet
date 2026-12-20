@@ -6014,6 +6014,9 @@ msgstr "{} が指定されているため、必須の確認を利用できませ
 msgid "The required confirmation is unavailable because standard input is non-interactive. Any earlier completed phases remain unchanged."
 msgstr "標準入力が非対話のため、必須の確認を利用できません。これより前に完了した処理は変更されません。"
 
+msgid "Remote revision observation was cancelled."
+msgstr "リモートのリビジョン確認を取り消しました。"
+
 msgid "Failed to read the interactive confirmation input."
 msgstr "対話確認の入力を読み取れませんでした。"
 

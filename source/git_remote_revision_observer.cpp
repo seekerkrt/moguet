@@ -1,4 +1,5 @@
 #include "git_remote_revision_observer.hpp"
+#include "localization.hpp"
 
 #include "process.hpp"
 #include "trusted_git_process_policy.hpp"
@@ -481,6 +482,7 @@ GitRemoteRevisionProcessFailure observer_process_failure(
 GitRemoteRevisionObservationResult classify_observer_process_result(
     const ValidatedGitRemoteRevisionRequest& request,
     const BoundedCapturedProcessResult& process_result) {
+    if(process_result.cancellation_signal) throw GitObservationCancelled(process_result);
     if(const auto* exited =
            std::get_if<BoundedProcessExited>(&process_result.outcome)) {
         return parse_git_remote_revision_observation(
@@ -575,6 +577,11 @@ GitRemoteRevisionObservationResult execute_git_remote_revision_observer(
 }
 
 } // namespace
+
+GitObservationCancelled::GitObservationCancelled(const BoundedCapturedProcessResult& result)
+    : std::runtime_error(localization::translate_message("Remote revision observation was cancelled.")),
+      signal_(result.cancellation_signal.value()), outcome_(result.outcome) {
+}
 
 AuthorityApprovedGitSourceIdentity::AuthorityApprovedGitSourceIdentity(
     VcsSourceIdentity source)
