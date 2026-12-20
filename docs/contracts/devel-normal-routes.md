@@ -112,6 +112,9 @@ last owner destructionまでS6→S5→S4 contextを保持し、destructorでtran
 
 normal AUR queryとdry-runは同じexplicit query policyを使い、ONの場合だけ7-B producerを使う。
 registered upgrade/upgrade-all dry-runも同じcurrent query policyを読む。
+`upgrade-all --dry-run` のforeign照会でGit観測が取り消された場合は、登録ソースの追加照会を始めず非0で終了する。
+通常の照会失敗では引き続き独立した登録ソースの観測を集約する。実行時の同じ取消では、完了済みのsystem/sourceと
+foreign inventoryを保持し、親signalと子の終了結果を記録してAUR実行を未試行とする。
 read-only registered observationsはnormal source attributionへ照合し、RequiresCheck/Unknown/Unsupportedをtyped blockersへ投影する。
 dry-runはexplicit rebuild確認、source checkout、PKGBUILD評価、build/install/publicationをしない。
 registered sourceのfuture OnlyIfUpdated intentとcurrent assessmentは別観測であり、actual post-system stateと一致する保証はない。

@@ -15,6 +15,10 @@
 #endif
 #ifdef MOGUET_TEST_DEVEL_BOOTSTRAP_INTEGRATION
 #include "aur_devel_update.hpp"
+#include "dry_run.hpp"
+#include "presentation_projection.hpp"
+#include "source_preference.hpp"
+#include "upgrade_all_operation.hpp"
 #include "system_aur_update_operation.hpp"
 #include "aur_update_cli_presentation.hpp"
 #include "commands_aur_update.hpp"
@@ -3120,6 +3124,83 @@ void deny_after_bridge_publication(const XdgGenerationStoreTestRaceContext&) {
 }
 
 #ifdef MOGUET_TEST_DEVEL_BOOTSTRAP_INTEGRATION
+// Reuse a published baseline and two installed, non-split sidecars. The
+// loopback server appends actual RPCs to this same ordered observation log.
+void check_upgrade_all_observation_stop(const std::string& oid, const fs::path& commands) {
+    const char* trace = std::getenv("MOGUET_TEST_OBSERVATION_LOG");
+    require(trace != nullptr, "Missing upgrade-all observation log");
+    const auto event = [&](const std::string& message) {
+        std::ofstream output(trace, std::ios::app);
+        output << message << std::endl;
+        require(output.good(), "Failed to record upgrade-all observation");
+    };
+    for(const std::string scenario : {"execute-cancel", "no-registration", "success", "off", "git-error", "timeout", "rpc-error", "cancel-zero", "cancel-nonzero", "absent"}) {
+        const auto command_bytes = fs::file_size(commands);
+        if(scenario == "success") {
+            create_source_preference_entry("bootstrap-a");
+            create_source_preference_entry("zz-bootstrap-c");
+        }
+        if(scenario == "absent") create_source_preference_entry("not-installed");
+        event("begin " + scenario);
+        std::cout << "A09 begin " << scenario << std::endl;
+        set_aur_devel_refinement_test_hooks({{}, [&](const auto& target) {
+                                                 event("metadata " + target.selected_child.value());
+                                             }});
+        set_devel_package_assessment_test_hooks({[&](auto stage) {
+                                                     if(stage == DevelPackageAssessmentStage::PostProvenance) event("post-check");
+                                                 },
+                                                 [&](const auto& request) {
+                                                     const auto* branch = request.key().selector().exact_branch();
+                                                     const auto record = oid + "\t" + (branch ? "refs/heads/" + branch->name() : "HEAD") + "\n";
+                                                     const int code = scenario == "cancel-nonzero" || scenario == "git-error" ? 42 : 0;
+                                                     BoundedCapturedProcessResult result{record, BoundedProcessExited{code}};
+                                                     if(scenario == "timeout") result.outcome = BoundedProcessTimedOut{};
+                                                     if(scenario.starts_with("cancel-") || scenario == "execute-cancel") result.cancellation_signal = SIGINT;
+                                                     event(scenario == "timeout" ? "git timeout" : "git exit=" + std::to_string(code) + (result.cancellation_signal ? " SIGINT" : ""));
+                                                     return classify_git_remote_revision_bounded_process_fixture_for_test(request, std::move(result));
+                                                 }});
+        AppConfig config;
+        if(scenario == "execute-cancel") {
+            config.user_config.updates.devel = true;
+            auto prepared = prepare_upgrade_all_operation(config);
+            auto result = execute_prepared_upgrade_all_operation(std::get<PreparedUpgradeAllOperation>(std::move(prepared)), config);
+            require(result.has_partial_completion() && result.system_source.system.status == SystemUpgradePhaseStatus::Completed &&
+                        result.foreign_inventory.status == UpgradeAllForeignInventoryPhaseStatus::Completed &&
+                        result.stopped_phase == UpgradeAllOperationPhase::AurQuery && !result.aur.operation_result && !result.is_success(),
+                    "Lost completed prefix or started AUR execution after cancellation");
+            const auto& stop = result.aur.observation_cancellation;
+            require(result.status == UpgradeAllOperationStatus::StoppedOnAurCancellation && !result.has_query_failure() &&
+                        !result.has_inconsistency() && result.aur.status == UpgradeAllAurPhaseStatus::NotAttempted &&
+                        stop && stop->signal_number == SIGINT && std::get<BoundedProcessExited>(stop->outcome).exit_code == 0,
+                    "Git cancellation became an ordinary query failure");
+            const auto presentation = project_upgrade_all_presentation_with_operation_state(result, project_upgrade_all_operation_state(result));
+            require(std::any_of(presentation.attention_items.begin(), presentation.attention_items.end(), [](const auto& item) {
+                        return item.diagnostic_class == DiagnosticClass::Cancelled && item.is_blocking && !item.requires_manual_action;
+                    }),
+                    "Missing cancellation in upgrade-all presentation");
+            result.aur.observation_cancellation.reset();
+            require(result.has_inconsistency(), "Missing Git cancellation evidence was accepted");
+            event("system completed, inventory completed, AUR not attempted, cancelled");
+            event("end cancelled");
+            std::cout << "A09 end " << scenario << " status=cancelled" << std::endl;
+            continue;
+        }
+        std::vector<std::string> values{"moguet", scenario == "off" ? "--no-devel" : "--devel", "upgrade-all", "--dry-run"};
+        std::vector<char*> args;
+        for(auto& value : values)
+            args.push_back(value.data());
+        const auto parsed = parse_cli_arguments(static_cast<int>(args.size()), args.data());
+        require(parsed && validate_cli_invocation_contract(*parsed).is_valid(), "Invalid upgrade-all dry-run invocation");
+        config.user_config = compose_user_config(config.user_config, parsed->cli_overrides);
+        const int status = run_dry_run(*parsed, config);
+        event("end " + std::to_string(status));
+        std::cout << "A09 end " << scenario << " status=" << status << std::endl;
+        require(fs::file_size(commands) == command_bytes, "Dry-run dispatched a transaction");
+    }
+    set_aur_devel_refinement_test_hooks({});
+    set_devel_package_assessment_test_hooks({});
+}
+
 std::map<fs::path, std::string> bootstrap_cache_snapshot(const fs::path& checkout) {
     std::map<fs::path, std::string> out;
     if(!fs::exists(checkout)) return out;
@@ -5149,6 +5230,11 @@ done
                 const auto different = assess_current_devel_package(assessment_target);
                 require(different.assessment.state() == DevelUpdateAssessmentState::UpdateAvailable && different.update_basis == DevelPackageUpdateBasis::GitRevision,
                         "post-bootstrap remote advance was not GitRevision update");
+                if(case_name == "multi-accept") {
+                    check_upgrade_all_observation_stop(actual_oid, commands);
+                    require(build_entries == 1 && execute_calls == 1 && g_bridge_publication_entries == publications_before,
+                            "Dry-run started a build, install or publication");
+                }
                 std::cout << "S553 lifecycle S6 Complete generation=" << loaded.observed.generation
                           << " sha256=" << xdg_generation_store_raw_contents_sha256(loaded.observed.raw_contents)
                           << " built=" << actual_oid << " same=UpToDate different=UpdateAvailable(GitRevision)\n";

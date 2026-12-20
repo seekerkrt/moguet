@@ -311,6 +311,13 @@ bool UpgradeAllOperationResult::has_external_satisfaction() const noexcept {
 }
 
 bool UpgradeAllOperationResult::has_inconsistency() const noexcept {
+    const bool query_cancelled = status == UpgradeAllOperationStatus::StoppedOnAurCancellation &&
+                                 stopped_phase == UpgradeAllOperationPhase::AurQuery;
+    if(query_cancelled != aur.observation_cancellation.has_value()) return true;
+    if(query_cancelled && (aur.observation_cancellation->signal_number <= 0 || !system_source.is_success() ||
+                           foreign_inventory.status != UpgradeAllForeignInventoryPhaseStatus::Completed ||
+                           aur.status != UpgradeAllAurPhaseStatus::NotAttempted || aur.operation_result ||
+                           aur.preparation_confirmation || aur.not_attempted_reason || has_query_failure())) return true;
     if(status == UpgradeAllOperationStatus::InconsistentResult ||
        system_source.status == SystemSourceUpgradeStatus::InconsistentResult ||
        aur.status == UpgradeAllAurPhaseStatus::InconsistentResult) {

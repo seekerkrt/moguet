@@ -237,6 +237,8 @@ struct UpgradeAllAurPhaseResult {
     // A recipe selection/evaluation stop occurs before a filtered execution
     // result exists. Keep its typed reason and the already completed phases.
     std::optional<ConfirmationResult> preparation_confirmation = std::nullopt;
+    // The foreign query stopped before any filtered work or confirmation.
+    std::optional<AurUpdateGitObservationCancellation> observation_cancellation = std::nullopt;
 };
 
 // duplicate targetはplanner-local indexとoriginal query indexの両方を保持する。
@@ -417,6 +419,8 @@ using UpgradeAllOperationPreparation = std::variant<
 UpgradeAllOperationPreparation prepare_upgrade_all_operation(
     const AppConfig& config, UpgradePatchPolicy patch_policy = UpgradePatchPolicy::Ignore);
 
+// GitObservationCancelled aborts the read-only invocation, including later
+// registered-source observations. Ordinary query failures remain projectable.
 PreparedUpgradeAllAurPreflight prepare_upgrade_all_aur_preflight(
     const UpgradeAllOperationPreparedSnapshot& prepared,
     const AppConfig& config);

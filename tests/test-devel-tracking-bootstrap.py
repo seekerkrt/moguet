@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import threading
 import urllib.parse
 
@@ -15,6 +16,7 @@ PACKAGE = "moguet-slice4-bootstrap-git"
 
 
 class Rpc(http.server.BaseHTTPRequestHandler):
+    observation_log = None
     version = "0-1"
     names = [PACKAGE]
     decisions_only = False
@@ -28,8 +30,14 @@ class Rpc(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         requested = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("arg[]", [])
+        fail_batch = False
+        if self.observation_log is not None and self.observation_log.exists():
+            scenario = self.observation_log.read_text().rsplit("begin ", 1)[-1].splitlines()[0]
+            fail_batch = len(requested) > 1 and scenario == "rpc-error"
+            with self.observation_log.open("a") as trace:
+                print("rpc", *requested, file=trace)
         packages = []
-        for name in self.names:
+        for name in self.names + (["not-installed"] if self.observation_log and "not-installed" in requested else []):
             if requested and name not in requested:
                 continue
             base = "example-base" if name == PACKAGE or (self.split and name == PACKAGE + "-tools") or (self.relation == "shared-base" and name == "bootstrap-a") else name
@@ -49,12 +57,62 @@ class Rpc(http.server.BaseHTTPRequestHandler):
         if "/search/" in self.path:
             response_type = "search"
             packages = [package for package in packages if self.relation == "required-provider" and package["Name"] == PACKAGE]
-        body = json.dumps(dict(version=5, type=response_type, resultcount=len(packages), results=packages)).encode()
+        body = b"{}" if fail_batch else json.dumps(dict(version=5, type=response_type, resultcount=len(packages), results=packages)).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+
+def check_upgrade_all_observations(trace, output):
+    # Initial source planning may query each preference. Count only RPCs
+    # following the fresh foreign batch, independently of preference order.
+    batch = f"rpc bootstrap-a {PACKAGE} zz-bootstrap-c"
+    for scenario in ("execute-cancel", "no-registration", "success", "off", "git-error", "timeout",
+                     "rpc-error", "absent", "cancel-zero", "cancel-nonzero"):
+        events = trace.split(f"begin {scenario}\n", 1)[1].split("end ", 1)[0].splitlines()
+        block = output.split(f"A09 begin {scenario}\n", 1)[1].split(f"A09 end {scenario} status=", 1)
+        status = block[1].splitlines()[0]
+        print(f"A09 {scenario} status={status}: " + " -> ".join(events))
+        print(block[0].strip())
+        expected = "0" if scenario in ("no-registration", "success", "off", "absent") else "1"
+        if scenario == "execute-cancel":
+            expected = "cancelled"
+        if status != expected or events.count(batch) != 1:
+            raise SystemExit(f"unexpected upgrade-all status or foreign inventory for {scenario}")
+        observed = events[events.index(batch) + 1:]
+        if scenario == "off":
+            if observed:
+                raise SystemExit("tracking disabled but observed devel metadata")
+            continue
+        if scenario == "execute-cancel" or scenario.startswith("cancel-"):
+            code = 42 if scenario == "cancel-nonzero" else 0
+            expected_events = ["metadata bootstrap-a", f"metadata {PACKAGE}", f"git exit={code} SIGINT"]
+            if scenario == "execute-cancel":
+                expected_events.append("system completed, inventory completed, AUR not attempted, cancelled")
+            elif "Remote revision observation was cancelled." not in block[0] or "AurQueryFailed" in block[0]:
+                raise SystemExit("dry-run lost the cancellation diagnostic or reported an ordinary query failure")
+            if observed != expected_events:
+                raise SystemExit(f"cancelled {scenario} continued observations")
+            continue
+        if scenario == "rpc-error":
+            if "AurQueryFailed" not in block[0]:
+                raise SystemExit("ordinary RPC failure lost its aggregate issue")
+        else:
+            git = {"git-error": "git exit=42", "timeout": "git timeout"}.get(scenario, "git exit=0")
+            expected_events = ["metadata bootstrap-a", f"metadata {PACKAGE}", git]
+            if git == "git exit=0":
+                expected_events.append("post-check")
+            elif "DevelObservationUnknown" not in block[0]:
+                raise SystemExit("ordinary Git failure became cancellation")
+            expected_events.append("metadata zz-bootstrap-c")
+            if observed[:len(expected_events)] != expected_events:
+                raise SystemExit(f"foreign assessment changed for {scenario}")
+            observed = observed[len(expected_events):]
+        expected_registered = [] if scenario == "no-registration" else ["bootstrap-a", "zz-bootstrap-c"]
+        if sorted(observed) != sorted(f"{kind} {name}" for name in expected_registered for kind in ("rpc", "metadata")):
+            raise SystemExit(f"registered observation lost, added or repeated for {scenario}")
 
 
 def main():
@@ -214,7 +272,7 @@ def main():
     elif len(sys.argv) > 2:
         cases = ({case: cases[case] for case in closure_failure_details} if sys.argv[2] == "--closure-acquisition" else topology_cases if sys.argv[2] == "--topologies" else split_cases if sys.argv[2] == "--split" else interaction_cases if sys.argv[2] == "--closure-interaction" else pinned_cases if sys.argv[2] == "--pinned-s4"
                  else {sys.argv[2]: (cases | pinned_cases | split_cases | ordinary_version_split_cases)[sys.argv[2]]})
-    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Rpc) as server:
+    with tempfile.TemporaryDirectory() as scratch, http.server.ThreadingHTTPServer(("127.0.0.1", 0), Rpc) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         for case, answer in cases.items():
@@ -236,6 +294,9 @@ def main():
                        NO_PROXY="127.0.0.1",
                        MOGUET_TEST_AUR_RPC_BASE_URL=f"http://127.0.0.1:{server.server_port}/rpc/")
             command = [sys.argv[1], "--devel-bootstrap", case]
+            Rpc.observation_log = Path(scratch) / "observations" if case == "multi-accept" else None
+            if Rpc.observation_log is not None:
+                env["MOGUET_TEST_OBSERVATION_LOG"] = str(Rpc.observation_log)
             # Representative cases now include an additional refused source
             # review and a complete subsequent update, not only reassessment.
             case_timeout = 180 if case in topology_cases else 90
@@ -249,6 +310,8 @@ def main():
             if completed.returncode or f"S553 production {case} PASS" not in output:
                 print(output)
                 raise SystemExit(f"bootstrap fixture {case} failed: exit {completed.returncode}")
+            if Rpc.observation_log is not None:
+                check_upgrade_all_observations(Rpc.observation_log.read_text(), output)
             if case in version_only_cases:
                 if any(text in output for text in (
                         "tracking baseline is missing", "Accept this full source review for devel tracking bootstrap?",
