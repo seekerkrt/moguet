@@ -2203,6 +2203,13 @@ void test_unique_aur_provider_refresh_firewall() {
 }
 
 void test_invocation_conflicts_before_provider_prompt() {
+    bool refused_drift = false;
+    try {
+        static_cast<void>(resolve_build_plan_for_preflight({"release-drift"}));
+    } catch(const std::exception& error) {
+        refused_drift = std::string_view(error.what()).find("Invalid") != std::string_view::npos;
+    }
+    expect(refused_drift, "Separate observations supplied incompatible versions of one exact candidate");
     const auto compatible = resolve_build_plan_for_preflight({"release-optional"});
     require_executable_build_plan("release-optional", compatible);
     const auto expect_conflict_before_prompt = [](

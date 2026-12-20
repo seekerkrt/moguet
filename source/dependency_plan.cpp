@@ -1339,14 +1339,32 @@ void project_build_plan_constraint_conflicts(BuildPlan& plan) {
         static_cast<void>(identity);
         std::vector<ConsumerDependencyRequirement> requirements;
         requirements.reserve(indices.size());
+        // Satisfying different bounds with different revisions of the same
+        // candidate is not evidence of a single executable version.
+        const ObservedVersion* version = nullptr;
+        bool changed = false;
         for(const std::size_t index : indices) {
+            const auto& edge = plan.dependency_edges[index];
+            if(edge.resolved_candidate) {
+                const auto& current = std::visit([](const auto& candidate) -> const ObservedVersion& {
+                    if constexpr(requires { candidate.package_version; })
+                        return candidate.package_version;
+                    else if constexpr(requires { candidate.observed_version; })
+                        return candidate.observed_version;
+                    else
+                        return candidate.provided_version;
+                },
+                                                 *edge.resolved_candidate);
+                if(version && *version != current) changed = true;
+                version = &current;
+            }
             requirements.push_back(
                 std::get<ConsumerDependencyRequirement>(
                     plan.dependency_edges[index]
                         .requirement.value()));
         }
-        const std::optional<ConstraintEvaluation> conflict =
-            project_conflicting_constraint_invocation(requirements);
+        auto conflict = project_conflicting_constraint_invocation(requirements);
+        if(!conflict && changed) conflict = ConstraintEvaluation::invalid(ConstraintInvalidReason::InvalidVersionIdentity);
         if(!conflict.has_value()) continue;
         for(const std::size_t index : indices) {
             plan.dependency_edges[index].constraint_evaluation =
