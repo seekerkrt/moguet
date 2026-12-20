@@ -1455,12 +1455,16 @@ PresentationProjection project_upgrade_all_presentation_with_operation_state(
             {}, diagnostic.diagnostic));
     }
 
-    if(result.aur.observation_cancellation && !result.has_inconsistency()) {
+    // The operation owner has already checked the cancellation evidence and
+    // completed prefix. Presentation consumes that projection without reducing again.
+    if(result.aur.observation_cancellation) {
+        const bool cancelled = operation_state.outcome == OperationOutcome::PartialFailure;
         items.push_back(make_upgrade_all_attention_item(
-            std::nullopt, std::nullopt, result.status,
+            std::nullopt, std::nullopt, cancelled ? result.status : UpgradeAllOperationStatus::InconsistentResult,
             UpgradeAllOperationPhase::AurQuery, DiagnosticSourceKind::Aur,
-            DiagnosticRequiredAction::None, DiagnosticClass::Cancelled,
-            true, false, {}, result.aur.diagnostic));
+            cancelled ? DiagnosticRequiredAction::None : DiagnosticRequiredAction::ReportInconsistency,
+            cancelled ? DiagnosticClass::Cancelled : DiagnosticClass::InternalInconsistency,
+            true, false, {}, cancelled ? result.aur.diagnostic : std::nullopt));
     } else if(result.aur.preparation_confirmation) {
         const auto diagnostic = project_confirmation_diagnostic(
             *result.aur.preparation_confirmation, DiagnosticOperation::UpgradeAll,
