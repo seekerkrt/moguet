@@ -1738,6 +1738,7 @@ void append_source_preference_assignment(
                 observed_status.value());
         }
     }
+    if(!contents.empty() && contents.back() != '\n') contents.push_back('\n');
     contents += serialized_assignment;
     contents.push_back('\n');
     replace_source_preference_entry_atomically(

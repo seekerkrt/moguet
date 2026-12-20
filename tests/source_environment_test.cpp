@@ -581,6 +581,18 @@ void test_native_mutation_creation_boundary_and_identity() {
         read_preference_contents(package_name),
         "FIRST=alpha\nSECOND=beta\n");
 
+    for(const std::string contents : {"KEY=old", "KEY=old\r\n", "# comment", ""}) {
+        const std::string name = "append-separator";
+        write_preference(name, contents);
+        append_source_preference_assignment(name, "KEY=new");
+        const auto separator = !contents.empty() && contents.back() != '\n' ? "\n" : "";
+        expect_equal("appended lines", read_preference_contents(name), contents + separator + "KEY=new\n");
+        const auto loaded = load_preference(name);
+        const bool duplicate = contents.starts_with("KEY=");
+        expect(loaded.ordered_assignments.size() == (duplicate ? 2u : 1u), "Lost appended assignment");
+        if(duplicate) expect_assignment(loaded, 0, "KEY", "old");
+        expect_assignment(loaded, duplicate ? 1 : 0, "KEY", "new");
+    }
     const SourcePreferenceLoaded before_replace =
         expect_strict_alternative<SourcePreferenceLoaded>(
             read_source_preference_strict(package_name),

@@ -1604,6 +1604,16 @@ for package in alpha beta gamma; do
     fi
 done
 
+setup_case add-src-no-final-lf
+printf 'CFLAGS=-O2' > "$preference_dir/demo"
+chmod 600 "$preference_dir/demo"
+run_ok add-src demo MAKEFLAGS=-j2
+printf 'CFLAGS=-O2\nMAKEFLAGS=-j2\n' > "$case_dir/demo.expected"
+assert_file_equals "$case_dir/demo.expected" "$preference_dir/demo"
+run_ok list-src
+assert_contains "CFLAGS=-O2" "$output_file"
+assert_contains "MAKEFLAGS=-j2" "$output_file"
+
 setup_case add-src-leading-assignment
 run_fail add-src FIRST=one alpha SECOND=two
 assert_contains "Environment assignment requires a preceding package: FIRST=one" "$output_file"
