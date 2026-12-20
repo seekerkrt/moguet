@@ -1282,7 +1282,7 @@ ChainProof reprove_authoritative_chain(
     const ChainProofToken& expected_token,
     std::size_t max_record_bytes,
     XdgGenerationFutureDocumentPredicate is_future_document,
-    std::string_view temporary_leaf_prefix) {
+    std::string_view temporary_leaf_prefix, bool publishing = false) {
     auto scanned = scan_unit_directory(
         unit_directory_descriptor, unit_path, expected_owner,
         temporary_leaf_prefix);
@@ -1302,6 +1302,10 @@ ChainProof reprove_authoritative_chain(
             XdgGenerationStoreFailureKind::ConcurrentReplacement,
             unit_path);
     }
+    // Crash residue is outside the chain token but still consumes space
+    // under the reader limit. Count it in this last pre-link inventory.
+    if(publishing && inventory.observed_leaves.size() >= MAX_UNIT_DIRECTORY_ENTRIES)
+        return store_failure(XdgGenerationStoreFailureKind::RecordTooLarge, unit_path);
     return proof;
 }
 
@@ -2129,7 +2133,7 @@ XdgGenerationStorePublishResult publish_generation_store(
             unit_directory.get(), unit_path, directory->owner(),
             proven.token, configuration.max_record_bytes,
             configuration.is_future_document,
-            configuration.temporary_leaf_prefix);
+            configuration.temporary_leaf_prefix, true);
         if(const auto* failure =
                std::get_if<XdgGenerationStoreFailure>(&reproof)) {
             abandon_unpublished();
