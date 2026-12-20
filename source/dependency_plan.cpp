@@ -808,7 +808,17 @@ std::vector<RecursiveDependencyNode> resolve_recursive_dependency(
             node.kind = DependencyKind::AmbiguousProvider;
             node.provider_candidates = providers;
         } else {
-            node.kind = DependencyKind::Unknown;
+            // As in the direct plan, only a complete, empty provider search
+            // permits the installed-exact fallback. Absence is not a DB error.
+            const auto installed = query_installed_exact_package_strict(node.package_name);
+            if(std::holds_alternative<InstalledExactPackage>(installed)) {
+                node.kind = DependencyKind::Installed;
+            } else {
+                node.kind = DependencyKind::Unknown;
+                if(const auto* failure = std::get_if<InstalledExactPackageQueryFailure>(&installed))
+                    Logger::warn(localization::format_translated_message(
+                        "Installed package metadata for {} is unavailable: {}", node.package_name, failure->failure.diagnostic));
+            }
         }
 
         if(resolved_providers.empty()) return {node};

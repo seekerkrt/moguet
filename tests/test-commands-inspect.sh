@@ -1481,6 +1481,11 @@ assert_exact_line_count 1 "  foreign-installed" "$stdout_file"
 assert_before "Installed dependencies:" "  foreign-installed" "$stdout_file"
 assert_before "  foreign-installed" "Official repo dependencies:" "$stdout_file"
 assert_exact_line "  None" "$stdout_file"
+run_ok deps --recursive installed-display-root deps-first
+assert_contains "foreign-installed [installed]" "$stdout_file"
+assert_not_contains "foreign-installed [unknown]" "$stdout_file"
+assert_details_parity ok deps --recursive installed-display-root deps-first
+assert_contains "foreign-installed [installed]" "$stdout_file"
 echo "  ok: deps presents foreign installed exact packages as Installed"
 
 setup_case deps-installed-query-failure
@@ -1495,6 +1500,9 @@ assert_contains \
     "$stdout_file"
 assert_exact_line "  installed-query-failure>=1" "$stdout_file"
 assert_before "Unknown dependencies:" "  installed-query-failure>=1" "$stdout_file"
+run_ok deps --recursive installed-query-failure-root
+assert_contains "[unknown]" "$stdout_file"
+assert_contains "installed database query failure" "$stdout_file"
 echo "  ok: deps distinguishes installed absence from database query failure"
 
 setup_case plan-constraint-incomplete
