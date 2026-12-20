@@ -188,6 +188,10 @@ InstalledExactPackageObservationResult query_installed_exact_package_strict(
     return InstalledExactPackageAbsent{package_name};
 }
 
+StrictRepositoryPackageQueryResult query_repository_dependency_strict(const std::string& package_name) {
+    return query_repository_package_strict(package_name);
+}
+
 StrictRepositoryProvidersQueryResult query_repository_providers_strict(
     const std::string& dependency_name) {
     ++g_strict_repo_provider_queries;

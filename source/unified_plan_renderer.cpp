@@ -3313,6 +3313,8 @@ std::string repository_metadata_failure_kind_display(
     RepositoryMetadataFailureKind kind, std::size_t blocker_index,
     RenderState& state) {
     switch(kind) {
+        case RepositoryMetadataFailureKind::InstallationDisabled:
+            return "RepositoryMetadataFailureKind::InstallationDisabled";
         case RepositoryMetadataFailureKind::ConfigurationUnavailable:
             return "RepositoryMetadataFailureKind::ConfigurationUnavailable";
         case RepositoryMetadataFailureKind::ConfigurationMalformed:

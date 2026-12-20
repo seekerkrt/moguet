@@ -384,6 +384,9 @@ PacmanRepositoryConfiguration resolve_pacman_repository_configuration();
 // process deadline. Existing general metadata callers retain their old path.
 PacmanRepositoryConfiguration resolve_pacman_repository_configuration(
     std::size_t configuration_capture_limit);
+// For a repository from the current configuration. Usage lookup failure throws.
+bool pacman_repository_allows_install(const std::string& repository_name);
+
 struct RootSearchRepositoryConfiguration {
     PacmanRepositoryConfiguration searchable;
     std::vector<std::string> configured_order;

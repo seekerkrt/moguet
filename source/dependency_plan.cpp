@@ -251,7 +251,7 @@ RepositoryPackageQueryStatus query_repository_package(
     std::optional<RepositoryPackagePresent>* present_package = nullptr,
     BuildPlan* repository_configuration_authority = nullptr) {
     StrictRepositoryPackageQueryResult result =
-        query_repository_package_strict(package_name);
+        query_repository_dependency_strict(package_name);
     if(const auto* present =
            std::get_if<RepositoryPackagePresent>(&result);
        present != nullptr) {

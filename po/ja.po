@@ -11248,3 +11248,8 @@ msgstr "未試行。同じベースの開発版追跡の初期登録が見送ら
 
 msgid "The repository system upgrade completed, but some updates required a shared tracking bootstrap."
 msgstr "公式リポジトリのシステム更新は完了しましたが、一部の更新には共通の追跡初期登録が必要です。"
+
+#. TRANSLATORS: Dependency name and the literal repository usage setting.
+#, c++-format
+msgid "No repository offering dependency {} permits installation ({})."
+msgstr "依存先 {} を提供するリポジトリのいずれも導入を許可していません（{}）。"

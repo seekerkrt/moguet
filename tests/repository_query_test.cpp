@@ -350,6 +350,50 @@ void test_unrelated_malformed_record_does_not_break_exact_lookup() {
         "Unrelated malformed metadata destroyed an exact candidate");
 }
 
+void enqueue_usage(const std::string& repo, const std::string& usage) {
+    process_stub::enqueue_captured_command_result(
+        "pacman-conf --repo '" + repo + "' Usage 2>/dev/null", {usage + "\n", 0});
+}
+
+void test_dependency_usage() {
+    TestDatabase database;
+    for(const std::string usage : {"All", "Sync", "Search", "Install", "Search\nInstall"}) {
+        const bool eligible = usage != "Sync" && usage != "Search";
+        alpm_stub::reset_alpm_stub();
+        for(const std::string repo : {"core", "extra"}) {
+            set_repository_package(repo, "lib-demo", repo == "core" ? "3-1" : "1-1");
+            alpm_stub::set_repository_package_provides(repo, "lib-demo", {{std::string("virtual-demo"), std::string("3"), ALPM_DEP_MOD_EQ}});
+        }
+        enqueue_configuration(database);
+        enqueue_usage("core", usage);
+        if(!eligible) enqueue_usage("extra", "All");
+        const auto package = require_alternative<RepositoryPackagePresent>(query_repository_dependency_strict("lib-demo"), usage);
+        expect(package.configured_order == (eligible ? 0U : 1U) && package.repository_name == (eligible ? "core" : "extra"),
+               "dependency candidate lost full order or Install usage");
+        enqueue_configuration(database);
+        enqueue_usage("core", usage);
+        enqueue_usage("extra", "Install");
+        const auto providers = require_provider_snapshot(query_repository_providers_strict("virtual-demo"), usage);
+        expect(providers.is_complete() && providers.observed_packages.size() == 2 && providers.candidates.size() == (eligible ? 2U : 1U) &&
+                   require_repository_origin(providers.candidates.back(), usage).configured_order == 1,
+               "provider eligibility lost observations or order");
+    }
+    enqueue_configuration(database, {"core"});
+    enqueue_usage("core", "Search");
+    require_failure(query_repository_dependency_strict("lib-demo"), RepositoryMetadataFailureKind::InstallationDisabled, "disabled exact");
+    enqueue_configuration(database, {"core"});
+    enqueue_usage("core", "Sync");
+    const auto disabled = require_provider_snapshot(query_repository_providers_strict("virtual-demo"), "disabled provider");
+    expect(!disabled.is_complete() && disabled.candidates.empty() && disabled.observed_packages.size() == 1 &&
+               disabled.source_failures.front().kind == RepositoryMetadataFailureKind::InstallationDisabled,
+           "disabled provider permitted fallback");
+    enqueue_configuration(database);
+    enqueue_usage("core", "invalid");
+    enqueue_usage("extra", "All");
+    const auto partial = require_provider_snapshot(query_repository_providers_strict("virtual-demo"), "unknown usage");
+    expect(!partial.is_complete() && partial.candidates.size() == 1 && partial.observed_packages.size() == 2, "unknown Usage lost partial observations");
+}
+
 void test_repository_provider_capabilities() {
     alpm_stub::reset_alpm_stub();
     TestDatabase database;
@@ -373,6 +417,7 @@ void test_repository_provider_capabilities() {
                 ALPM_DEP_MOD_ANY},
         });
 
+    enqueue_usage("core", "All");
     const RepositoryProviderQuerySnapshot& snapshot =
         require_provider_snapshot(
             query_repository_providers_strict("virtual-api"),
@@ -440,6 +485,7 @@ void test_repository_provider_capabilities() {
             std::string("cargo"), std::string("1.90.0"),
             ALPM_DEP_MOD_EQ}});
     enqueue_configuration(database, {"core"});
+    enqueue_usage("core", "All");
     const RepositoryProviderQuerySnapshot& cargo_snapshot =
         require_provider_snapshot(
             query_repository_providers_strict("cargo"),
@@ -464,6 +510,7 @@ void test_repository_provider_capabilities() {
     alpm_stub::set_repository_package_architecture_null(
         "core", "missing-arch-provider");
     enqueue_configuration(database, {"core"});
+    enqueue_usage("core", "All");
     const RepositoryProviderQuerySnapshot& missing_architecture =
         require_provider_snapshot(
             query_repository_providers_strict("virtual-api"),
@@ -489,6 +536,7 @@ void test_provider_partial_source_failure() {
         });
     alpm_stub::set_sync_database_cache_failure("extra");
 
+    enqueue_usage("core", "All");
     const RepositoryProviderQuerySnapshot& snapshot =
         require_provider_snapshot(
             query_repository_providers_strict("virtual-api"),
@@ -522,6 +570,7 @@ void test_repository_named_aur_keeps_repository_origin() {
                 ALPM_DEP_MOD_ANY},
         });
 
+    enqueue_usage("aur", "All");
     const RepositoryProviderQuerySnapshot& snapshot =
         require_provider_snapshot(
             query_repository_providers_strict("virtual-api"),
@@ -625,6 +674,8 @@ void run_test_case(const std::string& test_case) {
         test_absent_before_later_source_failure();
     } else if(test_case == "unrelated-malformed-exact") {
         test_unrelated_malformed_record_does_not_break_exact_lookup();
+    } else if(test_case == "dependency-usage") {
+        test_dependency_usage();
     } else if(test_case == "provider-capabilities") {
         test_repository_provider_capabilities();
     } else if(test_case == "provider-partial-failure") {

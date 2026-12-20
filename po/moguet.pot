@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Moguet 2.13.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-20 14:47+0900\n"
+"POT-Creation-Date: 2026-12-20 14:55+0900\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -4349,6 +4349,9 @@ msgstr ""
 msgid "Source-build review and build-mode options require at least one selected {} package."
 msgstr ""
 
+msgid "Repository authority changed during sync build-plan resolution."
+msgstr ""
+
 msgid "Prepared package selection contains no install targets."
 msgstr ""
 
@@ -4400,9 +4403,6 @@ msgstr ""
 
 #, c++-format
 msgid "{} root correlation failed for package {}."
-msgstr ""
-
-msgid "Repository authority changed during sync build-plan resolution."
 msgstr ""
 
 msgid "Build plan root ownership is inconsistent with source targets."
@@ -7624,6 +7624,11 @@ msgid "Warning: installed state is unavailable for provider candidate {}: {}."
 msgstr ""
 
 msgid "Repository provider capability metadata is invalid."
+msgstr ""
+
+#. TRANSLATORS: Dependency name and the literal repository usage setting.
+#, c++-format
+msgid "No repository offering dependency {} permits installation ({})."
 msgstr ""
 
 msgid "Repository provider package architecture is unavailable."

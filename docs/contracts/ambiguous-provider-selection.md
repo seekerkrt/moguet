@@ -18,7 +18,10 @@
 dependency `bar`の解決では、pacman-firstの既存順序を維持する。
 
 1. official repositoryのexact packageをsource-aware libalpm adapterで確認する。
-2. repo exact packageがあればrepo dependencyとし、repository identityとpacman / pacman.confのconfigured orderを保持する。先行sourceの`Present`は後続sourceの`SourceFailure`で消さない。
+2. 全設定順で存在を観測し、UsageがInstallを許可する最初のexact packageをrepo dependencyとする。Searchは不要。
+   exactまたはproviderが導入対象外のrepoだけに存在する場合は不在とせず、AURへ自動移行しない。
+   providerは導入適格な候補だけを提示し、Usage不明は不完全な観測とする。版制約による優先順位の変更は行わない。
+   repository identityとpacman / pacman.confのconfigured orderを保持する。先行sourceの`Present`は後続sourceの`SourceFailure`で消さない。
 3. repo exact packageがなく、source failureが残る場合はtyped `Unknown`とし、AURへfallbackしない。全configured sourceが`Absent`の場合だけAUR exact packageを確認する。
 4. AUR exact packageがあればAUR dependencyとする。AUR exact query failureはtyped `Unknown`とし、providerへfallbackしない。
 5. exact packageがなければproviderを探す。repository provider setを先に確認し、そのsetがcompleteかつ空の場合だけAUR provider setを確認する。
