@@ -374,7 +374,9 @@ build --local [--use-patches] <directory> [V=K...]
 ```
 
 lifecycleはpre-logのclosed grammarで、必要数のoperandと`--noconfirm` / `--`だけを受ける。
-material directoryはabsoluteか`..`なしrelative path。filesはstrict readerが確認するleaf名である。
+material directoryは親移動を含まないabsoluteまたはrelative path。登録・更新の第2引数は
+末尾の区切りや`/.`、現在のディレクトリを指す`.`も受け付ける。symlink検査と保存済み記録の
+正規形の検査は維持する。filesはstrict readerが確認するleaf名である。
 register / updateはowned candidateでfresh identityを観測し、全material取得後に既存atomic publicationへ渡す。
 forgetは明示したcanonical source referenceとPackageBaseでrecordだけを削除し、recipe / materialを評価・取得しない。
 materialやsourceが消失してもcanonical identityを指定できればforgetできる。未登録update / forgetはhard failure。

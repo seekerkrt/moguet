@@ -1022,6 +1022,9 @@ int cmd_patch_association(const ParsedCliArguments& parsed, const AppConfig& con
             if(component == "..") throw std::invalid_argument(
                 localization::translate_message("Use an absolute patch directory or a relative path without '..'."));
         material = fs::absolute(material).lexically_normal();
+        // Only the CLI directory operand may end in an empty component.
+        // MaterialDirectory still checks every named component without following links.
+        if(material != material.root_path() && !material.has_filename()) material = material.parent_path();
         static_cast<void>(SourceLocationIdentity::known_local_path(material.string()));
         std::vector<std::string> files(parsed.targets.begin() + 2, parsed.targets.end());
         for(const auto& file : files) {
