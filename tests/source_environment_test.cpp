@@ -743,6 +743,30 @@ void test_preference_parsing_and_serialization() {
          "DUP=second", "SIMPLE=second/simple"});
 }
 
+void test_expansion_is_local_to_each_preference_read() {
+    const std::string name = "repeated-expansion";
+    std::string contents = "9BAD=first\r\nBASE=old\r\n";
+    for(int i = 0; i < 100; ++i) {
+        contents += "ITEM" + std::to_string(i) + "=${BASE}/$BASE/$MISSING\r\n";
+    }
+    contents += "=second\r\nBASE=new\r\nLAST=$BASE/${ITEM99}";
+    write_preference(name, contents);
+    const auto initial = load_preference(name);
+    expect(initial.ordered_assignments.size() == 103, "Repeated expansion lost assignments");
+    expect_assignment(initial, 1, "ITEM0", "old/old/");
+    expect_assignment(initial, 100, "ITEM99", "old/old/");
+    expect_assignment(initial, 102, "LAST", "new/old/old/");
+    expect(g_warnings == std::vector<std::string>{
+                             "Ignoring invalid environment assignment: 9BAD=first",
+                             "Ignoring invalid environment assignment: =second"},
+           "Expansion changed invalid line warning order");
+
+    write_preference(name, "LAST=${BASE}/$ITEM99");
+    const auto changed = load_preference(name);
+    expect_assignment(changed, 0, "LAST", "/");
+    expect(g_warnings.empty(), "Warnings survived a second read");
+}
+
 void test_raw_assignment_word_materialization() {
     const SourceBuildEnvironment environment{{
         {"PLAIN", "alpha"},
@@ -1982,6 +2006,7 @@ int main(int argc, char* argv[]) {
         test_environment_promotion_atomic_writer();
         test_promotion_round_trip_and_owned_bytes();
         test_preference_parsing_and_serialization();
+        test_expansion_is_local_to_each_preference_read();
         test_raw_assignment_word_materialization();
         test_empty_duplicate_pkgdest_definitions();
         test_mixed_duplicate_pkgdest_uses_last_value_for_expansion();
