@@ -3294,8 +3294,10 @@ void test_reviewed_devel_execution_bridge(bool normal = false, const std::string
         const bool outer = case_name.starts_with("outer-");
         const bool version_only = case_name.starts_with("version-only-");
         const bool tracking_version = case_name.starts_with("tracking-version-");
-        const std::string policy_case = version_only ? case_name.substr(13) : tracking_version ? case_name.substr(17)
-                                                                                               : case_name;
+        const bool policy_on = case_name.starts_with("optin-");
+        const std::string policy_case = policy_on ? case_name.substr(6) : version_only   ? case_name.substr(13)
+                                                                      : tracking_version ? case_name.substr(17)
+                                                                                         : case_name;
         const bool version_update = version_only || tracking_version;
         const bool multi = bootstrap && policy_case.starts_with("multi-");
         const std::string shape_case = multi ? policy_case.substr(6) : policy_case;
@@ -4330,7 +4332,7 @@ esac
                         return metadata; }});
             }
             AppConfig config;
-            if(cancel_at && mode.ends_with("-42"))
+            if(policy_on || (cancel_at && mode.ends_with("-42")))
                 configure_reviewed_source_policy_for_test(config, ReviewedSourcePolicyInvocation::Origin::Configuration);
             int saved_terminal = -1;
             unsigned fence_calls = 0;
@@ -5154,6 +5156,7 @@ esac
                                 targets[0].status == AurUpdateOperationTargetStatus::NotAttempted && targets[1].status == AurUpdateOperationTargetStatus::Cancelled &&
                                 targets[2].status == AurUpdateOperationTargetStatus::NotAttempted && !items[2].bootstrap_decision,
                             "decision cancellation continued or lost unattempted targets");
+                    present_filtered_aur_update_execution_result(filtered);
                 } else {
                     require(!result.is_success() && targets[0].status == AurUpdateOperationTargetStatus::Failed &&
                                 targets[1].status == AurUpdateOperationTargetStatus::Skipped && targets[2].status == AurUpdateOperationTargetStatus::NotAttempted,
@@ -5332,6 +5335,8 @@ esac
             } else {
                 require(!result.is_success(), "failed/cancelled bootstrap became success");
                 present_filtered_aur_update_execution_result(filtered);
+                if(mode == "review-decline")
+                    require(target.status == AurUpdateOperationTargetStatus::Failed && !target.cancellation && !build_entries, "Declining mandatory review must stop before building");
                 if(cancelled) require(target.status == AurUpdateOperationTargetStatus::Cancelled && (process_cancelled ? !target.cancellation.has_value() : target.cancellation.has_value()),
                                       "bootstrap cancellation lost typed partial result");
                 if(mode == "publication-failure" || mode == "publication-unknown") {

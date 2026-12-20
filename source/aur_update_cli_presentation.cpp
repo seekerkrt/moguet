@@ -643,6 +643,9 @@ std::string child_outcome_label(
             return localization::translate_message(
                 "skipped as needed / no change, but cleanup failed");
         case AurUpdateChildExecutionStatus::NotAttempted:
+            // Decisions are collected before dispatch. An accepted item may
+            // be first in the plan when a later decision cancels the invocation.
+            if(work_item.bootstrap_decision) return localization::translate_message("not attempted");
             return work_item.status == AurUpdateWorkItemExecutionStatus::NotAttempted
                        ? localization::translate_message(
                              "not attempted: prior work item stopped")
@@ -790,7 +793,7 @@ void append_work_item_presentation(
             const bool shared_not_attempted = work_item.bootstrap_decision && std::any_of(result.targets.begin(), result.targets.end(), [&](const auto& target) {
                                                   return target.execution_work_item_index == work_item.work_item_index &&
                                                          target.update.installed_name == child.required_package_name && target.bootstrap_decision == work_item.bootstrap_decision &&
-                                                         target.status == AurUpdateOperationTargetStatus::NotAttempted;
+                                                         skipped_shared_bootstrap(target);
                                               });
             presentation.summary_lines.push_back(
                 child_summary_line(work_item, child, shared_not_attempted));
@@ -861,6 +864,12 @@ std::string aur_update_cli_target_failure_summary(
             ? &*target.execution_failure_detail
             : nullptr;
     return failure_detail_summary(*target.execution_failure_kind, detail);
+}
+
+bool skipped_shared_bootstrap(const AurUpdateOperationTargetResult& target) noexcept {
+    return target.status == AurUpdateOperationTargetStatus::NotAttempted &&
+           target.bootstrap_decision && target.bootstrap_decision->state != AurUpdateBootstrapDecisionState::Accepted &&
+           !target.bootstrap_skipped_roots.empty() && !has_aur_update_bootstrap_intent(target.update);
 }
 
 AurUpdateCliPresentation format_aur_update_cli_presentation(

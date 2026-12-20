@@ -14,6 +14,9 @@ struct AurUpdateCliPresentation {
     std::vector<std::string> error_lines;
 };
 
+// Only an ordinary sibling of a skipped bootstrap shares its reason.
+bool skipped_shared_bootstrap(const AurUpdateOperationTargetResult& target) noexcept;
+
 AurUpdateCliPresentation format_aur_update_cli_presentation(
     const AurUpdateOperationResult& result);
 

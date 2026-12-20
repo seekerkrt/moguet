@@ -318,7 +318,7 @@ std::string target_status_label(
         case AurUpdateOperationTargetStatus::NoChangeCleanupFailed:
             return localization::translate_message("no package change, but cleanup failed");
         case AurUpdateOperationTargetStatus::NotAttempted:
-            if(target.bootstrap_decision && target.bootstrap_decision->state != AurUpdateBootstrapDecisionState::Accepted)
+            if(skipped_shared_bootstrap(target))
                 return localization::translate_message("not attempted: the shared devel tracking bootstrap did not proceed");
             if(operation_status == AurUpdateOperationStatus::
                                        StoppedOnProviderTransactionFailure) {
@@ -329,6 +329,7 @@ std::string target_status_label(
                AurUpdateOperationStatus::BlockedBeforeExecution) {
                 return localization::translate_message("not attempted: operation blocked before execution");
             }
+            if(target.bootstrap_decision) return localization::translate_message("not attempted");
             if(target.execution_failure_kind ==
                AurUpdateWorkItemFailureKind::PriorWorkItemStopped) {
                 return localization::translate_message("not attempted: prior work item stopped");
