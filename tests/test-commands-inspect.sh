@@ -1169,6 +1169,18 @@ assert_not_contains "alpm sync-register" "$command_log"
 assert_not_contains "alpm sync-query" "$command_log"
 echo "  ok: plan skips repository metadata calls when no eligible edge exists"
 
+# #719 Q07-b: the selected dependency belongs to extra, even though core has the same name.
+setup_case plan-repository-size-installable
+export MOGUET_TEST_INSPECTION_SCENARIO=plan-repository-size-installable
+set_repository_metadata core cache-shared 1024 2048
+set_repository_metadata extra cache-shared 4096 8192
+run_ok plan plan-cache-first plan-cache-second
+assert_exact_line "    Package size   : 4.00 KiB" "$stdout_file"
+assert_exact_line "    Installed size : 8.00 KiB" "$stdout_file"
+assert_not_contains "alpm sync-query core/cache-shared" "$command_log"
+assert_exact_line_count 1 "alpm sync-query extra/cache-shared" "$command_log"
+assert_no_git_mutation
+
 # sessionとquery cacheはcmd_plan invocation全体で共有し、invocation全体を単一planとして表示する。
 setup_case plan-repository-size-multi-target-cache
 export MOGUET_TEST_INSPECTION_SCENARIO=plan-repository-size-multi-target-cache
