@@ -1347,6 +1347,16 @@ void test_observer_execution_composition(const fs::path& executable) {
             launch_cause.error_number == ENOENT,
         "Observer launch failure lost its stage or errno");
 
+    for(const int code : {0, 2}) {
+        bool cancelled = false;
+        try {
+            static_cast<void>(classify_git_remote_revision_bounded_process_fixture_for_test(default_request(),
+                                                                                            {symref_record("refs/heads/main") + oid_record(SHA1, "HEAD"), BoundedProcessExited{code}, SIGINT}));
+        } catch(const GitObservationCancelled& error) {
+            cancelled = error.signal_number() == SIGINT && std::get<BoundedProcessExited>(error.outcome()).exit_code == code;
+        }
+        require(cancelled, "Git cancellation was discarded");
+    }
     const auto io_failure =
         classify_git_remote_revision_bounded_process_fixture_for_test(
             request,

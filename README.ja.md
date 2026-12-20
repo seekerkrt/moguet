@@ -233,6 +233,7 @@ AUR publicationは別の判断として残します。packageは`jpacker` comman
   freshなmutation-time revalidationが必要です。遷移はnon-atomicで、後続failureにより
   consumerが未installのまま残り得ます。automatic rollbackはありません。
   actual Auto経路の`ReadOnlyReady`だけが、このcoordinated executionを提示します。
+  確認前と削除直前の両方で、再導入候補が導入済みの版より新しいと確認できる場合だけ処理を続けます。
   defaultなしの`[y/n]`で明示的な`yes`が必要で、`--noconfirm`や非対話入力は承認になりません。
   確認後に全根拠をfreshに再取得し、version、requirement、reason、削除安全性を含む
   確認済みsnapshotと一致しなければ、mutation前に停止して再実行を求めます。
@@ -611,6 +612,8 @@ review、build proof、install safety、対応するprovenance publicationは維
 ない場合、`moguet -Qua`はsilentに最新扱いせず、package、PackageBase / child根拠、
 reason付きの`RequiresCheck`を表示しました。normal AUR versionが新しい場合は既存の
 update candidate authorityを優先しました。
+
+追跡を有効にした場合、`-Qua` の要確認表示と登録済みソースの再構築確認には、PackageBase、対象の子パッケージ、確認が必要な理由が表示されます。
 
 tracking ON時の`RequiresCheck`は`UpToDate`でもautomatic rebuild decisionでもありません。通常のexact
 target-less `-Syu` / `-Su`では、independentなtargetだけをnon-blocking warning付きでskipし、
@@ -1039,6 +1042,8 @@ XDG preferenceもlegacy dataもcreate、migrate、removeしません。
 | source-build preference | `$XDG_CONFIG_HOME/moguet/source-build.d/` | `~/.config/moguet/source-build.d/` |
 | 永続runtime state、reviewed AUR revision、log | `$XDG_STATE_HOME/moguet/` | `~/.local/state/moguet/` |
 | 再生成可能cache | `$XDG_CACHE_HOME/moguet/` | `~/.cache/moguet/` |
+
+clean は、Moguet の cache が設定・状態の管理領域と重なる場合や、経路に symlink がある場合は pacman 実行前に停止します。XDG の各領域には独立したディレクトリを指定してください。
 
 default logはstate directory内の`moguet.log`です。cacheはauthorityではなく再生成可能で、
 cache削除によってconfigやpersistent stateを失ってはいけません。directoryはcommandが

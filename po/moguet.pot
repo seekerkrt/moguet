@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Moguet 2.13.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-19 17:41+0900\n"
+"POT-Creation-Date: 2026-12-20 10:51+0900\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2295,6 +2295,83 @@ msgstr ""
 msgid "{} update operation could not be reduced to a known status."
 msgstr ""
 
+msgid "only the package suffix suggests a development build"
+msgstr ""
+
+msgid "no verified build provenance is available"
+msgstr ""
+
+msgid "the installed artifact changed"
+msgstr ""
+
+msgid "the recipe has advanced"
+msgstr ""
+
+msgid "source metadata is missing"
+msgstr ""
+
+msgid "source metadata is malformed"
+msgstr ""
+
+msgid "the source identity changed"
+msgstr ""
+
+msgid "the transport requires review"
+msgstr ""
+
+msgid "the revision selector requires review"
+msgstr ""
+
+msgid "multiple sources track moving revisions"
+msgstr ""
+
+msgid "the architecture-specific source is unresolved"
+msgstr ""
+
+msgid "build provenance is missing"
+msgstr ""
+
+msgid "build provenance is invalid"
+msgstr ""
+
+msgid "build provenance is corrupted"
+msgstr ""
+
+msgid "build provenance uses a newer schema"
+msgstr ""
+
+msgid "build source evidence is unavailable"
+msgstr ""
+
+msgid "remote observation failed"
+msgstr ""
+
+msgid "remote observation timed out"
+msgstr ""
+
+msgid "the remote reference was not found"
+msgstr ""
+
+msgid "the remote response is malformed"
+msgstr ""
+
+msgid "the remote response is ambiguous"
+msgstr ""
+
+msgid "the version control system is unsupported"
+msgstr ""
+
+msgid "the source form is unsupported"
+msgstr ""
+
+msgid "Devel check-required update entry is inconsistent."
+msgstr ""
+
+#. TRANSLATORS: The placeholders are the literal PackageBase field, base, installed child and reason.
+#, c++-format
+msgid "{} {}, child {} ({})"
+msgstr ""
+
 #. TRANSLATORS: AUR is a runtime project identity.
 #, c++-format
 msgid "Unknown {} version relation."
@@ -3392,9 +3469,6 @@ msgstr ""
 msgid "{}: devel update requires check; local authority is unavailable or has changed."
 msgstr ""
 
-msgid "Devel check-required update entry is inconsistent."
-msgstr ""
-
 #. TRANSLATORS: The placeholders are an installed package,
 #. the literal field name "PackageBase", and its identity.
 #, c++-format
@@ -3993,6 +4067,14 @@ msgstr ""
 msgid "Failed to revert one or more packages."
 msgstr ""
 
+#, c++-format
+msgid "Cannot verify clean paths. Use accessible, non-symlink directories for {}, {} and {}."
+msgstr ""
+
+#, c++-format
+msgid "Cache overlaps configuration or state. Set {} apart from {} and {} before cleaning."
+msgstr ""
+
 msgid "Cleaning package caches..."
 msgstr ""
 
@@ -4230,6 +4312,10 @@ msgstr ""
 msgid "Prepared source work belongs to a different review policy invocation."
 msgstr ""
 
+#, c++-format
+msgid "Repository authority changed while preparing sync target {}."
+msgstr ""
+
 msgid "Package selection query must not be empty."
 msgstr ""
 
@@ -4295,10 +4381,6 @@ msgstr ""
 
 #, c++-format
 msgid "Missing {} package target."
-msgstr ""
-
-#, c++-format
-msgid "Repository authority changed while preparing sync target {}."
 msgstr ""
 
 #, c++-format
@@ -5979,7 +6061,14 @@ msgstr ""
 msgid "Prepared filtered {} update operation lost its source-build preparation snapshot."
 msgstr ""
 
+msgid "Remote revision observation was cancelled."
+msgstr ""
+
 msgid "Unknown interactive confirmation default."
+msgstr ""
+
+#, c++-format
+msgid "(type {} to cancel)"
 msgstr ""
 
 #, c++-format
@@ -5992,10 +6081,6 @@ msgstr ""
 
 #, c++-format
 msgid "Skipping prompt (non-interactive {}): {} -> no"
-msgstr ""
-
-#, c++-format
-msgid "(type {} to cancel)"
 msgstr ""
 
 msgid "Please answer yes, no, or cancel."
@@ -6012,6 +6097,9 @@ msgid "The required confirmation is unavailable while {} is set. Any earlier com
 msgstr ""
 
 msgid "The required confirmation is unavailable because standard input is non-interactive. Any earlier completed phases remain unchanged."
+msgstr ""
+
+msgid "Failed to display the confirmation prompt."
 msgstr ""
 
 msgid "Failed to read the interactive confirmation input."
@@ -8338,6 +8426,10 @@ msgid "{} update metadata is unavailable for {}; no automatic build."
 msgstr ""
 
 #, c++-format
+msgid "{} revision matches the validated installed baseline."
+msgstr ""
+
+#, c++-format
 msgid "{} private artifact workspace preparation failed."
 msgstr ""
 
@@ -8657,6 +8749,9 @@ msgid "{} assessment failed with an unknown exception."
 msgstr ""
 
 msgid "Prepared recipe policy work requires interactive review."
+msgstr ""
+
+msgid "Cannot confirm a newer replacement version. No package mutation was attempted."
 msgstr ""
 
 msgid "Cross-source state changed after confirmation; rerun required. No package mutation was attempted."

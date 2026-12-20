@@ -112,6 +112,9 @@ last owner destructionまでS6→S5→S4 contextを保持し、destructorでtran
 
 normal AUR queryとdry-runは同じexplicit query policyを使い、ONの場合だけ7-B producerを使う。
 registered upgrade/upgrade-all dry-runも同じcurrent query policyを読む。
+`upgrade-all --dry-run` のforeign照会でGit観測が取り消された場合は、登録ソースの追加照会を始めず非0で終了する。
+通常の照会失敗では引き続き独立した登録ソースの観測を集約する。実行時の同じ取消では、完了済みのsystem/sourceと
+foreign inventoryを保持し、親signalと子の終了結果を記録してAUR実行を未試行とする。
 read-only registered observationsはnormal source attributionへ照合し、RequiresCheck/Unknown/Unsupportedをtyped blockersへ投影する。
 dry-runはexplicit rebuild確認、source checkout、PKGBUILD評価、build/install/publicationをしない。
 registered sourceのfuture OnlyIfUpdated intentとcurrent assessmentは別観測であり、actual post-system stateと一致する保証はない。
@@ -188,6 +191,7 @@ source-buildやtarget grammarの一般policyを変更しない。
   query index順にdefault-No確認を行う。declined/changed/unavailable rootだけに属するwork itemとproviderを
   実行対象から除き、元のindex/root attributionとtyped skipを結果へ残す。名前で再検索/replanningしない。
 - bootstrap確認前、Yes後、source実行開始時に既存local/source観測を再検証する。Missing snapshotをleaseとしない。
+  Git観測の親signalによる取消は、確認入力の取消・任意skipとは別にsignalと子の終了結果を保持し、後続を停止する。
   source reviewはtrialと同じexact recipeを要求し、変化時はfail closed。新global lockやretryは作らない。
 - accepted intentは専用full-review purposeを要求する。元R observed record/CASを保持し、same/changed revisionでも
   full inventoryを提示する。--noeditはeditor省略だけ。review bypass/declineからlegacy buildへfallbackしない。

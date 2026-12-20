@@ -1,4 +1,5 @@
 #include "git_remote_revision_observer.hpp"
+#include "localization.hpp"
 
 #include "process.hpp"
 #include "trusted_git_process_policy.hpp"
@@ -481,6 +482,7 @@ GitRemoteRevisionProcessFailure observer_process_failure(
 GitRemoteRevisionObservationResult classify_observer_process_result(
     const ValidatedGitRemoteRevisionRequest& request,
     const BoundedCapturedProcessResult& process_result) {
+    if(process_result.cancellation_signal) throw GitObservationCancelled(process_result);
     if(const auto* exited =
            std::get_if<BoundedProcessExited>(&process_result.outcome)) {
         return parse_git_remote_revision_observation(
@@ -575,6 +577,20 @@ GitRemoteRevisionObservationResult execute_git_remote_revision_observer(
 }
 
 } // namespace
+
+ExactGitBranchValidationResult validate_observed_git_branch(std::string_view branch_name) {
+    auto result = validate_exact_git_branch(branch_name);
+    if(const auto* failure = std::get_if<ExactGitBranchValidationProcessFailure>(&result);
+       failure && failure->reason == ExactGitBranchValidationProcessFailureReason::Cancelled) {
+        throw GitObservationCancelled({{}, failure->process_outcome.value(), failure->cancellation_signal});
+    }
+    return result;
+}
+
+GitObservationCancelled::GitObservationCancelled(const BoundedCapturedProcessResult& result)
+    : std::runtime_error(localization::translate_message("Remote revision observation was cancelled.")),
+      signal_(result.cancellation_signal.value()), outcome_(result.outcome) {
+}
 
 AuthorityApprovedGitSourceIdentity::AuthorityApprovedGitSourceIdentity(
     VcsSourceIdentity source)

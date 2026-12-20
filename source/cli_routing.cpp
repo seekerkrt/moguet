@@ -544,7 +544,7 @@ DryRunOperation classify_dry_run_operation(
             }
         }
 
-        if(parsed.source_selection == PackageSourceSelection::RepoOnly) {
+        if(parsed.source_selection == PackageSourceSelection::RepoOnly && !parsed.root_package_selection_requested) {
             return DryRunOperation::Unsupported;
         }
 

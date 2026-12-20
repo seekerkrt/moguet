@@ -28,6 +28,7 @@
 #include "source_preference.hpp"
 #include "system_source_upgrade.hpp"
 #include "trusted_cache.hpp"
+#include "xdg_paths.hpp"
 #include "terminal_safe_text.hpp"
 
 #include <algorithm>
@@ -1788,13 +1789,71 @@ void cmd_revert(
     }
 }
 
+namespace {
+struct CleanDirectory {
+    std::vector<std::pair<dev_t, ino_t>> ancestors;
+    fs::path missing;
+};
+
+CleanDirectory observe_clean_directory(const fs::path& directory) {
+    CleanDirectory result;
+    fs::path prefix;
+    for(const auto& component : directory) {
+        prefix /= component;
+        if(!result.missing.empty()) {
+            result.missing /= component;
+            continue;
+        }
+        struct stat entry{};
+        if(lstat(prefix.c_str(), &entry) != 0) {
+            if(errno == ENOENT) {
+                result.missing = component;
+                continue;
+            }
+        } else if(S_ISDIR(entry.st_mode)) {
+            result.ancestors.emplace_back(entry.st_dev, entry.st_ino);
+            continue;
+        }
+        // TRANSLATORS: The placeholders name the cache, config and state environment variables.
+        throw std::runtime_error(localization::format_translated_message(
+            "Cannot verify clean paths. Use accessible, non-symlink directories for {}, {} and {}.", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME"));
+    }
+    return result;
+}
+
+bool contains_clean_directory(const CleanDirectory& parent, const CleanDirectory& child) {
+    // Existing ancestors can be aliases. Below the last existing directory
+    // only whole path components can establish containment.
+    if(parent.missing.empty()) {
+        return std::find(child.ancestors.begin(), child.ancestors.end(), parent.ancestors.back()) != child.ancestors.end();
+    }
+    return parent.ancestors.back() == child.ancestors.back() &&
+           std::mismatch(parent.missing.begin(), parent.missing.end(), child.missing.begin(), child.missing.end()).first == parent.missing.end();
+}
+} // namespace
+
+void require_separate_clean_paths() {
+    const auto paths = xdg_paths::resolve_process_environment();
+    const auto cache = observe_clean_directory(paths.cache.directory);
+    for(const auto* path : {&paths.config.directory, &paths.state.directory}) {
+        const auto persistent = observe_clean_directory(*path);
+        if(contains_clean_directory(cache, persistent) || contains_clean_directory(persistent, cache)) {
+            // TRANSLATORS: The placeholders name the cache, config and state environment variables.
+            throw std::runtime_error(localization::format_translated_message(
+                "Cache overlaps configuration or state. Set {} apart from {} and {} before cleaning.", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME"));
+        }
+    }
+}
+
 int cmd_clean(const AppConfig& config) {
+    require_separate_clean_paths();
     // POLICY(#175,#305): new Moguet XDG cache rootだけをadoptし、全targetの
     // descriptor-relative preflight capabilityをpacman/promptより前に構築する。
     // 同じmove-only capabilityをconsumeまで保持し、opaque generationを再検証する。
     ValidatedCacheRoot cache = prepare_process_cache_root();
     PreparedCacheCleanup cleanup =
         preflight_cache_cleanup(cache);
+    require_separate_clean_paths();
     const bool cache_has_entries = !cleanup.empty();
     bool failed = false;
     Logger::info(localization::translate_message(
@@ -1823,6 +1882,7 @@ int cmd_clean(const AppConfig& config) {
             try {
                 // new root内のlegacy-named logもordinary cache entry。legacy sibling
                 // rootやXDG state/configは列挙・削除対象へ入らない。
+                require_separate_clean_paths();
                 remove_preflighted_cache_paths(std::move(cleanup));
             } catch(const std::exception& e) {
                 // TRANSLATORS: The placeholders are the Moguet identity and a cache cleanup diagnostic.

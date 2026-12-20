@@ -2,6 +2,7 @@
 
 #include "app_config.hpp"
 #include "cache_authority.hpp"
+#include "git_remote_revision_observer.hpp"
 #include "interactive_confirmation.hpp"
 #include "localization.hpp"
 
@@ -1281,6 +1282,10 @@ void PreparedUpgradeAllAurPreflight::prepare_aur_query_stage(const AppConfig& co
         aur_query_result_.emplace(
             query_aur_updates_for_foreign_inventory(
                 foreign_inventory_.inventory, aur_update_query_policy(config.user_config)));
+    } catch(const GitObservationCancelled&) {
+        // Ordinary failures still allow independent registered-source observations
+        // in dry-run. Cancellation must unwind that entire observation sequence.
+        throw;
     } catch(const std::exception& error) {
         issues_.push_back(make_issue(
             UpgradeAllOperationIssueKind::AurQueryFailed,
@@ -1689,7 +1694,17 @@ UpgradeAllOperationResult execute_prepared_upgrade_all_operation(
             result, UpgradeAllOperationPhase::AurQuery, error.what());
         return result;
     }
-    aur_preflight.prepare_aur_query_stage(config);
+    try {
+        aur_preflight.prepare_aur_query_stage(config);
+    } catch(const GitObservationCancelled& stop) {
+        // Unlike dry-run, execution has committed system/source results to retain.
+        result.status = UpgradeAllOperationStatus::StoppedOnAurCancellation;
+        result.stopped_phase = UpgradeAllOperationPhase::AurQuery;
+        result.aur.status = UpgradeAllAurPhaseStatus::NotAttempted;
+        result.aur.observation_cancellation = AurUpdateGitObservationCancellation{stop.signal_number(), stop.outcome()};
+        result.aur.diagnostic = stop.what();
+        return result;
+    }
     if(stop_for_aur_preflight_failure(result, aur_preflight)) {
         return result;
     }

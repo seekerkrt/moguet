@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstddef>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -318,6 +319,25 @@ struct GitRemoteRevisionTimeout {
 
     bool operator==(const GitRemoteRevisionTimeout&) const = default;
 };
+
+// Parent cancellation stops the entire observation sequence. It is not a
+// recoverable remote failure, even when the child caught the signal.
+class GitObservationCancelled final : public std::runtime_error {
+    int signal_;
+    BoundedProcessOutcome outcome_;
+
+public:
+    explicit GitObservationCancelled(const BoundedCapturedProcessResult& result);
+    int signal_number() const noexcept {
+        return this->signal_;
+    }
+    const BoundedProcessOutcome& outcome() const noexcept {
+        return this->outcome_;
+    }
+};
+
+// Observation callers must abort the enclosing query on parent cancellation.
+[[nodiscard]] ExactGitBranchValidationResult validate_observed_git_branch(std::string_view branch_name);
 
 struct GitRemoteRevisionProcessFailure {
     GitRemoteRevisionObservationKey key;

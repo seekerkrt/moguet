@@ -581,6 +581,18 @@ void test_native_mutation_creation_boundary_and_identity() {
         read_preference_contents(package_name),
         "FIRST=alpha\nSECOND=beta\n");
 
+    for(const std::string contents : {"KEY=old", "KEY=old\r\n", "# comment", ""}) {
+        const std::string name = "append-separator";
+        write_preference(name, contents);
+        append_source_preference_assignment(name, "KEY=new");
+        const auto separator = !contents.empty() && contents.back() != '\n' ? "\n" : "";
+        expect_equal("appended lines", read_preference_contents(name), contents + separator + "KEY=new\n");
+        const auto loaded = load_preference(name);
+        const bool duplicate = contents.starts_with("KEY=");
+        expect(loaded.ordered_assignments.size() == (duplicate ? 2u : 1u), "Lost appended assignment");
+        if(duplicate) expect_assignment(loaded, 0, "KEY", "old");
+        expect_assignment(loaded, duplicate ? 1 : 0, "KEY", "new");
+    }
     const SourcePreferenceLoaded before_replace =
         expect_strict_alternative<SourcePreferenceLoaded>(
             read_source_preference_strict(package_name),
@@ -1455,6 +1467,8 @@ void test_deterministic_descriptor_races_fail_closed() {
             "replacement mismatch preserved the untrusted artifact",
             artifact_contents, g_race_contents);
     }
+    expect(std::holds_alternative<SourcePreferenceFailure>(read_source_preference_strict(replace_package)),
+           "Strict read ignored displaced data alongside a canonical entry");
     fs::remove(replacement_artifacts.front());
     fs::remove(replacement_source);
 
@@ -1662,7 +1676,16 @@ void test_deterministic_descriptor_races_fail_closed() {
             "removal mismatch preserved the untrusted tombstone",
             artifact_contents, g_race_contents);
     }
+    for(int retry = 0; retry < 2; ++retry) {
+        const auto observed = read_source_preference_strict(remove_package);
+        expect(expect_strict_alternative<SourcePreferenceFailure>(observed, "interrupted removal").kind ==
+                       SourcePreferenceFailureKind::InvalidEntryName &&
+                   fs::exists(removal_artifacts.front()),
+               "Strict read hid or removed a tombstone");
+    }
+    expect(std::holds_alternative<SourcePreferenceAbsent>(read_source_preference_strict("race-remove")), "Tombstone affected another package");
     fs::remove(removal_artifacts.front());
+    expect(std::holds_alternative<SourcePreferenceAbsent>(read_source_preference_strict(remove_package)), "Clean absence rejected after recovery");
 
     const std::string post_remove_package = "race-post-remove-target";
     write_preference(post_remove_package, "ORIGINAL=post-remove\n");

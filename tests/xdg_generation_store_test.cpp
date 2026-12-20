@@ -129,6 +129,36 @@ void test_read_missing_does_not_create() {
             "missing lookup created the store");
 }
 
+void test_capacity_before_publication() {
+    for(bool reviewed : {false, true}) {
+        StoreFixture fixture;
+        auto& config = fixture.configuration;
+        if(reviewed) {
+            xdg_paths::EnvironmentSnapshot environment;
+            environment.xdg_state_home = fixture.state_home.string();
+            config.paths = xdg_paths::resolve_reviewed_source_state(environment);
+        }
+        config.temporary_leaf_prefix = reviewed ? "-.moguet-reviewed-source-" : "-.moguet-devel-build-provenance-";
+        const auto first = require_arm<XdgGenerationStorePublished>(
+            publish_xdg_generation_store(config, "schema=1\nvalue=a\n", std::nullopt), "first publication");
+        for(int i = 1; i < 4095; ++i)
+            write_bytes(fixture.unit_path() / (config.temporary_leaf_prefix + std::to_string(i)), "", 0600);
+        const auto next = require_arm<XdgGenerationStorePublished>(
+            publish_xdg_generation_store(config, "schema=1\nvalue=b\n", first.observed), "last free slot");
+        const auto refusal = require_arm<XdgGenerationStoreFailure>(
+            publish_xdg_generation_store(config, "schema=1\nvalue=c\n", next.observed), "full directory accepted a successor");
+        require(refusal.kind == XdgGenerationStoreFailureKind::RecordTooLarge, "wrong capacity failure");
+        require(require_arm<XdgGenerationStoreLoaded>(read_xdg_generation_store(config), "lost old history").observed == next.observed &&
+                    fs::exists(fixture.unit_path() / first.observed.leaf_name) &&
+                    std::distance(fs::directory_iterator(fixture.unit_path()), fs::directory_iterator()) == 4096,
+                "full store tip or history changed");
+        write_bytes(fixture.unit_path() / (config.temporary_leaf_prefix + "extra"), "", 0600);
+        require(require_arm<XdgGenerationStoreFailure>(read_xdg_generation_store(config), "oversize history accepted").kind ==
+                    XdgGenerationStoreFailureKind::RecordTooLarge,
+                "history read limit changed");
+    }
+}
+
 void test_publish_replace_and_stale_cas() {
     StoreFixture fixture;
     const auto first = require_arm<XdgGenerationStorePublished>(
@@ -735,6 +765,7 @@ int main() {
         test_resource_failures_preserve_commit_phase();
         test_managed_namespace_durability();
         test_read_missing_does_not_create();
+        test_capacity_before_publication();
         test_publish_replace_and_stale_cas();
         test_device_renumbering_preserves_history_and_fresh_publication();
         test_predecessor_binding_rejects_non_device_changes();

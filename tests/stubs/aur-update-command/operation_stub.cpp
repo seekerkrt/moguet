@@ -729,6 +729,12 @@ static AurUpdateQueryResult fixture_aur_update_query() {
                            test_scenario);
 }
 
+// This command fixture supplies classified entries. Coordinated transition
+// comparisons belong to the production-connected filtered operation tests.
+AurVersionRelation compare_aur_versions(const std::string&, const std::string&) {
+    throw std::logic_error("Unexpected coordinated comparison in the AUR command fixture.");
+}
+
 AurUpdateQueryResult query_installed_aur_updates(AurUpdateQueryPolicy policy) {
     append_event(policy == AurUpdateQueryPolicy::VersionOnly ? "query policy version-only" : "query policy tracking-enabled");
     auto query = fixture_aur_update_query();

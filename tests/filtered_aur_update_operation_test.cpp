@@ -1871,7 +1871,7 @@ void test_system_aur_repository_failure_stops_all_later_authority() {
 // Use the same installed/sync/AUR transport boundaries as #460, with the
 // production ordinary coordinator, observer, collector, assessor and reducer.
 void test_coordinated_execution_boundaries() {
-    for(const std::string scenario : {"policy-before-remove", "policy-before-repo", "policy-new-owner", "policy-no-confirm", "policy-skip-diff", "success", "dependency", "decline", "cancel", "eof", "noninteractive", "noconfirm",
+    for(const std::string scenario : {"tool-first", "declaration-changed", "same", "equal", "older", "uncomparable", "became-same", "policy-before-remove", "policy-before-repo", "policy-new-owner", "policy-no-confirm", "policy-skip-diff", "success", "dependency", "decline", "cancel", "eof", "noninteractive", "noconfirm",
                                       "confirmation-exception", "confirmation-unknown", "input-failure", "candidate-changed", "reason-changed", "runtime-changed",
                                       "replacement-changed", "installed-changed", "removal-changed", "remove-failure", "repo-failure", "repo-post-state",
                                       "aur-changed", "aur-query-failure", "aur-missing", "aur-update-query-failure", "plan-changed", "source-failure", "build-failure", "install-failure", "cleanup-failure",
@@ -1903,14 +1903,26 @@ void test_coordinated_execution_boundaries() {
             {"virtualbox", {}, "7.2.16-1"}, {"virtualbox-ext-oracle", {"virtualbox=7.2.16"}, "7.2.16-1"}};
         state.repository_candidate = RepositoryPackagePresent{"extra", 0, "virtualbox", "virtualbox", ObservedVersion::available(ObservedVersionSource::RepositoryExactPackage, "7.2.18-1"), std::vector<std::string>{"extra"}, {}};
         auto replacement = package_info("virtualbox-ext-oracle", "virtualbox-ext-oracle", "7.2.18-1");
+        if(scenario == "same") replacement.Version = "7.2.16-1";
+        if(scenario == "equal") replacement.Version = "7.2.16";
+        if(scenario == "older") replacement.Version = "7.2.15-1";
+        if(scenario == "uncomparable") replacement.Version.assign(32 * static_cast<std::size_t>(sysconf(_SC_PAGESIZE)), '9');
         const auto requirement = parse_dependency_requirement("virtualbox=7.2.18");
         replacement.Depends = {"virtualbox=7.2.18"};
         replacement.constraint_metadata = AurPackageConstraintMetadata{replacement.Name, replacement.PackageBase, ObservedVersion::available(ObservedVersionSource::AurExactPackage, replacement.Version), {*requirement.requirement()}, {}, {}, {}, {}};
+        const bool multi_role = scenario == "tool-first" || scenario == "declaration-changed";
+        if(multi_role) {
+            replacement.MakeDepends = {"tool", "virtualbox=7.2.18", "tool"};
+            replacement.CheckDepends = {"tool", "virtualbox=7.2.18"};
+            auto tool = *parse_dependency_requirement("tool").requirement();
+            replacement.constraint_metadata->make_depends = {tool, *requirement.requirement(), tool};
+            replacement.constraint_metadata->check_depends = {tool, *requirement.requirement()};
+        }
         query_stub::enqueue_info_strict_result(replacement);
         auto changed = replacement;
-        changed.Version = "7.2.20-1";
+        changed.Version = scenario == "became-same" ? "7.2.16-1" : "7.2.20-1";
         changed.constraint_metadata->package_version = ObservedVersion::available(ObservedVersionSource::AurExactPackage, changed.Version);
-        query_stub::enqueue_info_strict_result(scenario == "replacement-changed" ? changed : replacement);
+        query_stub::enqueue_info_strict_result((scenario == "replacement-changed" || scenario == "became-same") ? changed : replacement);
         if(scenario == "aur-query-failure")
             query_stub::enqueue_info_strict_failure("fixture fresh AUR timeout");
         else if(scenario == "aur-missing")
@@ -1949,6 +1961,8 @@ void test_coordinated_execution_boundaries() {
                 {"virtualbox", {}, "7.2.18-1"}, {"virtualbox-ext-oracle", {scenario == "post-runtime" ? "virtualbox=7.2.16" : "virtualbox=7.2.18"}, "7.2.18-1"}};
         };
         BuildPlan plan = root_plan({{"virtualbox-ext-oracle", "virtualbox-ext-oracle"}});
+        plan.aur_root_observations.push_back(*replacement.constraint_metadata);
+        if(scenario == "declaration-changed") plan.aur_root_observations.front().make_depends.pop_back();
         plan.planned_relation_observations.push_back({PackageRelationObservedPackage{replacement.Name, replacement.PackageBase, scenario == "plan-changed" ? changed.constraint_metadata->package_version : replacement.constraint_metadata->package_version, {}, PackageRelationAurSourceIdentity{replacement.Name, replacement.PackageBase}, PackageRelationObservationRole::PlannedTarget, {{0, replacement.Name}}}, {}});
         BuildPlanDependencyEdge edge{replacement.Name, replacement.PackageBase, "virtualbox=7.2.18",
                                      PackageRole::RuntimeDependency, DependencyKind::Installed, "virtualbox", std::nullopt, std::nullopt};
@@ -1956,6 +1970,21 @@ void test_coordinated_execution_boundaries() {
         edge.resolved_candidate = InstalledExactPackage{"virtualbox", ObservedVersion::available(ObservedVersionSource::InstalledExactPackage, "7.2.18-1")};
         edge.constraint_evaluation = ConstraintEvaluation::satisfied();
         plan.dependency_edges.push_back(edge);
+        if(multi_role) {
+            for(auto role : {PackageRole::BuildDependency, PackageRole::CheckDependency}) {
+                edge.role = role;
+                plan.dependency_edges.push_back(edge);
+            }
+            edge.dependency_spec = "tool";
+            edge.requirement = *parse_dependency_requirement("tool").requirement();
+            edge.resolved_package_name = "tool";
+            edge.resolved_candidate = InstalledExactPackage{"tool", ObservedVersion::available(ObservedVersionSource::InstalledExactPackage, "1-1")};
+            edge.constraint_evaluation = ConstraintEvaluation::unconstrained();
+            for(auto role : {PackageRole::BuildDependency, PackageRole::CheckDependency}) {
+                edge.role = role;
+                plan.dependency_edges.push_back(edge);
+            }
+        }
         return_build_plan(plan, {replacement.Name});
         if(scenario == "source-failure") preparation_stub::fail_reviewed_state_preflight_on_call(1, "fixture source preflight failure");
         AppConfig config;
@@ -1989,9 +2018,17 @@ void test_coordinated_execution_boundaries() {
             execution_stub::enqueue_cleanup_failure(expected, replacement.PackageBase, selected, {}, "fixture cleanup failure");
         else
             execution_stub::enqueue_success(expected, replacement.PackageBase, selected);
-        auto result = execute_prepared_system_aur_update_operation(prepare_system_aur_update_fixture({"-Syu"}, config), config);
+        const std::string operation = scenario == "equal" || scenario == "dependency" ? "-Su" : "-Syu";
+        auto result = execute_prepared_system_aur_update_operation(prepare_system_aur_update_fixture({operation}, config), config);
         expect(result.coordinated_transition.has_value(), scenario + ": coordinated result missing");
         auto& coordinated = *result.coordinated_transition;
+        if(scenario == "same" || scenario == "equal" || scenario == "older" || scenario == "uncomparable") {
+            expect(!result.is_success() && !coordinated.has_partial_completion() && !coordinated.diagnostic.empty() &&
+                       std::find(state.observation_calls.begin(), state.observation_calls.end(), "confirmation") == state.observation_calls.end() &&
+                       state.removal_calls == 0 && state.ordered_argument_calls.empty() && execution_stub::event_history().empty(),
+                   scenario + ": non-upgrade must stop before confirmation");
+            continue;
+        }
         if(policy_case) {
             expect(query_stub::info_many_call_history().empty() && query_stub::version_comparisons().empty(), scenario + ": comparison crossed policy fence");
             const bool removed = scenario == "policy-before-repo";
@@ -2006,13 +2043,15 @@ void test_coordinated_execution_boundaries() {
             std::cout << scenario << ": approved/revalidated; removal=" << state.removal_calls << " repository=0 source/install=0 partial=" << removed << '\n';
             continue;
         }
-        const bool success = scenario == "success" || scenario == "dependency";
+        const bool success = scenario == "success" || scenario == "dependency" || scenario == "tool-first";
         const std::map<std::string, CrossSourceExecutionPhase> expected_stops{
             {"repo-primary-failure", CrossSourceExecutionPhase::RepositoryPostState},
             {"repo-dual-failure", CrossSourceExecutionPhase::RepositoryPostState},
             {"reason-primary-failure", CrossSourceExecutionPhase::InstallReasonRestoration},
             {"reason-dual-failure", CrossSourceExecutionPhase::InstallReasonRestoration},
             {"success", CrossSourceExecutionPhase::Complete},
+            {"tool-first", CrossSourceExecutionPhase::Complete},
+            {"declaration-changed", CrossSourceExecutionPhase::AurReplacement},
             {"dependency", CrossSourceExecutionPhase::Complete},
             {"decline", CrossSourceExecutionPhase::Confirmation},
             {"cancel", CrossSourceExecutionPhase::Confirmation},
@@ -2025,6 +2064,7 @@ void test_coordinated_execution_boundaries() {
             {"candidate-changed", CrossSourceExecutionPhase::Revalidation},
             {"reason-changed", CrossSourceExecutionPhase::Revalidation},
             {"runtime-changed", CrossSourceExecutionPhase::Revalidation},
+            {"became-same", CrossSourceExecutionPhase::Revalidation},
             {"replacement-changed", CrossSourceExecutionPhase::Revalidation},
             {"installed-changed", CrossSourceExecutionPhase::Revalidation},
             {"removal-changed", CrossSourceExecutionPhase::Revalidation},
@@ -2061,7 +2101,7 @@ void test_coordinated_execution_boundaries() {
             expect(coordinated.post_state == CrossSourceExecutionPhaseStatus::Completed &&
                        coordinated.install_reason == CrossSourceExecutionPhaseStatus::Completed,
                    "Successful exact relation/reason not verified");
-            expect(state.removal_calls == 1 && repository_stub::ordered_argument_calls() == std::vector<std::vector<std::string>>{{"-Syu"}}, "Wrong coordinated mutations");
+            expect(state.removal_calls == 1 && repository_stub::ordered_argument_calls() == std::vector<std::vector<std::string>>{{operation}}, "Wrong coordinated mutations");
             expect(execution_stub::call_history().size() == 1 &&
                        execution_stub::call_history().front().ordered_required_targets.front().expected_full_version == replacement.Version,
                    "Confirmed version pin lost at safe AUR execution boundary");

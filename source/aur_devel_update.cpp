@@ -11,6 +11,7 @@
 #include <string_view>
 #include <utility>
 #include "aur_devel_update.hpp"
+#include "git_remote_revision_observer.hpp"
 #include "app_config.hpp"
 #include "devel_tracking_bootstrap.hpp"
 #include <unistd.h>
@@ -320,6 +321,7 @@ using RecipeObservationResult = std::variant<RecipeObservation, DevelTrackingBoo
 
 std::variant<SourceRevisionIdentity, DevelTrackingBootstrapUnavailable> parse_recipe_head(
     const BoundedCapturedProcessResult& observed) {
+    if(observed.cancellation_signal) throw GitObservationCancelled(observed);
     if(std::holds_alternative<BoundedProcessTimedOut>(observed.outcome))
         return DevelTrackingBootstrapUnavailable{Reason::RecipeHeadTimedOut};
     if(std::holds_alternative<BoundedProcessCaptureLimitExceeded>(observed.outcome) || observed.output.size() > MAX_RECIPE_HEAD_OUTPUT)
@@ -510,7 +512,7 @@ std::optional<Reason> bootstrap_source_unavailable_reason(const PackageChildIden
             const auto& selector = *source.vcs->selector;
             if(source.vcs->component_order != ParsedSourceVcsComponentOrder::FragmentOnly ||
                selector.recognized_role != ParsedSourceSelectorRole::Branch || selector.key != "branch" ||
-               !std::holds_alternative<ValidatedExactGitBranch>(validate_exact_git_branch(selector.value))) return Reason::UnsupportedSource;
+               !std::holds_alternative<ValidatedExactGitBranch>(validate_observed_git_branch(selector.value))) return Reason::UnsupportedSource;
         } else if(source.vcs->component_order != ParsedSourceVcsComponentOrder::None)
             return Reason::UnsupportedSource;
         try {
@@ -594,6 +596,8 @@ DevelTrackingBootstrapObservation observe_devel_tracking_bootstrap(const std::ve
         if(complete_installed_group(package) != group) return DevelTrackingBootstrapUnavailable{Reason::ObservationChanged};
         return std::shared_ptr<const DevelTrackingBootstrapTrial>(new DevelTrackingBootstrapTrial(
             package, recipe.revision, recipe.srcinfo, std::move(selected), *group, std::move(declared), *reviewed));
+    } catch(const GitObservationCancelled&) {
+        throw;
     } catch(const std::bad_alloc&) {
         throw;
     } catch(const std::exception&) {

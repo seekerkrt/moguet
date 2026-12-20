@@ -71,6 +71,8 @@ void cmd_revert(
     const std::vector<std::string>& targets,
     const AppConfig& config);
 
+// Check before default log creation and again at cleanup boundaries.
+void require_separate_clean_paths();
 int cmd_clean(const AppConfig& config);
 
 int cmd_upgrade(const AppConfig& config);

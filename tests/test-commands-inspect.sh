@@ -496,7 +496,10 @@ done
 setup_case deps-partial-failure
 export MOGUET_TEST_INSPECTION_SCENARIO=deps-partial-failure
 run_fail deps deps-first deps-fail deps-third
+assert_not_contains "Unknown dependencies:" "$stdout_file"
 assert_details_parity fail deps deps-first deps-fail deps-third
+assert_exact_line_count 1 "  deps-fail" "$stdout_file"
+assert_before "Unresolved dependencies:" "  deps-fail" "$stdout_file"
 assert_contains "Failed to inspect dependencies for deps-fail: fixture query failure" "$stderr_file"
 assert_before "Package         : deps-first" "Package         : deps-third" "$stdout_file"
 assert_not_contains "Package         : deps-fail" "$stdout_file"
@@ -1446,6 +1449,28 @@ assert_contains "AUR package metadata constraint projection failed: constraint-i
 
 # Issue #351 F5: an installed exact source is distinct from repository origin,
 # and local-database query failure remains a typed Unknown rather than absence.
+setup_case deps-direct-owner
+export MOGUET_TEST_INSPECTION_SCENARIO=deps-installed-source-classification
+run_ok deps deps-first installed-display-root
+assert_exact_line_count 1 "  foreign-installed" "$stdout_file"
+assert_before "Package         : installed-display-root" "Unknown dependencies:" "$stdout_file"
+assert_details_parity ok deps deps-first installed-display-root
+assert_exact_line_count 1 "  foreign-installed" "$stdout_file"
+
+setup_case deps-base-change
+export MOGUET_TEST_INSPECTION_SCENARIO=deps-base-change
+run_ok deps installed-display-root
+assert_contains "replacement-base" "$stdout_file"
+assert_not_contains "Unknown dependencies:" "$stdout_file"
+assert_contains "Unresolved dependencies:" "$stdout_file"
+
+setup_case deps-grandchild-owner
+export MOGUET_TEST_INSPECTION_SCENARIO=deps-installed-source-classification
+run_ok deps deps-parent deps-other
+assert_not_contains "Unknown dependencies:" "$stdout_file"
+assert_contains "Unresolved dependencies:" "$stdout_file"
+assert_exact_line_count 1 "  foreign-installed" "$stdout_file"
+
 setup_case deps-installed-source-classification
 export MOGUET_TEST_INSPECTION_SCENARIO=deps-installed-source-classification
 export MOGUET_TEST_PACMAN_INSTALLED_PACKAGES='foreign-installed'
@@ -1456,6 +1481,11 @@ assert_exact_line_count 1 "  foreign-installed" "$stdout_file"
 assert_before "Installed dependencies:" "  foreign-installed" "$stdout_file"
 assert_before "  foreign-installed" "Official repo dependencies:" "$stdout_file"
 assert_exact_line "  None" "$stdout_file"
+run_ok deps --recursive installed-display-root deps-first
+assert_contains "foreign-installed [installed]" "$stdout_file"
+assert_not_contains "foreign-installed [unknown]" "$stdout_file"
+assert_details_parity ok deps --recursive installed-display-root deps-first
+assert_contains "foreign-installed [installed]" "$stdout_file"
 echo "  ok: deps presents foreign installed exact packages as Installed"
 
 setup_case deps-installed-query-failure
@@ -1470,6 +1500,9 @@ assert_contains \
     "$stdout_file"
 assert_exact_line "  installed-query-failure>=1" "$stdout_file"
 assert_before "Unknown dependencies:" "  installed-query-failure>=1" "$stdout_file"
+run_ok deps --recursive installed-query-failure-root
+assert_contains "[unknown]" "$stdout_file"
+assert_contains "installed database query failure" "$stdout_file"
 echo "  ok: deps distinguishes installed absence from database query failure"
 
 setup_case plan-constraint-incomplete
@@ -1739,7 +1772,11 @@ for decision in different same requires-check unsupported unknown; do
         different) assert_contains 'observed-git 2.0-1 [Git revision update available]' "$stdout_file" ;;
         same) assert_not_contains '[Git revision update available]' "$stdout_file" ;;
         unknown) assert_contains 'Devel Git observation failed' "$stderr_file" ;;
-        requires-check) assert_contains 'local authority is unavailable or has changed' "$stdout_file" ;;
+        requires-check)
+            assert_contains 'local authority is unavailable or has changed' "$stdout_file"
+            assert_contains 'build provenance is missing' "$stdout_file"
+            assert_contains 'PackageBase observed-git' "$stdout_file"
+            ;;
         unsupported) assert_contains 'Devel automatic update is unsupported' "$stdout_file" ;;
     esac
     assert_no_foreign_update_mutation
@@ -1817,6 +1854,16 @@ mkdir -p "$locale_root"
 localedef --no-archive -i en_US -f UTF-8 "$locale_root/en_US.UTF-8"
 (
     export LOCPATH=$locale_root LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 LANGUAGE=ja
+    setup_case foreign-authoritative-requires-check-ja
+    export MOGUET_TEST_INSPECTION_SCENARIO=foreign-authoritative-requires-check
+    set_foreign_inventory 'observed-child 2.0-1 explicit'
+    run_ok -Qua --devel
+    assert_contains "PackageBase observed-suite" "$stdout_file"
+    assert_contains "observed-child" "$stdout_file"
+    assert_contains "ビルド来歴がありません" "$stdout_file"
+    assert_not_contains "observed-child 2.0-1 ->" "$stdout_file"
+    assert_no_foreign_update_mutation
+
     setup_case foreign-ordinary-failure-ja
     export MOGUET_TEST_INSPECTION_SCENARIO=foreign-ordinary-failure
     set_foreign_packages_101

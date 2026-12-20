@@ -16,6 +16,7 @@ std::size_t g_selected_provider_provides_info_queries = 0;
 std::size_t g_selected_provider_metadata_info_queries = 0;
 std::size_t g_unique_refresh_removal_info_queries = 0;
 std::size_t g_unique_refresh_failure_info_queries = 0;
+bool g_case21_exact = false;
 std::size_t g_unique_refresh_name_change_info_queries = 0;
 std::size_t g_case33_b_info_queries = 0;
 
@@ -69,6 +70,10 @@ bool is_leaf_package(const std::string& package_name) {
 } // namespace
 
 namespace dependency_plan_aur_rpc_stub {
+
+void set_case21_exact(bool available) {
+    g_case21_exact = available;
+}
 
 void reset_selected_provider_identity_queries() {
     g_selected_provider_identity_info_queries = 0;
@@ -199,6 +204,9 @@ std::optional<AurPackageInfo> AurClient::info(const std::string& package_name) {
         return package_info(package_name);
     }
 
+    if(package_name == "ordered-roles") {
+        return package_info(package_name, {"case3-shared"}, {"case2-build-dep", "case3-shared", "case2-build-dep"}, {"case2-build-dep", "case3-shared"});
+    }
     if(package_name == "case3-app") {
         return package_info(package_name, {"case3-shared"}, {"case3-shared"});
     }
@@ -317,6 +325,7 @@ std::optional<AurPackageInfo> AurClient::info(const std::string& package_name) {
             "case19-suite");
     }
 
+    if(package_name == "case21-virtual" && g_case21_exact) return package_info(package_name);
     if(package_name == "case21-app") {
         return package_info(package_name, {"case21-virtual"});
     }
@@ -435,6 +444,19 @@ std::optional<AurPackageInfo> AurClient::info(const std::string& package_name) {
         return package_info(
             package_name, {}, {}, {},
             {"unique-refresh-name-change-virtual=2"});
+    }
+    if(package_name == "release-drift") return package_info(package_name, {"changing-lib=1-1", "changing-lib=1-2"});
+    if(package_name == "changing-lib") {
+        static unsigned s_calls = 0;
+        auto info = package_info(package_name);
+        info.Version = ++s_calls == 1 ? "1-1" : "1-2";
+        return info;
+    }
+    if(package_name == "release-optional") return package_info(package_name, {"release-lib=1", "release-lib>1-1"});
+    if(package_name == "release-lib") {
+        auto info = package_info(package_name);
+        info.Version = "1-2";
+        return info;
     }
     if(package_name == "conflict-single-root") {
         return package_info(

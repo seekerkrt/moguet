@@ -2063,6 +2063,34 @@ for flag in --auto-accept-upstream --no-auto-accept-upstream; do
     assert_state_log_absent
 done
 
+setup_case dry-select-repository
+run_status_pty 0 '1-2\n' --dry-run -S --select --repo --needed select-repository
+assert_event_at 1 "root search repository select-repository"
+assert_no_mutation_events
+assert_state_log_absent
+assert_cache_root_absent
+
+setup_case dry-select-aur
+run_status_pty 1 'q\n' --dry-run -S --select --aur --needed select-scope
+assert_event_at 1 "root search aur select-scope"
+assert_no_mutation_events
+assert_state_log_absent
+
+setup_case dry-repo-invalid-local
+run_status 1 --dry-run -Su --repo --local
+assert_contains "Option --local is supported only with operation build." "$output_file"
+assert_command_log_empty
+assert_state_log_absent
+assert_cache_root_absent
+run_status 1 --dry-run -S --repo repo-a
+assert_command_log_empty
+run_status 1 --dry-run -S --select --repo -- --local
+assert_command_log_empty
+run_status 1 --dry-run -S --select --repo --config --local select-repository
+assert_not_contains "Option --local is supported only" "$output_file"
+assert_command_log_empty
+assert_state_log_absent
+
 setup_case select-repository-range-needed-one-transaction
 run_status_pty 0 '1-2\n' -S --select --repo --needed select-repository
 assert_details_selection_parity 0 '1-2\n' -S --select --repo --needed select-repository
@@ -2082,6 +2110,80 @@ assert_event_at 2 "$repository_group_transaction"
 assert_event_count 1 "$repository_group_transaction"
 assert_event_pattern_count 1 '^sudo pacman -S '
 assert_event_prefix_absent '^(pacman|pacman-conf|git|makepkg|aur) '
+
+setup_case mixed-conflict-dry
+write_repository_package repo-a
+export MOGUET_TEST_MIXED_CONFLICT=repo-a
+run_status 1 --details --dry-run -S repo-a mixed-aur
+assert_contains "Planned-target conflict confirmed" "$output_file"
+assert_no_mutation_events
+assert_cache_root_absent
+
+setup_case mixed-conflict-actual
+write_repository_package repo-a
+run_status 1 --noconfirm -S --needed mixed-aur repo-a
+assert_contains "Planned-target conflict confirmed" "$output_file"
+assert_no_mutation_events
+
+setup_case mixed-conflict-installed
+write_repository_package repo-a
+printf 'repo-a 1-1 explicit\n' > "$package_metadata_state"
+export MOGUET_TEST_FOREIGN_PACKAGE_INVENTORY_STATE_FILE=$package_metadata_state
+run_status 1 --details --dry-run -S repo-a mixed-aur
+assert_contains "Installed conflict" "$output_file"
+assert_no_mutation_events
+
+setup_case mixed-unknown-version
+write_repository_package repo-a
+export MOGUET_TEST_MIXED_CONFLICT='repo-a>=2'
+run_status 1 --details --dry-run -S repo-a mixed-aur
+assert_no_mutation_events
+unset MOGUET_TEST_MIXED_CONFLICT
+
+setup_case mixed-replaces
+write_repository_package repo-a
+export MOGUET_TEST_MIXED_REPLACES=repo-a
+run_status 1 --noconfirm -S repo-a mixed-aur
+assert_contains "Potential replacement impact" "$output_file"
+assert_no_mutation_events
+unset MOGUET_TEST_MIXED_REPLACES
+
+setup_case mixed-no-match
+write_repository_package repo-a
+export MOGUET_TEST_MIXED_CONFLICT=unrelated
+run_status 0 --details --dry-run -S repo-a mixed-aur
+assert_no_mutation_events
+
+setup_case mixed-selected-exact
+export MOGUET_TEST_MIXED_CONFLICT='mixed-virtual=2'
+export MOGUET_TEST_PACMAN_CONF_REPOSITORY_LIST='core
+extra'
+printf 'core mixed-repo 1 1\nextra mixed-repo 1 1\n' > "$repository_metadata_state"
+export MOGUET_TEST_ALPM_VERCMP_EXPECTED_LHS=2
+export MOGUET_TEST_ALPM_VERCMP_EXPECTED_RHS=2
+export MOGUET_TEST_ALPM_VERCMP_RESULT=0
+run_status_pty 1 '1 2\n' -S --select --needed select-mixed
+assert_contains "Planned-target conflict confirmed" "$output_file"
+assert_no_mutation_events
+run_status_pty 1 '1 2\n' --details --dry-run -S --select select-mixed
+assert_contains "Planned-target conflict confirmed" "$output_file"
+assert_no_mutation_events
+
+setup_case mixed-search-usage
+export MOGUET_TEST_MIXED_CONFLICT=unrelated
+export MOGUET_TEST_PACMAN_CONF_REPOSITORY_LIST='core
+archive
+extra'
+printf 'core mixed-repo 1 1\nextra mixed-repo 1 1\n' > "$repository_metadata_state"
+run_status_pty 0 '1 2\n' --details --dry-run -S --select select-mixed
+assert_no_mutation_events
+
+setup_case mixed-selected-missing
+write_repository_package mixed-repo
+run_status_pty 1 '1 2\n' -S --select select-mixed
+assert_contains "Repository authority changed" "$output_file"
+assert_no_mutation_events
+unset MOGUET_TEST_MIXED_CONFLICT
 
 setup_case select-mixed-repository-before-aur
 run_status_pty 0 '1 2\n' --noedit --nodiff -S --select --needed select-mixed
@@ -2133,6 +2235,28 @@ assert_event_prefix_absent '^(sudo|pacman|pacman-conf|git|makepkg) '
 assert_cache_entry_absent selected-base
 assert_cache_entry_absent resolved-base
 assert_state_log_absent
+
+for mode in later earlier shared; do
+    setup_case "sync-split-dependency-$mode"
+    export MOGUET_TEST_SPLIT_DEPENDENCY=$mode
+    export MOGUET_TEST_MAKEPKG_ARTIFACT_IDENTITIES='split-suite|split-one|1.0-1
+split-suite|split-two|1.0-1
+plan-b|plan-b|1.0-1'
+    if [ "$mode" = earlier ]; then
+        run_status 0 --noedit --nodiff -S --aur split-two split-one
+    else
+        run_status 0 --noedit --nodiff -S --aur split-one split-two
+    fi
+    dependency_clone="git clone https://aur.archlinux.org/plan-b.git plan-b"
+    suite_clone="git clone https://aur.archlinux.org/split-suite.git split-suite"
+    assert_event_before "$dependency_clone" "$suite_clone"
+    assert_event_count 1 "$dependency_clone"
+    assert_event_count 1 "$suite_clone"
+    assert_event_count 2 "makepkg -sc"
+    assert_event_pattern_count 1 '^sudo pacman -U -- .*split-one-'
+    assert_event_pattern_count 1 '^sudo pacman -U -- .*split-two-'
+    unset MOGUET_TEST_SPLIT_DEPENDENCY
+done
 
 setup_case select-same-package-base-aggregates-one-build
 MOGUET_TEST_MAKEPKG_ARTIFACT_IDENTITIES='split-suite|split-one|1.0-1

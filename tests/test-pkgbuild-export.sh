@@ -620,6 +620,35 @@ assert_exact_info_request clean-root
 assert_cache_root_absent
 assert_no_temporary_artifacts
 
+for spelling in slash multiple dot final-dot absolute; do
+    setup_case "export-parent-$spelling"
+    mkdir "$work_dir/exports"
+    parent=$work_dir/exports
+    case "$spelling" in
+        slash) argument=exports/ ;;
+        multiple) argument=exports/// ;;
+        dot) argument=.; parent=$work_dir ;;
+        final-dot) argument=./exports/. ;;
+        absolute) argument=$parent/// ;;
+    esac
+    export MOGUET_TEST_GIT_REMOTE_URL=https://aur.archlinux.org/clean-root.git
+    run_ok -G clean-root --output-dir="$argument"
+    assert_fixture_tree "$parent/clean-root"
+    assert_export_git_commands clean-root 2
+    run_fail -G clean-root --output-dir="$argument"
+    assert_contains "Export destination already exists" "$stderr_file"
+    assert_fixture_tree "$parent/clean-root"
+    assert_no_package_commands
+    assert_cache_root_absent
+done
+
+# The fixed system directory is an existing child. No clone or publication.
+setup_case export-filesystem-root
+test -d /usr
+run_fail -G root-parent-probe --output-dir=/
+assert_contains "Export destination already exists" "$stderr_file"
+assert_command_log_empty
+
 setup_case export-relative-parent-with-dotdot
 mkdir "$case_dir/exports"
 export MOGUET_TEST_GIT_REMOTE_URL=https://aur.archlinux.org/clean-root.git

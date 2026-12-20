@@ -86,11 +86,17 @@ std::optional<AurPackageInfo> fixture_info(const std::string& package_name) {
         return std::nullopt;
     }
 
+    if(package_name == "mixed-aur") {
+        auto info = package_info(package_name);
+        if(const auto* conflict = std::getenv("MOGUET_TEST_MIXED_CONFLICT")) info.Conflicts = {conflict};
+        if(const auto* replaces = std::getenv("MOGUET_TEST_MIXED_REPLACES")) info.Replaces = {replaces};
+        return info;
+    }
     if(package_name == "info-a" || package_name == "info-b" ||
        package_name == "info-installed" || package_name == "info-uninstalled" ||
        package_name == "plan-a" || package_name == "plan-b" ||
        package_name == "source-a" || package_name == "source-b" ||
-       package_name == "forced-official" || package_name == "mixed-aur" ||
+       package_name == "forced-official" ||
        package_name == "aur-presented" || package_name == "scope-aur" ||
        package_name == "system-update-a" ||
        package_name == "system-devel-git" ||
@@ -145,7 +151,11 @@ std::optional<AurPackageInfo> fixture_info(const std::string& package_name) {
         return package_info_with_base(package_name, "resolved-base");
     }
     if(package_name == "split-one" || package_name == "split-two") {
-        return package_info_with_base(package_name, "split-suite");
+        auto info = package_info_with_base(package_name, "split-suite");
+        if(const char* mode = std::getenv("MOGUET_TEST_SPLIT_DEPENDENCY")) {
+            if(package_name == "split-two" || std::string(mode) == "shared") info.Depends = {"plan-b"};
+        }
+        return info;
     }
 
     return std::nullopt;

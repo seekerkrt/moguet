@@ -1418,13 +1418,23 @@ std::optional<std::string> read_srcinfo_version(const fs::path& pkg_dir) {
     std::string line;
     while(std::getline(file, line)) {
         std::string trimmed = trim(line);
-        if(trimmed.starts_with("pkgver =")) {
-            pkgver = trim(trimmed.substr(trimmed.find('=') + 1));
-        } else if(trimmed.starts_with("pkgrel =")) {
-            pkgrel = trim(trimmed.substr(trimmed.find('=') + 1));
-        } else if(trimmed.starts_with("epoch =")) {
+        const auto separator = trimmed.find('=');
+        if(separator == std::string::npos) continue;
+        const auto key = trim(trimmed.substr(0, separator));
+        if(key != "pkgver" && key != "pkgrel" && key != "epoch") continue;
+        // A malformed duplicate cannot hide behind noncanonical spacing.
+        if(!trimmed.starts_with(key + " =")) return std::nullopt;
+        if(key == "pkgver") {
+            if(!pkgver.empty()) return std::nullopt;
+            pkgver = trim(trimmed.substr(separator + 1));
+            if(pkgver.empty()) return std::nullopt;
+        } else if(key == "pkgrel") {
+            if(!pkgrel.empty()) return std::nullopt;
+            pkgrel = trim(trimmed.substr(separator + 1));
+            if(pkgrel.empty()) return std::nullopt;
+        } else if(key == "epoch") {
             if(!epoch.empty()) return std::nullopt;
-            epoch = trim(trimmed.substr(trimmed.find('=') + 1));
+            epoch = trim(trimmed.substr(separator + 1));
             if(epoch.empty() ||
                epoch.find_first_not_of("0123456789") != std::string::npos) {
                 return std::nullopt;
@@ -2434,7 +2444,8 @@ SourceBuildExecutionResult execute_source_build_typed(
                 automatic_version_update = AutomaticAurVersionUpdateIntent{entry.aur_package->package_base, entry.aur_package->aur_name,
                                                                            entry.aur_package->version, entry.installed_version, entry.install_reason};
         } else if(effective == AurUpdateEffectiveState::RequiresCheck) {
-            auto answer = request_confirmation(localization::translate_message("Devel update requires check. Continue with an explicit reviewed rebuild?"), ConfirmationDefault::No, config.no_confirm);
+            const auto detail = devel_observation_detail(entry);
+            auto answer = request_confirmation(detail + " " + localization::translate_message("Devel update requires check. Continue with an explicit reviewed rebuild?"), ConfirmationDefault::No, config.no_confirm);
             if(const auto* accepted = std::get_if<ConfirmationAccepted>(&answer)) {
                 devel_confirmation = accepted->origin;
                 request.only_if_updated = false; // Explicit rebuild intent; still requires the normal reviewed pin.
@@ -2444,7 +2455,7 @@ SourceBuildExecutionResult execute_source_build_typed(
                 out.status = SourceBuildExecutionStatus::DevelRequiresCheckSkipped;
                 out.devel_update_query = devel_query;
                 out.devel_rebuild_confirmation = declined->origin;
-                out.diagnostic = localization::translate_message("Devel package requires check; explicit rebuild was not accepted.");
+                out.diagnostic = detail + " " + localization::translate_message("Devel package requires check; explicit rebuild was not accepted.");
                 return out;
             } else {
                 DiagnosticIdentity identity;
@@ -2461,28 +2472,32 @@ SourceBuildExecutionResult execute_source_build_typed(
             SourceBuildExecutionResult out;
             out.devel_update_query = devel_query;
             out.status = effective == AurUpdateEffectiveState::UpToDate ? SourceBuildExecutionStatus::UpToDate : SourceBuildExecutionStatus::AuthoritativeIncomplete;
-            // OFF skips Git observation, not the ordinary AUR query. Keep its
-            // failure reason distinct without authorizing source-baseline fallback.
-            if(entry.devel_assessment_origin == AurDevelAssessmentOrigin::DisabledByPolicy) {
-                switch(effective) {
-                    case AurUpdateEffectiveState::VersionComparisonUnavailable:
-                        // TRANSLATORS: The placeholders are the AUR project identity and exact child package name.
-                        out.diagnostic = localization::format_translated_message("{} version comparison is unavailable for {}; no automatic build.", "AUR", request.package_name);
-                        return out;
-                    case AurUpdateEffectiveState::NonAurForeign:
-                        // TRANSLATORS: The placeholders are the AUR project identity and exact child package name.
-                        out.diagnostic = localization::format_translated_message("Exact {} child {} was not found; no automatic build.", "AUR", request.package_name);
-                        return out;
-                    case AurUpdateEffectiveState::MetadataUnavailable:
-                        // TRANSLATORS: The placeholders are the AUR project identity and exact child package name.
-                        out.diagnostic = localization::format_translated_message("{} update metadata is unavailable for {}; no automatic build.", "AUR", request.package_name);
-                        return out;
-                    default: break;
-                }
+            // RPC and version failures precede Git refinement in both policies.
+            switch(effective) {
+                case AurUpdateEffectiveState::VersionComparisonUnavailable:
+                    // TRANSLATORS: The placeholders are the AUR project identity and exact child package name.
+                    out.diagnostic = localization::format_translated_message("{} version comparison is unavailable for {}; no automatic build.", "AUR", request.package_name);
+                    return out;
+                case AurUpdateEffectiveState::NonAurForeign:
+                    // TRANSLATORS: The placeholders are the AUR project identity and exact child package name.
+                    out.diagnostic = localization::format_translated_message("Exact {} child {} was not found; no automatic build.", "AUR", request.package_name);
+                    return out;
+                case AurUpdateEffectiveState::MetadataUnavailable:
+                    // TRANSLATORS: The placeholders are the AUR project identity and exact child package name.
+                    out.diagnostic = localization::format_translated_message("{} update metadata is unavailable for {}; no automatic build.", "AUR", request.package_name);
+                    return out;
+                case AurUpdateEffectiveState::UpToDate:
+                    out.diagnostic = localization::format_translated_message("{} revision matches the validated installed baseline.", "Git");
+                    break;
+                case AurUpdateEffectiveState::Unknown:
+                    out.diagnostic = devel_observation_detail(entry) + " " + localization::format_translated_message("Devel {} observation failed; no automatic build.", "Git");
+                    break;
+                case AurUpdateEffectiveState::Unsupported:
+                    out.diagnostic = localization::format_translated_message("Devel automatic update is unsupported: {}", devel_observation_detail(entry));
+                    break;
+                default:
+                    throw std::logic_error(localization::format_translated_message("Inconsistent {} update state.", "AUR"));
             }
-            out.diagnostic = effective == AurUpdateEffectiveState::UpToDate ? "Git revision matches the validated installed baseline." : effective == AurUpdateEffectiveState::Unknown     ? "Devel Git observation failed; no automatic build."
-                                                                                                                                     : effective == AurUpdateEffectiveState::RequiresCheck ? "Devel package requires check; no automatic build."
-                                                                                                                                                                                           : "Devel automatic update is unsupported.";
             return out;
         }
     }

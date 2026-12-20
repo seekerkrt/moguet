@@ -23,6 +23,7 @@ std::size_t strict_repo_provider_query_count();
 
 namespace dependency_plan_aur_rpc_stub {
 
+void set_case21_exact(bool available);
 void reset_selected_provider_identity_queries();
 
 } // namespace dependency_plan_aur_rpc_stub
@@ -1653,6 +1654,7 @@ void test_multiple_selected_repository_providers() {
         return ProviderSelectionSet::from_candidate_indices(stale, {2, 1});
     };
     BuildPlan plan = resolve_build_plan("case8-app", select_both);
+    expect(plan.aur_root_observations.size() == 1 && plan.aur_root_observations.front().depends.size() == 1, "Provider expansion changed the declaration");
     expect(plan.provided.size() == 2, "Repository set lost a decision");
     expect(plan.provided[0].provider == case8_repository_provider_a() &&
                plan.provided[1].provider == case8_repository_provider_b(),
@@ -1971,6 +1973,26 @@ void test_selected_provider_package_identity_conflict_guard() {
 }
 
 void test_selected_aur_provider_revalidation_boundary() {
+    for(const std::string route : {"build", "preflight", "fetch"}) {
+        std::size_t calls = 0;
+        ProviderSelectionCallback select = [&](const std::string&, const std::vector<ProvidedDependency>& candidates) -> std::optional<ProviderSelectionSet> {
+            ++calls;
+            dependency_plan_aur_rpc_stub::set_case21_exact(true);
+            return ProviderSelectionSet::from_candidate_indices(candidates, {2});
+        };
+        expect_exception([&] {
+            if(route == "build")
+                static_cast<void>(resolve_build_plan("case21-app", select));
+            else if(route == "fetch")
+                static_cast<void>(resolve_fetch_plan("case21-app", select));
+            else
+                static_cast<void>(resolve_build_plan_for_preflight({"case21-app"}, select));
+        },
+                         "Previously selected provider is no longer a candidate for dependency: case21-virtual");
+        const auto exact = resolve_build_plan("case21-app", select);
+        expect(calls == 1 && exact.provided.empty(), "Initial exact resolution must not prompt");
+        dependency_plan_aur_rpc_stub::set_case21_exact(false);
+    }
     std::size_t callback_count = 0;
     ProviderSelectionCallback select_changed_provider =
         [&callback_count](
@@ -2181,6 +2203,15 @@ void test_unique_aur_provider_refresh_firewall() {
 }
 
 void test_invocation_conflicts_before_provider_prompt() {
+    bool refused_drift = false;
+    try {
+        static_cast<void>(resolve_build_plan_for_preflight({"release-drift"}));
+    } catch(const std::exception& error) {
+        refused_drift = std::string_view(error.what()).find("Invalid") != std::string_view::npos;
+    }
+    expect(refused_drift, "Separate observations supplied incompatible versions of one exact candidate");
+    const auto compatible = resolve_build_plan_for_preflight({"release-optional"});
+    require_executable_build_plan("release-optional", compatible);
     const auto expect_conflict_before_prompt = [](
                                                    const std::function<void(const ProviderSelectionCallback&)>&
                                                        resolve) {
@@ -2650,6 +2681,15 @@ void test_supplemental_multi_root_contracts() {
         {{0, "case14-app"}});
     expect_legacy_order(repository_provider, {"case14-app"});
 
+    const auto ordered = resolve_build_plan_for_preflight({"ordered-roles"});
+    const auto shared_requirement = *parse_dependency_requirement("case3-shared").requirement();
+    const auto tool = *parse_dependency_requirement("case2-build-dep").requirement();
+    const auto& original = ordered.aur_root_observations.at(0);
+    expect(original.depends == std::vector{shared_requirement} &&
+               original.make_depends == std::vector{tool, shared_requirement, tool} &&
+               original.check_depends == std::vector{tool, shared_requirement} &&
+               ordered.dependency_edges.size() == 5,
+           "Role order or repeated declaration lost");
     BuildPlan all_roles = resolve_build_plan(
         std::vector<std::string>{"case15-app", "case15-shared"});
     const PlannedPackageTarget& shared = require_package_target(all_roles, "case15-shared");

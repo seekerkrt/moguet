@@ -302,7 +302,9 @@ ConstraintEvaluation evaluate_dependency_requirement(
         ConstraintInvalidReason::InternalInvariantViolation);
 }
 
-RepositoryExactPackage repository_candidate(
+} // namespace
+
+RepositoryExactPackage project_repository_candidate(
     const RepositoryPackagePresent& present,
     const std::string& package_name) {
     const ObservedVersion observed_version =
@@ -318,6 +320,8 @@ RepositoryExactPackage repository_candidate(
         observed_version,
         present.provides, present.architecture};
 }
+
+namespace {
 
 AurResolvedDependencyCandidate aur_candidate(
     const AurPackageInfo& package) {
@@ -804,7 +808,17 @@ std::vector<RecursiveDependencyNode> resolve_recursive_dependency(
             node.kind = DependencyKind::AmbiguousProvider;
             node.provider_candidates = providers;
         } else {
-            node.kind = DependencyKind::Unknown;
+            // As in the direct plan, only a complete, empty provider search
+            // permits the installed-exact fallback. Absence is not a DB error.
+            const auto installed = query_installed_exact_package_strict(node.package_name);
+            if(std::holds_alternative<InstalledExactPackage>(installed)) {
+                node.kind = DependencyKind::Installed;
+            } else {
+                node.kind = DependencyKind::Unknown;
+                if(const auto* failure = std::get_if<InstalledExactPackageQueryFailure>(&installed))
+                    Logger::warn(localization::format_translated_message(
+                        "Installed package metadata for {} is unavailable: {}", node.package_name, failure->failure.diagnostic));
+            }
         }
 
         if(resolved_providers.empty()) return {node};
@@ -953,7 +967,7 @@ PackageRelationRootAttribution relation_root_attribution(
 void add_planned_relation_observation(
     BuildPlan& plan,
     PlannedPackageRelationObservation observation,
-    const RootTargetIdentity& root) {
+    const RootTargetIdentity& root, bool explicit_repository_root = false) {
     if(observation.package.role !=
        PackageRelationObservationRole::PlannedTarget) {
         throw std::logic_error(
@@ -975,6 +989,15 @@ void add_planned_relation_observation(
     if(existing == plan.planned_relation_observations.end()) {
         plan.planned_relation_observations.push_back(std::move(observation));
         return;
+    }
+    // A transaction root and an already planned dependency must describe
+    // the same repository snapshot before their attributions can be merged.
+    if(explicit_repository_root) {
+        auto package = observation.package;
+        package.roots = existing->package.roots;
+        if(package != existing->package)
+            throw std::runtime_error(localization::translate_message(
+                "Repository authority changed during sync build-plan resolution."));
     }
     // POLICY(#353): Existing BuildPlan metadata uses the first package
     // snapshot as its invocation authority. Observation collection must not
@@ -1326,14 +1349,32 @@ void project_build_plan_constraint_conflicts(BuildPlan& plan) {
         static_cast<void>(identity);
         std::vector<ConsumerDependencyRequirement> requirements;
         requirements.reserve(indices.size());
+        // Satisfying different bounds with different revisions of the same
+        // candidate is not evidence of a single executable version.
+        const ObservedVersion* version = nullptr;
+        bool changed = false;
         for(const std::size_t index : indices) {
+            const auto& edge = plan.dependency_edges[index];
+            if(edge.resolved_candidate) {
+                const auto& current = std::visit([](const auto& candidate) -> const ObservedVersion& {
+                    if constexpr(requires { candidate.package_version; })
+                        return candidate.package_version;
+                    else if constexpr(requires { candidate.observed_version; })
+                        return candidate.observed_version;
+                    else
+                        return candidate.provided_version;
+                },
+                                                 *edge.resolved_candidate);
+                if(version && *version != current) changed = true;
+                version = &current;
+            }
             requirements.push_back(
                 std::get<ConsumerDependencyRequirement>(
                     plan.dependency_edges[index]
                         .requirement.value()));
         }
-        const std::optional<ConstraintEvaluation> conflict =
-            project_conflicting_constraint_invocation(requirements);
+        auto conflict = project_conflicting_constraint_invocation(requirements);
+        if(!conflict && changed) conflict = ConstraintEvaluation::invalid(ConstraintInvalidReason::InvalidVersionIdentity);
         if(!conflict.has_value()) continue;
         for(const std::size_t index : indices) {
             plan.dependency_edges[index].constraint_evaluation =
@@ -1514,7 +1555,7 @@ void resolve_build_plan_dependency(
             require_constructible_build_plan_constraints(plan);
             return;
         }
-        RepositoryExactPackage candidate = repository_candidate(
+        RepositoryExactPackage candidate = project_repository_candidate(
             present_repository_package.value(), dep_name);
         add_planned_relation_observation(
             plan,
@@ -1925,6 +1966,7 @@ void collect_aur_build_plan(
         return;
     }
 
+    if(depth == 0) plan.aur_root_observations.push_back(info->constraint_metadata.value());
     // POLICY(#150): visited packageで再帰を打ち切る場合も、package単位のraw metadataは先に保持する。
     add_build_plan_metadata_risk(plan, info.value());
     // POLICY(#218/#268): role/rootとPackageBase child identityはpackage visitedより先にmergeする。
@@ -2203,7 +2245,35 @@ auto resolve_with_provider_interaction(
         return ProviderSelectionSet::from_candidate_indices(
             candidates, current_indices);
     };
-    return resolve_once(reuse_selection);
+    auto resolved = resolve_once(reuse_selection);
+    // An exact candidate bypasses the callback. Check every original edge,
+    // since another parent may still have consumed the same selection.
+    const auto& current = provider_interaction_plan(resolved).dependency_edges;
+    for(const auto& edge : provider_interaction_plan(discovered).dependency_edges) {
+        if(!edge.requirement || (edge.kind != DependencyKind::AmbiguousProvider && edge.kind != DependencyKind::Provided)) continue;
+        const auto* requirement = std::get_if<ConsumerDependencyRequirement>(&*edge.requirement);
+        if(!requirement) continue;
+        const auto chosen = selections.find(requirement->package_name());
+        const auto same_edge = [&](const auto& candidate) {
+            return candidate.parent_package_name == edge.parent_package_name &&
+                   candidate.parent_package_base == edge.parent_package_base &&
+                   candidate.role == edge.role && candidate.dependency_spec == edge.dependency_spec;
+        };
+        if(chosen == selections.end()) {
+            if(edge.kind == DependencyKind::AmbiguousProvider &&
+               std::none_of(current.begin(), current.end(), [&](const auto& candidate) {
+                   return same_edge(candidate) && candidate.kind == DependencyKind::AmbiguousProvider;
+               })) throw std::runtime_error(localization::format_translated_message("Provider candidates changed during invocation resolution: {}", requirement->package_name()));
+            continue;
+        }
+        for(const auto& member : chosen->second.members()) {
+            if(std::none_of(current.begin(), current.end(), [&](const auto& candidate) {
+                   return same_edge(candidate) && candidate.provider_resolution == ProviderResolutionKind::UserSelected &&
+                          candidate.resolved_provider && same_selected_provider_revalidation_contract(member, *candidate.resolved_provider);
+               })) throw std::runtime_error(localization::format_translated_message("Previously selected provider is no longer a candidate for dependency: {}", chosen->first));
+        }
+    }
+    return resolved;
 }
 
 BuildPlan resolve_build_plan_with_interaction(
@@ -2378,6 +2448,32 @@ std::vector<BuildPlanMetadataRisk> collect_build_plan_metadata_risks(const AurPa
     BuildPlan plan;
     add_build_plan_metadata_risk(plan, pkg);
     return std::move(plan.metadata_risks);
+}
+
+BuildPlan resolve_sync_build_plan(
+    const std::vector<std::string>& targets,
+    const ProviderSelectionCallback& select_provider,
+    const std::vector<std::size_t>& invocation_indices,
+    const std::function<std::vector<SyncRelationRoot>()>& observe_repository_roots) {
+    auto plan = resolve_with_provider_interaction([&](const ProviderSelectionCallback& selector) {
+        return resolve_build_plan_once(targets, BuildPlanResolutionMode::Legacy, selector);
+    },
+                                                  select_provider);
+    bool has_declarations = false;
+    for(auto& observation : plan.planned_relation_observations) {
+        has_declarations |= !observation.declarations.empty();
+        for(auto& root : observation.package.roots) {
+            root.invocation_index = invocation_indices.at(root.invocation_index);
+        }
+    }
+    if(has_declarations) {
+        for(const auto& root : observe_repository_roots()) {
+            auto observation = project_repository_planned_relation_observation(root.package, {});
+            add_planned_relation_observation(plan, std::move(observation), root.root, true);
+        }
+    }
+    finalize_build_plan_relation_assessments(plan);
+    return plan;
 }
 
 BuildPlan resolve_build_plan(const std::string& target) {

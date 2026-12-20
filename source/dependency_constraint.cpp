@@ -638,72 +638,50 @@ std::optional<ConstraintEvaluation> project_conflicting_constraint_invocation(
             "Conflicting constraint projection requires one package identity.");
     }
 
-    const DependencyVersionConstraint* equality = nullptr;
-    const DependencyVersionConstraint* lower_bound = nullptr;
-    const DependencyVersionConstraint* upper_bound = nullptr;
+    // libalpm compares pkgrel only when both operands include it. Keep
+    // separate extrema: equality across those groups is not transitive.
+    struct Bounds {
+        const DependencyVersionConstraint* lower = nullptr;
+        const DependencyVersionConstraint* upper = nullptr;
+    };
+    Bounds version, release;
     for(const auto& requirement : requirements) {
-        if(!requirement.constraint().has_value()) continue;
-        const DependencyVersionConstraint& constraint =
-            requirement.constraint().value();
-        switch(constraint.relation()) {
-            case DependencyVersionRelation::Equal:
-                if(equality != nullptr &&
-                   compare_arch_package_versions(
-                       equality->version(), constraint.version()) !=
-                       ArchVersionOrdering::Equal) {
-                    return ConstraintEvaluation(
-                        ConstraintSatisfaction::Conflicting, std::nullopt,
-                        std::nullopt,
-                        ConstraintConflictReason::IncompatibleRequirements);
-                }
-                equality = &constraint;
-                break;
-            case DependencyVersionRelation::LessThan:
-            case DependencyVersionRelation::LessThanOrEqual:
-                if(upper_bound == nullptr ||
-                   is_stricter_upper_bound(constraint, *upper_bound)) {
-                    upper_bound = &constraint;
-                }
-                break;
-            case DependencyVersionRelation::GreaterThanOrEqual:
-            case DependencyVersionRelation::GreaterThan:
-                if(lower_bound == nullptr ||
-                   is_stricter_lower_bound(constraint, *lower_bound)) {
-                    lower_bound = &constraint;
-                }
-                break;
-        }
+        if(!requirement.constraint()) continue;
+        const auto& constraint = *requirement.constraint();
+        auto& bounds = constraint.version().find('-') == std::string::npos ? version : release;
+        const auto relation = constraint.relation();
+        if(relation != DependencyVersionRelation::LessThan && relation != DependencyVersionRelation::LessThanOrEqual &&
+           (!bounds.lower || is_stricter_lower_bound(constraint, *bounds.lower))) bounds.lower = &constraint;
+        if(relation != DependencyVersionRelation::GreaterThan && relation != DependencyVersionRelation::GreaterThanOrEqual &&
+           (!bounds.upper || is_stricter_upper_bound(constraint, *bounds.upper))) bounds.upper = &constraint;
     }
 
-    if(equality != nullptr) {
-        for(const auto& requirement : requirements) {
-            if(!requirement.constraint().has_value()) continue;
-            const DependencyVersionConstraint& constraint =
-                requirement.constraint().value();
-            const ArchVersionOrdering ordering = compare_arch_package_versions(
-                equality->version(), constraint.version());
-            if(!relation_is_satisfied(constraint.relation(), ordering)) {
-                return ConstraintEvaluation(
-                    ConstraintSatisfaction::Conflicting, std::nullopt,
-                    std::nullopt,
-                    ConstraintConflictReason::IncompatibleRequirements);
+    for(const auto* lower : {&version, &release}) {
+        if(!lower->lower) continue;
+        for(const auto* upper : {&version, &release}) {
+            if(!upper->upper) continue;
+            const auto& low = *lower->lower;
+            const auto& high = *upper->upper;
+            const auto ordering = compare_arch_package_versions(low.version(), high.version());
+            if(ordering == ArchVersionOrdering::Less) continue;
+            // At a shared pkgver a strict release bound may still be met by
+            // another release, unless the pkgver-only side excludes it.
+            if(ordering == ArchVersionOrdering::Equal &&
+               !(is_strict_lower_bound(low.relation()) && (lower == upper || lower == &version)) &&
+               !(is_strict_upper_bound(high.relation()) && (lower == upper || upper == &version))) continue;
+
+            // A versioned Provide may itself omit pkgrel. Before declaring
+            // disjoint release intervals, test that witness against every bound.
+            if(lower == &release && upper == &release) {
+                const auto witness = low.version().substr(0, low.version().rfind('-'));
+                if(!witness.empty() && std::all_of(requirements.begin(), requirements.end(), [&](const auto& item) {
+                       return !item.constraint() || relation_is_satisfied(item.constraint()->relation(),
+                                                                          compare_arch_package_versions(witness, item.constraint()->version()));
+                   })) return std::nullopt;
             }
+            return ConstraintEvaluation(ConstraintSatisfaction::Conflicting, std::nullopt, std::nullopt,
+                                        ConstraintConflictReason::IncompatibleRequirements);
         }
-        return std::nullopt;
-    }
-
-    if(lower_bound == nullptr || upper_bound == nullptr) return std::nullopt;
-
-    const ArchVersionOrdering ordering = compare_arch_package_versions(
-        lower_bound->version(), upper_bound->version());
-    if(ordering == ArchVersionOrdering::Greater ||
-       (ordering == ArchVersionOrdering::Equal &&
-        (is_strict_lower_bound(lower_bound->relation()) ||
-         is_strict_upper_bound(upper_bound->relation())))) {
-        return ConstraintEvaluation(
-            ConstraintSatisfaction::Conflicting, std::nullopt,
-            std::nullopt,
-            ConstraintConflictReason::IncompatibleRequirements);
     }
     return std::nullopt;
 }

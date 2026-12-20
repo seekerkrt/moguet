@@ -684,7 +684,8 @@ bool installed_version_matches(const InstalledPackageQueryResult& observed,
 // fresh, confirmed candidate while preparing the existing safe AUR lifecycle.
 bool build_plan_matches_replacement(const BuildPlan& plan,
                                     const AurPackageConstraintMetadata& expected) {
-    if(plan.root_targets.size() != 1 || plan.root_targets.front().requested_name != expected.package_name)
+    if(plan.root_targets.size() != 1 || plan.root_targets.front().requested_name != expected.package_name ||
+       plan.aur_root_observations.size() != 1 || plan.aur_root_observations.front() != expected)
         return false;
     const PlannedPackageRelationObservation* root = nullptr;
     for(const auto& observed : plan.planned_relation_observations) {
@@ -693,6 +694,7 @@ bool build_plan_matches_replacement(const BuildPlan& plan,
         root = &observed;
     }
     if(!root || root->package.package_base != expected.package_base ||
+       root->package.source != PackageRelationSourceIdentity{PackageRelationAurSourceIdentity{expected.package_name, expected.package_base}} ||
        root->package.package_version != expected.package_version || root->declarations != expected.relations ||
        root->package.provides.size() != expected.provides.size()) return false;
     for(std::size_t i = 0; i < expected.provides.size(); ++i) {
@@ -710,7 +712,23 @@ bool build_plan_matches_replacement(const BuildPlan& plan,
             default: return false;
         }
     }
-    return runtime == expected.depends && build == expected.make_depends && check == expected.check_depends;
+    // Exact declarations were compared above. Independently verify edge
+    // coverage in both directions: one declaration can select many providers.
+    const auto covered = [](const auto& declarations, const auto& edges) {
+        const auto includes_all = [](const auto& items, const auto& required) {
+            return std::all_of(required.begin(), required.end(), [&](const auto& item) {
+                return std::find(items.begin(), items.end(), item) != items.end();
+            });
+        };
+        return includes_all(edges, declarations) && includes_all(declarations, edges);
+    };
+    return covered(expected.depends, runtime) && covered(expected.make_depends, build) && covered(expected.check_depends, check);
+}
+
+bool replacement_is_newer(const CrossSourceCoordinatedTransitionPlan& plan) {
+    const auto& replacement = std::get<AurReplacementCandidateQuerySuccess>(plan.correlation.evidence.aur_replacement).candidates.at(0);
+    const auto* version = replacement.package_version.version();
+    return version && compare_aur_versions(*version, plan.installed_foreign.value().version) == AurVersionRelation::NewerThanInstalled;
 }
 
 CrossSourceTransitionExecutionResult execute_coordinated_transition(
@@ -743,6 +761,12 @@ CrossSourceTransitionExecutionResult execute_coordinated_transition(
         return false;
     };
     try {
+        // A structurally ready plan must not fall back to an ordinary
+        // repository upgrade when its replacement cannot be reinstalled.
+        if(!replacement_is_newer(plan)) {
+            result.diagnostic = localization::translate_message("Cannot confirm a newer replacement version. No package mutation was attempted.");
+            return result;
+        }
         auto confirmation = confirm_cross_source_transition(plan, config);
         const auto* acceptance = std::get_if<ExplicitConfirmationAcceptance>(&confirmation);
         if(!acceptance || !acceptance->valid() || config.no_confirm) {
@@ -761,7 +785,7 @@ CrossSourceTransitionExecutionResult execute_coordinated_transition(
         result.revalidation = observe_cross_source_version_lock_correlation(
             CrossSourceVersionLockObservationBasis::BeforeRepositoryMutation);
         const auto* fresh = ready_transition(*result.revalidation);
-        if(!fresh || *fresh != plan) {
+        if(!fresh || !replacement_is_newer(*fresh) || *fresh != plan) {
             result.diagnostic = localization::translate_message("Cross-source state changed after confirmation; rerun required. No package mutation was attempted.");
             return result;
         }

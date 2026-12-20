@@ -1,5 +1,11 @@
 {
   "packages": {
+    "root-parent-probe": {
+      "Name": "root-parent-probe",
+      "PackageBase": "usr",
+      "Version": "1.0-1",
+      "Depends": []
+    },
     "clean-root": {
       "Name": "clean-root",
       "PackageBase": "clean-root",

@@ -102,6 +102,41 @@ void expect_explicit_tokens(ConfirmationDefault default_answer) {
     }
 }
 
+class FailingPromptBuffer final : public std::stringbuf {
+    int remaining_;
+
+public:
+    explicit FailingPromptBuffer(int remaining) : remaining_(remaining) {
+    }
+    int sync() override {
+        return this->remaining_-- > 0 ? 0 : -1;
+    }
+};
+
+void test_prompt_output_failure() {
+    for(auto answer : {ConfirmationDefault::Yes, ConfirmationDefault::No, ConfirmationDefault::None}) {
+        for(bool retry : {false, true}) {
+            FailingPromptBuffer buffer(retry ? 1 : 0);
+            std::ostream output(&buffer);
+            std::istringstream input(retry ? "invalid\nyes\n" : "yes\n");
+            const auto result = request_confirmation("Continue?", answer, false, true, input, output);
+            expect(std::holds_alternative<ConfirmationInputFailure>(result) && input.peek() == 'y', "Prompt flush failure consumed input");
+        }
+    }
+    std::istringstream input("yes\n");
+    std::ostringstream broken;
+    broken.setstate(std::ios::badbit);
+    expect(std::holds_alternative<ConfirmationInputFailure>(request_explicit_confirmation("Proceed?", false, true, input, broken)) &&
+               input.peek() == 'y',
+           "Explicit approval despite failed write");
+    FailingPromptBuffer buffer(0);
+    std::ostream throwing(&buffer);
+    throwing.exceptions(std::ios::badbit);
+    expect(std::holds_alternative<ConfirmationInputFailure>(request_explicit_confirmation("Proceed?", false, true, input, throwing)) &&
+               input.peek() == 'y',
+           "Explicit approval despite flush exception");
+}
+
 void test_default_yes_matrix() {
     const ConfirmationAccepted& default_accepted = expect_parse_result<
         ConfirmationAccepted>(
@@ -361,6 +396,7 @@ void test_sealed_explicit_acceptance() {
 
 int main() {
     try {
+        test_prompt_output_failure();
         test_default_yes_matrix();
         test_default_no_matrix();
         test_no_default_matrix();

@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <csignal>
 #include <filesystem>
 #include <iostream>
 #include <optional>
@@ -2200,6 +2201,20 @@ void test_upgrade_all_failure_only_presentation_keeps_attribution() {
             status_only_reason->source_kind ==
                 DiagnosticSourceKind::Aur,
         "Failure-only aggregate status was projected as empty normal output");
+
+    UpgradeAllOperationResult cancelled;
+    cancelled.status = UpgradeAllOperationStatus::StoppedOnAurCancellation;
+    cancelled.stopped_phase = UpgradeAllOperationPhase::AurQuery;
+    cancelled.aur.observation_cancellation = AurUpdateGitObservationCancellation{SIGINT, BoundedProcessExited{0}};
+    cancelled.aur.diagnostic = "cancelled observation";
+    for(const auto outcome : {OperationOutcome::PartialFailure, OperationOutcome::Inconsistent}) {
+        OperationStateProjection state;
+        state.outcome = outcome;
+        const auto projection = project_upgrade_all_presentation_with_operation_state(cancelled, state);
+        const auto expected = outcome == OperationOutcome::PartialFailure ? DiagnosticClass::Cancelled : DiagnosticClass::InternalInconsistency;
+        expect(projection.attention_items.size() == 1 && projection.attention_items.front().diagnostic_class == expected,
+               "Git cancellation presentation ignored the aggregate operation state");
+    }
 
     UpgradeAllOperationResult system_failure;
     system_failure.system_source.system.status =

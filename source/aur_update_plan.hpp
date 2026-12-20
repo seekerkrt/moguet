@@ -145,6 +145,9 @@ DevelUpdateAssessment project_conservative_devel_update_assessment(
 AurUpdateEffectiveState project_aur_update_effective_state(
     const AurUpdatePlanEntry& entry) noexcept;
 
+// For a check-required, unknown or unsupported assessment with a known child.
+std::string devel_observation_detail(const AurUpdatePlanEntry& entry);
+
 // Shared by effective projection and the header-only preflight snapshot
 // firewall. Disabled carries only conservative suffix evidence, never a
 // current assessment. UpToDate here describes package versions only.

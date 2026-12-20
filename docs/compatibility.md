@@ -198,7 +198,7 @@ program-owned textもcontrol-flow authorityにはしない。
 
 Moguet-owned boolean confirmationは、`[Y/n]`をYes default、`[y/N]`をNo default、`[y/n]`をdefaultなしとして扱う。fixed ASCII / locale-neutral / case-insensitive tokenとして`y` / `yes`、`n` / `no`、`q` / `quit` / `cancel`だけを受理し、日本語response tokenは追加しない。q-familyは全boolean confirmationでformal cancellationであり、question固有のNoへflattenしない。invalid inputとdefaultなしのempty inputはwarning後に再promptする。
 
-`--noconfirm`は宣言済みdefaultだけを利用し、`[y/n]`をapprovalへ変えない。non-TTY stdinは`[Y/n]`のYes defaultを選ばずUnavailableとなり、`[y/N]`だけがsafe Noへ進める。interactive clean EOFはCancelled / EndOfInput、actual stream read failureはInputFailureとして区別する。
+`--noconfirm`は宣言済みdefaultだけを利用し、`[y/n]`をapprovalへ変えない。対話時は再質問を含めて確認文の出力とflushが成功してから入力を消費し、出力失敗は承認にしない。non-TTY stdinは`[Y/n]`のYes defaultを選ばずUnavailableとなり、`[y/N]`だけがsafe Noへ進める。interactive clean EOFはCancelled / EndOfInput、actual stream read failureはInputFailureとして区別する。
 
 Declinedはquestion固有のnegative answer、Cancelledはcurrent Moguet operationの停止であり、actual command / input / internal failureとも区別する。presentation classificationとprocess exit statusは別dimensionで、optional No、normal skip、inspection result等はroute contractに従ってexit 0となり得る一方、required operationを未完了にするDeclined / Cancelled / EOF / Unavailableとactual failureはnon-zeroとなる。cancellationはその時点以降を停止するだけで、既に完了したGit、editor、pacman、system等のphaseをrollbackしない。詳細は[interactive confirmation contract](contracts/interactive-confirmation.md)を正本とする。
 
@@ -235,6 +235,8 @@ AUR更新照会はlibalpmでAUR版と導入済み版をこの順に比較する�
 source buildの`.SRCINFO`由来の版比較では引き続き外部`vercmp`を使う。
 
 normal AUR `UpdateAvailable`は両policyでdevel assessmentより優先し、suffix候補やauthoritative baseline不足を理由に取り消さない。tracking ONの`moguet -Qua`は`RequiresCheck`をpackage、PackageBase / child根拠、reason付きで表示し、installed versionからAUR Versionへのupdate arrowへ偽装しない。check-required自体はquery transport failureではないため、それだけならqueryの終了codeは0である。
+
+登録済みAURの更新でも、追跡ON/OFFにかかわらず完全一致する子の不存在・メタデータ取得不能・版比較不能の診断を区別する。追跡で確認が必要になった場合は、再構築の質問にBase・child・理由を添える。
 
 `RequiresCheck`はautomatic update / rebuild candidateへ昇格しない。`upgrade-aur`はcurrent all-target contractに従い、1件でもあればoperation全体をAUR mutation前にblockする。dry-runは同じ状態を`Blocked`とnon-zeroへ投影し、`upgrade-all`はsystem、registered source、fresh foreign inventoryまでの完了済みphaseを保持したままfresh AUR phaseをblockする。non-TTYと`--noconfirm`はmanual rebuild promptやimplicit approvalを追加しない。query、recursive plan、provider selection、conflicts / replaces metadata、preparationを全targetについて確認してからexecutionへ進み、blocking targetが1件でもあればcache作成、git checkout、makepkg、`pacman -U`、sudoを開始しない。
 
@@ -352,6 +354,8 @@ preflightのcorrelationに、ownedな`CrossSourceCoordinatedTransitionPlan`を�
 Auto `-Syu` / `-Su`でだけ明示確認付きexecutionへ進む。RepoOnlyには生成せず、target付きsyncや
 `upgrade-all`にも接続しない。non-readyまたはplanなしの場合は既存behaviorを維持する。
 
+確認前と削除直前の両方で、再導入候補が導入済みの版より新しいと確認できる場合だけ処理を続けます。構造上Readyでも同版・旧版・比較不能なら通常の公式更新にも進まない。
+
 Readyの条件は、refresh前の観測がCompleteでissueがなく、installed A / foreign B /
 repository candidate A / AUR replacement Bが一意、旧Bのdirect exact runtime requirementを
 旧Aが満たして新Aが破り、新Bのdirect exact requirementを新Aが満たすこと。
@@ -426,6 +430,8 @@ export parentはdirectory fdと`st_dev` / `st_ino` identityでanchorし、publis
 ## AUR conflicts / replaces summary
 
 AUR RPC、`.SRCINFO`等から得た`Conflicts` / `Replaces`宣言は、dependency resolutionとは分離したtyped metadataとして保持する。Moguetはread-onlyなinstalled package databaseとplanned targetを観測し、package name、PackageBase、source / root attribution、version、provided componentを保ったままversion付きrelationをtransaction前に分類する。public diagnostic、build / install readiness、execution preflightはこのtyped assessmentを共通authorityとし、rendererやrouteごとにraw declarationを再parse・再判定しない。
+
+同一のsync計画で実行する公式rootもplanned targetに含める。`--select`では選択したrepositoryのexact metadataを照合し、`--needed`でも予定対象を除外しない。
 
 classificationは、installed packageとのconfirmed conflict、planned targetとのconfirmed conflict、reviewが必要なpotential replacement impact、judgment不能な`Unknown`、invalid metadata / observation、complete observationによるconfirmed no matching current / planned targetを区別する。replacement matchはautomatic replacementの予告や許可ではない。`Unknown`とinvalid result、およびdeclarationはあるがassessment未完了のfallbackはfail closedとし、「一致対象なし」へ丸めない。completeな観測がpackageとprovided componentのいずれにも一致しないと確認した場合だけrelation guardを解除する。この結果もdeclaration自体が存在しないという意味ではない。
 

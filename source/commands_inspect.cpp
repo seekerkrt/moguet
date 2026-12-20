@@ -776,14 +776,12 @@ void print_selected_provider_group(
 
 void print_constraint_evaluations(
     const BuildPlan& plan,
-    const std::optional<std::string>& parent_package_name =
-        std::nullopt,
+    const AurPackageInfo* parent = nullptr,
     PresentationDetail detail = PresentationDetail::Detailed) {
     bool printed_header = false;
     std::size_t routine_count = 0;
     for(const auto& edge : plan.dependency_edges) {
-        if(parent_package_name.has_value() &&
-           edge.parent_package_name != parent_package_name.value()) {
+        if(parent && (edge.parent_package_name != parent->Name || edge.parent_package_base != parent->PackageBase)) {
             continue;
         }
         if(!edge.constraint_evaluation.has_value()) continue;
@@ -862,10 +860,10 @@ void print_resolution_failures(const BuildPlan& plan) {
 }
 
 DependencyClassification classify_direct_build_plan_edges(
-    const BuildPlan& plan, const std::string& parent_package_name) {
+    const BuildPlan& plan, const AurPackageInfo& parent) {
     DependencyClassification classified;
     for(const auto& edge : plan.dependency_edges) {
-        if(edge.parent_package_name != parent_package_name) continue;
+        if(edge.parent_package_name != parent.Name || edge.parent_package_base != parent.PackageBase) continue;
         switch(edge.kind) {
             case DependencyKind::Installed:
                 add_unique_value(classified.installed, edge.dependency_spec);
@@ -895,26 +893,24 @@ DependencyClassification classify_direct_build_plan_edges(
                             edge.resolved_provider.value()));
                 }
                 break;
-            case DependencyKind::AmbiguousProvider:
+            case DependencyKind::AmbiguousProvider: break;
             case DependencyKind::Unknown:
+                add_unique_value(classified.unknown, edge.dependency_spec);
                 break;
         }
     }
     for(const auto& ambiguous : plan.ambiguous_providers) {
         const bool is_direct = std::any_of(
             plan.dependency_edges.begin(), plan.dependency_edges.end(),
-            [&parent_package_name, &ambiguous](
+            [&parent, &ambiguous](
                 const BuildPlanDependencyEdge& edge) {
-                return edge.parent_package_name == parent_package_name &&
+                return edge.parent_package_name == parent.Name && edge.parent_package_base == parent.PackageBase &&
                        edge.kind == DependencyKind::AmbiguousProvider &&
                        edge.dependency_spec == ambiguous.dependency;
             });
         if(is_direct) {
             classified.ambiguous_providers.push_back(ambiguous);
         }
-    }
-    for(const auto& unresolved : plan.unresolved) {
-        add_unique_value(classified.unknown, unresolved);
     }
     return classified;
 }
@@ -1025,8 +1021,7 @@ void print_dependency_inspection_attention(
         print_relation_assessment_group(
             invocation_plan.relation_assessments, info.Name, detail);
     }
-    print_incomplete_provider_candidate_sets(invocation_plan);
-    print_constraint_evaluations(invocation_plan, info.Name, detail);
+    print_constraint_evaluations(invocation_plan, &info, detail);
 }
 
 void print_dependency_inspection_decisions(
@@ -1279,7 +1274,7 @@ void print_normal_build_plan(const BuildPlan& plan) {
     } else if(!plan.metadata_risks.empty()) {
         print_metadata_risk_group(plan.metadata_risks);
     }
-    print_constraint_evaluations(plan, std::nullopt, PresentationDetail::Normal);
+    print_constraint_evaluations(plan, nullptr, PresentationDetail::Normal);
     print_resolution_failures(plan);
     if(!plan.unresolved.empty()) {
         print_dependency_group(localization::translate_message("Unresolved dependencies:"),
@@ -1446,6 +1441,8 @@ int cmd_deps(
         return 1;
     }
     print_resolution_failures(invocation_plan);
+    print_incomplete_provider_candidate_sets(invocation_plan);
+    std::set<std::string> displayed_unknown;
 
     bool failed = false;
     for(size_t i = 0; i < targets.size(); ++i) {
@@ -1465,7 +1462,8 @@ int cmd_deps(
                 collect_build_dependencies(info.value());
             DependencyClassification classified =
                 classify_direct_build_plan_edges(
-                    invocation_plan, info->Name);
+                    invocation_plan, *info);
+            displayed_unknown.insert(classified.unknown.begin(), classified.unknown.end());
 
             if(i > 0) std::cout << std::endl;
             print_dependency_inspection(
@@ -1486,6 +1484,13 @@ int cmd_deps(
         }
     }
 
+    std::vector<std::string> remaining;
+    for(const auto& dependency : invocation_plan.unresolved)
+        if(!displayed_unknown.contains(dependency)) remaining.push_back(dependency);
+    if(!remaining.empty()) {
+        std::cout << std::endl;
+        print_dependency_group(localization::translate_message("Unresolved dependencies:"), remaining);
+    }
     return failed ? 1 : 0;
 }
 
@@ -1637,7 +1642,7 @@ int cmd_print_pkgbuild(const PkgbuildExportInvocation& invocation) {
 std::string devel_requires_check_query_message(
     const AurUpdatePlanEntry& entry) {
     if(entry.devel_assessment_origin == AurDevelAssessmentOrigin::CurrentObservation && entry.devel_assessment.requires_check_reason())
-        return localization::format_translated_message("{}: devel update requires check; local authority is unavailable or has changed.", entry.installed_name);
+        return localization::format_translated_message("{}: devel update requires check; local authority is unavailable or has changed.", devel_observation_detail(entry));
     if(!entry.devel_classification.has_value() ||
        entry.devel_assessment.requires_check_reason() == nullptr ||
        *entry.devel_assessment.requires_check_reason() !=
@@ -1724,11 +1729,11 @@ int cmd_query_foreign_updates(PresentationDetail detail, AurUpdateQueryPolicy po
             case AurUpdateEffectiveState::Unknown:
                 Logger::error(localization::format_translated_message(
                     // TRANSLATORS: The placeholders are the literal tool name "Git" and a package name.
-                    "Devel {} observation failed: {}", "Git", entry.installed_name));
+                    "Devel {} observation failed: {}", "Git", devel_observation_detail(entry)));
                 query_result.recoverable_failures.push_back({{entry.installed_name}, "Devel Git observation failed"});
                 break;
             case AurUpdateEffectiveState::Unsupported:
-                Logger::warn(localization::format_translated_message("Devel automatic update is unsupported: {}", entry.installed_name));
+                Logger::warn(localization::format_translated_message("Devel automatic update is unsupported: {}", devel_observation_detail(entry)));
                 break;
             case AurUpdateEffectiveState::Inconsistent:
                 throw std::logic_error(localization::format_translated_message(

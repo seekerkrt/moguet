@@ -3912,6 +3912,36 @@ void test_repository_provider_phase_reduces_without_work_item_attribution() {
          AurUpdateOperationTargetStatus::NotAttempted},
         "provider phase failure");
 
+    auto blocked = provider_failure;
+    blocked.status = SelectedRepositoryProviderTransactionStatus::BlockedBeforeExecution;
+    blocked.command_exit_status.reset();
+    blocked.package_state_change = PackageStateChange::NoChange;
+    const auto reduce = [&](const auto& provider, auto status, const auto& work) {
+        return reduce_aur_update_operation_result(preflight, preparation, execution_result(status, work, provider));
+    };
+    const auto stopped = AurUpdateInvocationExecutionStatus::StoppedOnProviderTransactionFailure;
+    const auto result = reduce(blocked, stopped, failed_execution.work_item_results);
+    expect(result.status == AurUpdateOperationStatus::StoppedOnProviderTransactionFailure &&
+               result.reduction_issues.empty() && result.selected_repository_provider_transaction.diagnostic == blocked.diagnostic &&
+               result.package_state_change() == PackageStateChange::NoChange && !result.has_partial_completion(),
+           "Pre-dispatch provider stop lost its reason");
+    expect_target_statuses(result, {AurUpdateOperationTargetStatus::NotAttempted, AurUpdateOperationTargetStatus::NotAttempted, AurUpdateOperationTargetStatus::NotAttempted}, "provider pre-dispatch stop");
+    const auto inconsistent = AurUpdateOperationStatus::InconsistentResult;
+    expect(reduce(blocked, AurUpdateInvocationExecutionStatus::Completed, failed_execution.work_item_results).status == inconsistent,
+           "Blocked provider became success");
+    auto attempted = failed_execution.work_item_results;
+    attempted.front().status = AurUpdateWorkItemExecutionStatus::Updated;
+    expect(reduce(blocked, stopped, attempted).status == inconsistent, "Blocked provider admitted partial work");
+    for(int fault = 0; fault < 5; ++fault) {
+        auto invalid = blocked;
+        if(fault == 0) invalid.command_exit_status = 0;
+        if(fault == 1) invalid.package_state_change = PackageStateChange::Unknown;
+        if(fault == 2) invalid.diagnostic.reset();
+        if(fault == 3) invalid.selected_providers.clear();
+        if(fault == 4) invalid.status = SelectedRepositoryProviderTransactionStatus::OutcomeUnknown;
+        expect(reduce(invalid, stopped, failed_execution.work_item_results).status == inconsistent, "Inconsistent provider stop accepted");
+    }
+
     SelectedRepositoryProviderTransactionResult provider_unknown =
         provider_failure;
     provider_unknown.status =

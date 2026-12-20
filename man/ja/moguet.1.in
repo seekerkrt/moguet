@@ -225,6 +225,7 @@ refresh前の根拠によるexpected-state snapshotであり、execution authori
 automatic rollbackはありません。actualのtarget-less Auto経路でReadOnlyReadyの場合だけ
 coordinated executionへ進みます。defaultなし[y/n]の明示y/yesが必要で、--noconfirmや
 非対話入力は承認になりません。拒否や入力failureはmutation前に停止します。
+確認前と削除直前の両方で、再導入候補が導入済みの版より新しいと確認できる場合だけ処理を続けます。
 承認後に全根拠をfreshに再取得し、確認済みsnapshotと一致しなければ再実行を求めます。
 差分の自動承認やlegacy経路へのfallbackは行いません。
 通常のdependency checkを有効にした旧foreign consumerの単一削除後、既存のfull repository
@@ -481,6 +482,9 @@ upgradeを先に実行し、成功後にだけfreshなinstalled-foreign inventor
 saved source-build preference directoryのsnapshot、列挙、read、適用を行わず、PackageBase
 fallback preferenceも参照せず、preference-derived build environmentはemptyです。valid、
 invalid、unreadable、failureとなるpreference dataのいずれもこのrouteへ影響しません。
+.
+.PP
+追跡を有効にした場合、-Qua の要確認表示と登録済みソースの再構築確認には、PackageBase、対象の子パッケージ、確認が必要な理由が表示されます。
 .
 .PP
 tracking ON時にstatusが
@@ -1024,6 +1028,7 @@ storeを作成しません。
 fallbackは
 .I ~/.cache/moguet/
 です。
+clean は、Moguet の cache が設定・状態の管理領域と重なる場合や、経路に symlink がある場合は pacman 実行前に停止します。XDG の各領域には独立したディレクトリを指定してください。
 cacheはauthoritative stateではありません。
 .
 .TP

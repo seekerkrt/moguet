@@ -1,4 +1,5 @@
 #include "devel_package_assessment.hpp"
+#include <csignal>
 #ifdef MOGUET_TEST_AUR_DEVEL_ROUTING
 #include "aur_devel_update.hpp"
 #include "app_config.hpp"
@@ -263,6 +264,20 @@ void counts(Fixture& fixture, unsigned p, unsigned i, unsigned r, unsigned remot
             "I/O count/retry mismatch");
 }
 void positive_matrix() {
+    {
+        Fixture fixture(40, "https://example.invalid/upstream.git", VcsSelector::branch("exact/branch"));
+        set_exact_git_branch_validation_process_test_hook([](const auto&, const auto&) {
+            return BoundedCapturedProcessResult{"exact/branch\n", BoundedProcessExited{0}, SIGINT};
+        });
+        bool cancelled = false;
+        try {
+            static_cast<void>(fixture.assess());
+        } catch(const GitObservationCancelled& error) {
+            cancelled = error.signal_number() == SIGINT;
+        }
+        set_exact_git_branch_validation_process_test_hook({});
+        require(cancelled && fixture.remote_calls == 0, "Cancelled branch validation became a recoverable assessment");
+    }
     for(unsigned length : {40U, 64U})
         for(bool branch : {false, true})
             for(const std::string mode : {"same", "different", "format", "source"}) {
@@ -576,6 +591,21 @@ void recipe_head_observation_matrix() {
             return metadata;
         };
         set_devel_tracking_bootstrap_test_hooks(std::move(hooks));
+        if(process.cancellation_signal) {
+            bool cancelled = false;
+            try {
+                route_rpc::version = "1-1";
+                auto query = query_aur_updates_for_foreign_inventory({InstalledPackageMetadata{f.child.package_name(), "1-1", InstalledPackageReason::Explicit}});
+                AppConfig config;
+                config.user_config.updates.devel = true;
+                config.user_config.review.diff = ReviewPolicy::Prompt;
+                observe_aur_devel_bootstrap_candidates(query, config);
+            } catch(const GitObservationCancelled& error) {
+                cancelled = error.signal_number() == SIGINT && std::get<BoundedProcessExited>(error.outcome()).exit_code == 0;
+            }
+            require(cancelled && head_calls == 1 && metadata_calls == 0 && f.remote_calls == 0, "Cancelled recipe reached later observations");
+            return;
+        }
         const auto observed = observe_devel_tracking_bootstrap(f.child);
         if(expected)
             require(arm<Unavailable>(observed).reason == *expected, "recipe observation lost typed failure");
@@ -607,6 +637,7 @@ void recipe_head_observation_matrix() {
                 "recipe trial created provenance or changed review state");
         std::cout << "S564 recipe observation " << label << " / typed collector PASS\n";
     };
+    check("cancelled", {record(), BoundedProcessExited{0}, SIGINT}, std::nullopt, false);
     check("single", {record(), BoundedProcessExited{0}}, std::nullopt, true);
     check("identical duplicate", {record() + record(), BoundedProcessExited{0}}, std::nullopt, true);
     check("five identical records", {record() + record() + record() + record() + record(), BoundedProcessExited{0}}, std::nullopt, true);

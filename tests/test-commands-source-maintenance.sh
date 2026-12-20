@@ -1604,6 +1604,16 @@ for package in alpha beta gamma; do
     fi
 done
 
+setup_case add-src-no-final-lf
+printf 'CFLAGS=-O2' > "$preference_dir/demo"
+chmod 600 "$preference_dir/demo"
+run_ok add-src demo MAKEFLAGS=-j2
+printf 'CFLAGS=-O2\nMAKEFLAGS=-j2\n' > "$case_dir/demo.expected"
+assert_file_equals "$case_dir/demo.expected" "$preference_dir/demo"
+run_ok list-src
+assert_contains "CFLAGS=-O2" "$output_file"
+assert_contains "MAKEFLAGS=-j2" "$output_file"
+
 setup_case add-src-leading-assignment
 run_fail add-src FIRST=one alpha SECOND=two
 assert_contains "Environment assignment requires a preceding package: FIRST=one" "$output_file"
@@ -1987,6 +1997,26 @@ assert_command_content_absent "sudo pacman"
 echo "  ok: P0-4 cmd_del_src/cmd_revert"
 
 # P0-5: clean preflights every target, then preserves pacman/prompt/cleanup continuation.
+for layout in same-config same-state inside-cache inside-config alias; do
+    setup_case "clean-overlap-$layout"
+    case "$layout" in
+        same-config) export XDG_CACHE_HOME=$XDG_CONFIG_HOME ;;
+        same-state) export XDG_STATE_HOME=$XDG_CACHE_HOME ;;
+        inside-cache) export XDG_STATE_HOME=$cache_root/not-yet-created ;;
+        inside-config) export XDG_CACHE_HOME=$XDG_CONFIG_HOME/moguet/new ;;
+        alias)
+            ln -s "$XDG_CACHE_HOME" "$case_dir/alias"
+            export XDG_STATE_HOME=$case_dir/alias
+            ;;
+    esac
+    run_fail --noconfirm clean
+    assert_contains "XDG_CACHE_HOME" "$output_file"
+    assert_total_command_count 0
+    assert_path_absent "$cache_root"
+    assert_path_absent "$HOME/.local/state/moguet"
+    assert_contains 'schema_version = 1' "$config_file"
+done
+
 setup_case clean-unsafe-preflight
 mkdir -p "$cache_root/preflighted-safe" "$case_dir/outside"
 ln -s "$case_dir/outside" "$cache_root/unsafe"
@@ -2035,6 +2065,15 @@ assert_contains "Pacman clean failed or cancelled." "$output_file"
 assert_contains "Moguet cache cleaned." "$output_file"
 assert_path_absent "$cache_root/alpha"
 assert_path_absent "$cache_root/beta"
+
+setup_case clean-persistent-alias-after-preflight
+mkdir -p "$cache_root/keep"
+export XDG_CONFIG_HOME=$case_dir/pending-config
+export MOGUET_TEST_SOURCE_MAINTENANCE_PACMAN_SC_RACE_PATH=$XDG_CONFIG_HOME
+export MOGUET_TEST_SOURCE_MAINTENANCE_PACMAN_SC_RACE_TARGET=$XDG_CACHE_HOME
+run_clean_tty_fail y
+assert_contains "XDG_CACHE_HOME" "$output_file"
+test -d "$cache_root/keep"
 
 setup_case clean-concurrent-replacement
 mkdir -p "$cache_root/alpha" "$cache_root/beta" "$case_dir/outside"
@@ -2605,7 +2644,7 @@ for policy in built-in explicit-off; do
     done
 done
 
-# Normal AUR query failures stay distinct in OFF mode and never enter the
+# Normal AUR query failures stay distinct in both modes and never enter the
 # .SRCINFO/system-baseline fallback or any build/install/publication owner.
 # Match the other CLI localization fixtures: use the current build's catalog
 # and a controlled non-C LC_MESSAGES locale, never an installed host catalog.
@@ -2633,7 +2672,7 @@ for language in en ja; do
                 query_diagnostic='AUR の更新メタデータを取得できません (clean-root)。自動ビルドは行いません。'
                 ;;
         esac
-        for route in upgrade-normal upgrade-all-normal upgrade-all-detailed; do
+        for route in upgrade-normal upgrade-all-normal upgrade-all-detailed upgrade-tracking; do
             setup_upgrade_transition_case "registered-version-query-$language-$query_failure-$route" \
                 1.0-1 1.0-1 enabled https://aur.archlinux.org/clean-root.git
             if [ "$language" = ja ]; then
@@ -2643,7 +2682,9 @@ for language in en ja; do
                 unset LANGUAGE LOCPATH
             fi
             export MOGUET_TEST_REGISTERED_DEVEL_STATE=$query_failure
-            if [ "$route" = upgrade-normal ]; then
+            if [ "$route" = upgrade-tracking ]; then
+                set -- --devel --noedit --nodiff --noconfirm upgrade
+            elif [ "$route" = upgrade-normal ]; then
                 set -- --noedit --nodiff --noconfirm upgrade
             else
                 set -- --noedit --nodiff --noconfirm upgrade-all
@@ -2704,6 +2745,7 @@ for check_answer in explicit-no noninteractive noconfirm; do
     else
         run_upgrade_ok --devel --noedit --nodiff upgrade
     fi
+    assert_contains "build provenance is missing" "$output_file"
     assert_contains "  registered source: Requires check [source=aur, package=clean-root, PackageBase=clean-root]" "$output_file"
     assert_contains "Skipped: explicit rebuild was not accepted; inspect devel source metadata before rebuilding." "$output_file"
     assert_output_before "upgrade summary:" "Attention-required details:" "$output_file"

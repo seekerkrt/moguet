@@ -200,6 +200,8 @@ std::optional<AurPackageInfo> graph_info(const std::string& package_name) {
     }
     if(package_name == "public-conflict-virtual") return std::nullopt;
 
+    if(package_name == "deps-parent" || package_name == "deps-other")
+        return package_info(package_name, {"installed-display-root"});
     if(package_name == "installed-display-root") {
         return package_info(package_name, {"foreign-installed"});
     }
@@ -333,8 +335,11 @@ std::map<std::string, AurPackageInfo> foreign_info_many(
         }
     } else if(scenario.starts_with("foreign-authoritative-")) {
         std::map<std::string, AurPackageInfo> result;
-        for(const auto& name : package_names)
-            result.emplace(name, package_info(name));
+        for(const auto& name : package_names) {
+            auto info = package_info(name);
+            if(name == "observed-child") info.PackageBase = "observed-suite";
+            result.emplace(name, std::move(info));
+        }
         return result;
     } else if(scenario == "foreign-classification") {
         const std::vector<std::string> expected = {
@@ -429,6 +434,11 @@ std::optional<AurPackageInfo> AurClient::info(const std::string& package_name) {
     append_command_log("aur info " + package_name);
     const std::string scenario = inspection_scenario();
 
+    if(scenario == "deps-base-change" && package_name == "installed-display-root") {
+        auto current = package_info(package_name);
+        current.PackageBase = "replacement-base";
+        return current;
+    }
     if(is_graph_scenario(scenario)) return graph_info(package_name);
 
     throw std::runtime_error(

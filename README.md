@@ -280,6 +280,7 @@ actual build/install; neither guarantees the safety of upstream code or packages
   with no automatic rollback. Only a `ReadOnlyReady` plan on the actual Auto
   route offers this coordinated execution. Its required `[y/n]` confirmation
   accepts an explicit `yes`; `--noconfirm` and noninteractive input are not approval.
+  The replacement must be verifiably newer than the installed consumer both before confirmation and immediately before removal.
   After confirmation the complete observation is freshly rebuilt and must match
   the confirmed snapshot, including versions, requirements, reason and removal
   evidence. A changed state stops before mutation and requires a new invocation.
@@ -711,6 +712,8 @@ evidence was available, `moguet -Qua` reported `RequiresCheck` with the package,
 PackageBase/child evidence, and reason instead of silently treating the
 package as up to date. A normal newer AUR version remained an update candidate
 and kept the existing precedence.
+
+With tracking enabled, `-Qua` check notices and registered source rebuild prompts identify the PackageBase, the child package, and the reason for review.
 
 With tracking enabled, `RequiresCheck` is neither `UpToDate` nor an automatic
 rebuild decision. In ordinary exact target-less `-Syu` / `-Su`, an independent target in this state is
@@ -1230,6 +1233,8 @@ migrate, or remove either XDG preferences or legacy data.
 | Source-build preferences | `$XDG_CONFIG_HOME/moguet/source-build.d/` | `~/.config/moguet/source-build.d/` |
 | Persistent runtime state, reviewed AUR revisions, and log | `$XDG_STATE_HOME/moguet/` | `~/.local/state/moguet/` |
 | Reproducible cache | `$XDG_CACHE_HOME/moguet/` | `~/.cache/moguet/` |
+
+If the Moguet cache overlaps its configuration or state directory, or a path includes a symlink, clean stops before running pacman. Use separate XDG directories.
 
 The default log is `moguet.log` in the state directory. Cache contents are not
 authoritative and may be regenerated; deleting cache must not delete config or

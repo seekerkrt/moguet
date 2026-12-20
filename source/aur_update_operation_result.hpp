@@ -103,6 +103,7 @@ struct AurUpdateOperationExecutionContribution {
     std::optional<AurUpdateBootstrapDecision> bootstrap_decision = std::nullopt;
     std::vector<std::size_t> bootstrap_skipped_roots = {};
     std::optional<RecipeAcquisitionFailure> recipe_acquisition_failure = std::nullopt;
+    std::optional<AurUpdateGitObservationCancellation> observation_cancellation = std::nullopt;
 };
 
 struct AurUpdateOperationTargetResult {
@@ -129,6 +130,7 @@ struct AurUpdateOperationTargetResult {
     std::optional<AurUpdateBootstrapDecision> bootstrap_decision = std::nullopt;
     std::vector<std::size_t> bootstrap_skipped_roots = {};
     std::optional<RecipeAcquisitionFailure> recipe_acquisition_failure = std::nullopt;
+    std::optional<AurUpdateGitObservationCancellation> observation_cancellation = std::nullopt;
 };
 
 struct AurUpdateOperationResult {

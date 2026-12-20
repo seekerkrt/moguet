@@ -242,6 +242,7 @@ authority or a complete future system state. Execution requires explicit
 confirmation and fresh mutation-time revalidation. The transition is non-atomic:
 a later failure may leave the consumer absent. No automatic rollback is implied.
 Only ReadOnlyReady on the actual target-less Auto route enters coordinated execution.
+The replacement must be verifiably newer than the installed consumer both before confirmation and immediately before removal.
 The required no-default [y/n] prompt accepts explicit y/yes; --noconfirm and
 noninteractive input are not approval. Decline or input failure stops before mutation.
 After approval a fresh full observation must match the confirmed snapshot;
@@ -543,6 +544,9 @@ including a PackageBase fallback preference, and its preference-derived build
 environment is empty.
 Valid, invalid, unreadable, or failing preference data therefore does not
 affect this route.
+.
+.PP
+With tracking enabled, -Qua check notices and registered source rebuild prompts identify the PackageBase, the child package, and the reason for review.
 .
 .PP
 With tracking enabled, an independent devel target whose status is
@@ -1144,6 +1148,7 @@ recloning. Read-only lookup does not create the store.
 Reproducible repository and build cache.
 The fallback is
 .IR ~/.cache/moguet/ .
+If the Moguet cache overlaps its configuration or state directory, or a path includes a symlink, clean stops before running pacman. Use separate XDG directories.
 Cache is not authoritative state.
 .
 .TP

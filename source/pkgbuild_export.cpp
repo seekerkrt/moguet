@@ -827,6 +827,14 @@ AnchoredDirectory require_export_current_directory() {
     return anchored;
 }
 
+fs::path export_parent_display_path(const fs::path& absolute) {
+    auto path = absolute.lexically_normal();
+    // A trailing empty component is not part of the direct-child identity.
+    // Preserve the original spelling for descriptor traversal and rechecks.
+    if(path != path.root_path() && !path.has_filename()) path = path.parent_path();
+    return path;
+}
+
 AnchoredDirectory require_export_parent(
     const std::optional<std::string>& output_directory) {
     if(!output_directory.has_value()) {
@@ -842,7 +850,7 @@ AnchoredDirectory require_export_parent(
     }
 
     if(requested_path.is_absolute()) {
-        const fs::path display_path = requested_path.lexically_normal();
+        const fs::path display_path = export_parent_display_path(requested_path);
         OwnedFileDescriptor opened =
             open_absolute_export_directory(requested_path, false);
         const DirectoryIdentity identity = require_directory_identity(
@@ -856,8 +864,7 @@ AnchoredDirectory require_export_parent(
 
     AnchoredDirectory command_start = require_export_current_directory();
     const fs::path display_path =
-        (command_start.display_path() / requested_path)
-            .lexically_normal();
+        export_parent_display_path(command_start.display_path() / requested_path);
     const fs::path named_path =
         command_start.display_path() / requested_path;
     OwnedFileDescriptor opened = open_export_directory_components(

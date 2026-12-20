@@ -532,6 +532,9 @@ int run_moguet(int argc, char* argv[]) {
     }
 
     try {
+        if(parsed.operation == cli_authority::operation_spec(cli_authority::OperationId::Clean).token) {
+            require_separate_clean_paths();
+        }
         // POLICY(#305,#306): stateだけを解決し、validated directory
         // descriptorからfixed default logをopenしてLoggerへownershipを移す。
         xdg_paths::StatePaths state_paths =
