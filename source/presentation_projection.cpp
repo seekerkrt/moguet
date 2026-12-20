@@ -1541,10 +1541,9 @@ PresentationProjection project_upgrade_all_presentation_with_operation_state(
     return partition_presentation_items(std::move(items));
 }
 
-PresentationProjection project_build_plan_presentation(
-    const BuildPlan& plan) {
+BuildPlanDisplay project_build_plan_display(const BuildPlan& plan) {
     std::vector<PresentationItem> items;
-    const PlanStateProjection state = project_build_plan_state(plan);
+    PlanStateProjection state = project_build_plan_state(plan);
     const ExecutionReadiness& install = execution_readiness(
         state, ExecutionCapability::Install);
     items.reserve(plan.package_targets.size() + install.reasons.size());
@@ -1580,5 +1579,5 @@ PresentationProjection project_build_plan_presentation(
         apply_plan_readiness_reason(*item, std::move(reason));
     }
 
-    return partition_presentation_items(std::move(items));
+    return {std::move(state), partition_presentation_items(std::move(items))};
 }
