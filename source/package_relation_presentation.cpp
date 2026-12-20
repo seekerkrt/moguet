@@ -278,7 +278,7 @@ std::string assessment_detail_display(
     return localization::format_translated_message(
         "observation completeness: {}",
         observation_completeness_display(
-            assessment.active_evidence.observation_completeness));
+            assessment.active_evidence.value().observation_completeness));
 }
 
 std::string matched_package_context_display(
@@ -339,7 +339,7 @@ std::string package_relation_assessment_summary_display(
         case PackageRelationAssessmentKind::Unknown:
         case PackageRelationAssessmentKind::Invalid: {
             std::string reason = observation_completeness_display(
-                assessment.active_evidence.observation_completeness);
+                assessment.active_evidence.value().observation_completeness);
             if(assessment.attributed_observation_failure.has_value()) {
                 const auto& failure = *assessment.attributed_observation_failure;
                 reason = localization::format_translated_message(
@@ -418,7 +418,7 @@ std::string package_relation_assessment_diagnostic_display(
                 relation_kind_display(assessment.declaration.kind()),
                 raw_relation, target_component,
                 observation_completeness_display(
-                    assessment.active_evidence.observation_completeness),
+                    assessment.active_evidence.value().observation_completeness),
                 assessment_detail_display(assessment));
         case PackageRelationAssessmentKind::Invalid:
             return localization::format_translated_message(

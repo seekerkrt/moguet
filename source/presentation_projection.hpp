@@ -181,5 +181,10 @@ PresentationProjection project_upgrade_all_presentation_with_operation_state(
     const UpgradeAllOperationResult& result,
     const OperationStateProjection& operation_state);
 
-PresentationProjection project_build_plan_presentation(
-    const BuildPlan& plan);
+struct BuildPlanDisplay {
+    PlanStateProjection state;
+    PresentationProjection presentation;
+};
+
+// Keep the two views together so a caller cannot supply state from another plan.
+BuildPlanDisplay project_build_plan_display(const BuildPlan& plan);

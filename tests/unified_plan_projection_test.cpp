@@ -1124,6 +1124,61 @@ void test_projection_lifetime_and_root_authorities() {
     // the projection therefore remains the sole owner of this internal target.
 }
 
+void test_root_metadata_uses_first_exact_snapshot_entry() {
+    for(const std::size_t selected : {1, 8, 9, 10, 47, 48, 49, 50, 96}) {
+        auto prepared = make_root_prepared(
+            false, true, std::vector<std::string>{"core", "extra", "multilib"});
+        auto& discovery = prepared.discovery_snapshot.value();
+        auto& candidates = discovery.candidates;
+        const std::string prefix = "long-repository-package-name-";
+        for(int i = 0; i < 96; ++i) {
+            candidates.push_back(repository_candidate("extra", prefix + std::to_string(i)));
+        }
+        const auto selection = require_selection(parse_root_package_selection(
+            selected == 1 ? "1" : "1-" + std::to_string(selected), discovery));
+        const auto routing = project_root_package_routing(selection);
+        expect(routing.is_valid(), "Mixed routing fixture is invalid");
+        prepared.routing_projection = *routing.projection();
+        for(const auto& target : prepared.routing_projection->repository_targets()) {
+            prepared.exact_repository_targets.push_back(target.exact_package_target());
+        }
+        candidates.insert(candidates.begin(), aur_candidate("suite-child", "different-base"));
+        candidates.insert(candidates.begin(), repository_candidate("core", prefix + "0"));
+        const auto duplicate = repository_candidate("extra", prefix + "0");
+        candidates.push_back(duplicate);
+        const auto check = [&] {
+            const auto projection = project_root_package_unified_plan({std::cref(prepared)});
+            const auto& observation = require_observation(*projection, "root metadata");
+            expect(observation.root_metadata().size() == selected &&
+                       observation.roots().size() == selected,
+                   "Selected root metadata count changed");
+            for(std::size_t i = 0; i < selected; ++i) {
+                const auto& entry = std::get<UnifiedPlanBorrowedAuthorityReference<
+                    RootPackageSearchCandidate>>(observation.root_metadata()[i])
+                                        .get();
+                // Repository routes precede the AUR root selected first.
+                const auto& identity = selection.targets()[(i + 1) % selected].identity();
+                const auto first = std::find_if(candidates.begin(), candidates.end(),
+                                                [&](const auto& item) {
+                                                    return same_root_package_identity(item.candidate.identity(), identity);
+                                                });
+                expect(first != candidates.end() && &*first == &entry,
+                       "Root metadata did not borrow the first full identity match");
+            }
+        };
+        check();
+        std::reverse(candidates.begin(), candidates.end());
+        check();
+        if(selected > 1) {
+            std::erase(candidates, duplicate);
+            expect_invalid_argument(check, "selected repository disappeared");
+            candidates.push_back(duplicate);
+        }
+        std::erase(candidates, aur_candidate("suite-child", "suite-base"));
+        expect_invalid_argument(check, "selected PackageBase disappeared");
+    }
+}
+
 void test_root_repository_order_known_and_unknown() {
     for(const auto& changed : std::vector<std::vector<std::string>>{
             {"core", "extra"}, {"core", "extra", "multilib", "disabled"}, {"extra", "core", "multilib"}}) {
@@ -3702,6 +3757,7 @@ void test_missing_system_source_plan_is_rejected() {
 int main() {
     try {
         test_projection_lifetime_and_root_authorities();
+        test_root_metadata_uses_first_exact_snapshot_entry();
         test_root_repository_order_known_and_unknown();
         test_root_and_update_correlation_fail_closed();
         test_aur_update_install_reason_parity();

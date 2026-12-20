@@ -370,8 +370,9 @@ void test_ready_rendering_and_identity_boundaries() {
         ConfirmedNoMatchingCurrentOrPlannedTarget;
     no_match.attributed_package_evidence.reset();
     no_match.attributed_observation_failure.reset();
-    no_match.active_evidence.observation_completeness =
-        PackageRelationObservationCompleteness::Complete;
+    auto no_match_evidence = no_match.active_evidence.value();
+    no_match_evidence.observation_completeness = PackageRelationObservationCompleteness::Complete;
+    no_match.active_evidence = std::move(no_match_evidence);
     plan.relation_assessments.push_back(std::move(no_match));
     LocalPackageMetadata local_metadata = local_metadata_fixture();
     const LocalSourceRootObservationIdentity local_identity =

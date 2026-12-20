@@ -278,8 +278,8 @@ PackageRelationAssessment make_assessment(
     const PlannedPackageRelationObservation& declaring,
     const DeclaredPackageRelation& declaration,
     PackageRelationAssessmentKind kind,
-    const PackageRelationMatchingEvidence& active_evidence,
-    const std::optional<PackageRelationMatchingEvidence>&
+    const RelationEvidenceSnapshot& active_evidence,
+    const std::optional<RelationEvidenceSnapshot>&
         repository_context_evidence,
     std::optional<PackageRelationMatchEvidence> package_evidence =
         std::nullopt,
@@ -318,12 +318,12 @@ void assess_declaration(
     const std::optional<PackageRelationObservationSet>&
         repository_context,
     bool installed_authority_missing) {
-    const PackageRelationMatchingEvidence active_evidence =
+    const RelationEvidenceSnapshot active_evidence =
         match_declared_package_relation(
             declaration, active_observations.observations);
-    const std::optional<PackageRelationMatchingEvidence> context_evidence =
+    const std::optional<RelationEvidenceSnapshot> context_evidence =
         repository_context.has_value()
-            ? std::optional<PackageRelationMatchingEvidence>{
+            ? std::optional<RelationEvidenceSnapshot>{
                   match_declared_package_relation(
                       declaration, repository_context.value())}
             : std::nullopt;
@@ -356,7 +356,7 @@ void assess_declaration(
         has_invalid = true;
     }
 
-    for(const auto& evidence : active_evidence.package_evidence) {
+    for(const auto& evidence : active_evidence.value().package_evidence) {
         if(package_relation_match_is_confirmed(evidence)) {
             assessments.push_back(make_assessment(
                 declaring, declaration,
@@ -380,7 +380,7 @@ void assess_declaration(
         }
     }
 
-    for(const auto& failure : active_evidence.observation_failures) {
+    for(const auto& failure : active_evidence.value().observation_failures) {
         const bool is_invalid = failure_is_invalid(failure.kind);
         assessments.push_back(make_assessment(
             declaring, declaration,
@@ -391,7 +391,7 @@ void assess_declaration(
         has_unknown = has_unknown || !is_invalid;
     }
 
-    if(active_evidence.observation_completeness ==
+    if(active_evidence.value().observation_completeness ==
        PackageRelationObservationCompleteness::Invalid) {
         if(!has_invalid) {
             assessments.push_back(make_assessment(
@@ -400,7 +400,7 @@ void assess_declaration(
                 active_evidence, context_evidence));
             has_invalid = true;
         }
-    } else if(active_evidence.observation_completeness !=
+    } else if(active_evidence.value().observation_completeness !=
                   PackageRelationObservationCompleteness::Complete &&
               !has_unknown &&
               (!installed_authority_missing || has_confirmed)) {
@@ -412,7 +412,7 @@ void assess_declaration(
     }
 
     if(!has_confirmed && !has_unknown && !has_invalid &&
-       package_relation_confirms_no_match(active_evidence)) {
+       package_relation_confirms_no_match(active_evidence.value())) {
         assessments.push_back(make_assessment(
             declaring, declaration,
             PackageRelationAssessmentKind::

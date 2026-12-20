@@ -1159,9 +1159,7 @@ void print_build_plan_providers(const BuildPlan& plan) {
 }
 
 void print_detailed_build_plan(const BuildPlan& plan) {
-    const PlanStateProjection state = project_build_plan_state(plan);
-    const PresentationProjection presentation =
-        project_build_plan_presentation(plan);
+    const auto [state, presentation] = project_build_plan_display(plan);
     print_plan_state_summary(plan, state, presentation);
     print_plan_attention_details(presentation);
 
@@ -1222,8 +1220,7 @@ void print_detailed_build_plan(const BuildPlan& plan) {
 }
 
 void print_normal_build_plan(const BuildPlan& plan) {
-    const PlanStateProjection state = project_build_plan_state(plan);
-    const PresentationProjection presentation = project_build_plan_presentation(plan);
+    const auto [state, presentation] = project_build_plan_display(plan);
     std::vector<std::string> targets;
     for(const auto& root : plan.root_targets)
         targets.push_back(root.requested_name);

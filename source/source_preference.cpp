@@ -233,13 +233,20 @@ std::string strip_comment(const std::string& line) {
     return line;
 }
 
+struct ExpansionPatterns {
+    std::regex brace{R"(\$\{([A-Za-z0-9_]+)\})"};
+    std::regex simple{R"(\$([A-Za-z0-9_]+))"};
+};
+
 std::string expand_config_vars(
-    std::string value, const std::map<std::string, std::string>& variables) {
-    std::regex brace_pattern(R"(\$\{([A-Za-z0-9_]+)\})");
-    std::regex simple_pattern(R"(\$([A-Za-z0-9_]+))");
+    std::string value, const std::map<std::string, std::string>& variables,
+    std::optional<ExpansionPatterns>& patterns) {
+    // Keep construction inside the assignment's try block. A failed
+    // construction leaves the next assignment free to retry both patterns.
+    if(!patterns) patterns.emplace();
     std::smatch match;
 
-    for(int i = 0; i < 32 && std::regex_search(value, match, brace_pattern); ++i) {
+    for(int i = 0; i < 32 && std::regex_search(value, match, patterns->brace); ++i) {
         std::string variable_name = match[1];
         std::string replacement =
             variables.count(variable_name) ? variables.at(variable_name) : "";
@@ -247,7 +254,7 @@ std::string expand_config_vars(
         if(next == value) break;
         value = next;
     }
-    for(int i = 0; i < 32 && std::regex_search(value, match, simple_pattern); ++i) {
+    for(int i = 0; i < 32 && std::regex_search(value, match, patterns->simple); ++i) {
         std::string variable_name = match[1];
         std::string replacement =
             variables.count(variable_name) ? variables.at(variable_name) : "";
@@ -262,11 +269,14 @@ template <typename WarningHandler>
 SourceBuildEnvironment parse_source_preference(
     std::istream& file, bool should_emit_warnings,
     WarningHandler&& on_warning) {
-    // POLICY: warningはparse中に通知し、legacy callbackのtimingとthrow伝播を維持する。
+    // The internal warning sinks only collect or ignore messages. User
+    // callbacks run after parsing, so both regexes can keep this parse's
+    // locale. Revisit that assumption before exposing an in-parse callback.
     std::string line;
     SourceBuildEnvironment environment;
     std::map<std::string, std::string> variables;
 
+    std::optional<ExpansionPatterns> patterns;
     while(std::getline(file, line)) {
         line = strip_comment(line);
         if(trim(line).empty()) continue;
@@ -274,7 +284,7 @@ SourceBuildEnvironment parse_source_preference(
         std::string key, value;
         if(split_env_assignment(line, key, value)) {
             try {
-                value = expand_config_vars(value, variables);
+                value = expand_config_vars(value, variables, patterns);
             } catch(const std::exception& error) {
                 if(should_emit_warnings) {
                     // TRANSLATORS: The placeholders are an environment key and

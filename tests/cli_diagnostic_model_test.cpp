@@ -178,8 +178,9 @@ void test_package_relation_public_diagnostics() {
         ConfirmedNoMatchingCurrentOrPlannedTarget;
     no_match.attributed_package_evidence.reset();
     no_match.attributed_observation_failure.reset();
-    no_match.active_evidence.observation_completeness =
-        PackageRelationObservationCompleteness::Complete;
+    auto no_match_evidence = no_match.active_evidence.value();
+    no_match_evidence.observation_completeness = PackageRelationObservationCompleteness::Complete;
+    no_match.active_evidence = std::move(no_match_evidence);
     const std::string no_match_diagnostic =
         package_relation_assessment_diagnostic_display(no_match);
     expect_contains(
@@ -204,8 +205,9 @@ void test_package_relation_public_diagnostics() {
     PackageRelationAssessment unknown = relation_presentation_fixture();
     unknown.kind = PackageRelationAssessmentKind::Unknown;
     unknown.attributed_package_evidence.reset();
-    unknown.active_evidence.observation_completeness =
-        PackageRelationObservationCompleteness::Unavailable;
+    auto unknown_evidence = unknown.active_evidence.value();
+    unknown_evidence.observation_completeness = PackageRelationObservationCompleteness::Unavailable;
+    unknown.active_evidence = std::move(unknown_evidence);
     unknown.attributed_observation_failure =
         PackageRelationObservationFailure{
             PackageRelationObservationFailureKind::SourceUnavailable,
@@ -243,8 +245,9 @@ void test_package_relation_public_diagnostics() {
         PackageRelationIdentityMatchKind::InvalidInput;
     invalid.attributed_package_evidence->invalid_reason =
         PackageRelationMatchInvalidReason::InvalidRootAttribution;
-    invalid.active_evidence.observation_completeness =
-        PackageRelationObservationCompleteness::Invalid;
+    auto invalid_evidence = invalid.active_evidence.value();
+    invalid_evidence.observation_completeness = PackageRelationObservationCompleteness::Invalid;
+    invalid.active_evidence = std::move(invalid_evidence);
     const std::string invalid_diagnostic =
         package_relation_assessment_diagnostic_display(invalid);
     expect_contains(
@@ -270,8 +273,9 @@ void test_package_relation_public_diagnostics() {
     declared.kind = PackageRelationAssessmentKind::DeclaredRelation;
     declared.attributed_package_evidence.reset();
     declared.attributed_observation_failure.reset();
-    declared.active_evidence.observation_completeness =
-        PackageRelationObservationCompleteness::Unavailable;
+    auto declared_evidence = declared.active_evidence.value();
+    declared_evidence.observation_completeness = PackageRelationObservationCompleteness::Unavailable;
+    declared.active_evidence = std::move(declared_evidence);
     const std::string declared_diagnostic =
         package_relation_assessment_diagnostic_display(declared);
     expect_contains(
@@ -1507,7 +1511,7 @@ void test_presentation_partition_preserves_identity() {
         BuildPlanSplitPackageTarget{
             "split-plan-base", "split-plan-child"});
     const PresentationProjection plan_projection =
-        project_build_plan_presentation(plan);
+        project_build_plan_display(plan).presentation;
     expect(
         plan_projection.summary_counts.total == 2 &&
             plan_projection.summary_counts.normal == 1 &&
@@ -1543,8 +1547,13 @@ void expect_install_reason_projection_equivalence(
     const PlanStateProjection state = project_build_plan_state(plan);
     const ExecutionReadiness& install = execution_readiness(
         state, ExecutionCapability::Install);
-    const PresentationProjection presentation =
-        project_build_plan_presentation(plan);
+    const auto [display_state, presentation] = project_build_plan_display(plan);
+    const auto& display_install = execution_readiness(
+        display_state, ExecutionCapability::Install);
+    expect(display_install.state == install.state &&
+               display_install.reasons.size() == install.reasons.size() &&
+               display_install.required_actions == install.required_actions,
+           context + ": display state diverged from independent assessment");
     const std::vector<PlanPresentationReason> reasons =
         collect_plan_presentation_reasons(presentation);
 
@@ -1629,7 +1638,7 @@ void test_build_plan_presentation_uses_shared_install_readiness() {
         ExecutionReadinessState::Blocked,
         "resolved candidate with MissingEvaluation");
     const PresentationProjection missing_evaluation_presentation =
-        project_build_plan_presentation(missing_evaluation);
+        project_build_plan_display(missing_evaluation).presentation;
     expect(
         missing_evaluation_presentation.summary_counts.blockers == 1 &&
             missing_evaluation_presentation.summary_counts.normal == 0,
@@ -1652,6 +1661,22 @@ void test_build_plan_presentation_uses_shared_install_readiness() {
     expect_install_reason_projection_equivalence(
         ambiguous, PlanPresentationReasonKind::AmbiguousProvider,
         ExecutionReadinessState::Blocked, "ambiguous provider");
+
+    ambiguous.unresolved.push_back("unresolved-dependency");
+    ambiguous.cancelled_provider_dependencies.push_back("ambiguous-dependency");
+    const auto cancelled = project_build_plan_display(ambiguous);
+    const auto empty = project_build_plan_display(BuildPlan{});
+    const auto reasons = collect_plan_presentation_reasons(cancelled.presentation);
+    expect(cancelled.state.provider_decision == ProviderDecision::Cancelled &&
+               cancelled.state.completeness == PlanCompleteness::Incomplete &&
+               reasons.size() == 2 &&
+               reasons[0].kind == PlanPresentationReasonKind::UnresolvedDependency &&
+               reasons[1].kind == PlanPresentationReasonKind::AmbiguousProvider,
+           "Cancelled display lost provider decision or mixed reason order");
+    expect(empty.state.provider_decision == ProviderDecision::Unique &&
+               empty.state.completeness == PlanCompleteness::Complete &&
+               empty.presentation.full_items.empty(),
+           "A subsequent display retained another plan's state");
 
     BuildPlan cycle;
     cycle.cycles.push_back("cycle-base");
