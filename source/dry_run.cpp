@@ -352,6 +352,12 @@ int run_dry_run(
             Logger::error(selection_error.value());
             return DRY_RUN_BLOCKED_STATUS;
         }
+        // The system-update classifier can accept repository pass-through
+        // options. Reject a misplaced local selector before that shortcut.
+        if(local_source_build_requested(parsed) &&
+           parsed.operation != cli_authority::operation_spec(cli_authority::OperationId::Build).token) {
+            static_cast<void>(require_local_source_build_invocation(parsed));
+        }
         const DryRunOperation route = classify_dry_run_operation(parsed);
         switch(route) {
             case DryRunOperation::SyncInstall:

@@ -2063,6 +2063,34 @@ for flag in --auto-accept-upstream --no-auto-accept-upstream; do
     assert_state_log_absent
 done
 
+setup_case dry-select-repository
+run_status_pty 0 '1-2\n' --dry-run -S --select --repo --needed select-repository
+assert_event_at 1 "root search repository select-repository"
+assert_no_mutation_events
+assert_state_log_absent
+assert_cache_root_absent
+
+setup_case dry-select-aur
+run_status_pty 1 'q\n' --dry-run -S --select --aur --needed select-scope
+assert_event_at 1 "root search aur select-scope"
+assert_no_mutation_events
+assert_state_log_absent
+
+setup_case dry-repo-invalid-local
+run_status 1 --dry-run -Su --repo --local
+assert_contains "Option --local is supported only with operation build." "$output_file"
+assert_command_log_empty
+assert_state_log_absent
+assert_cache_root_absent
+run_status 1 --dry-run -S --repo repo-a
+assert_command_log_empty
+run_status 1 --dry-run -S --select --repo -- --local
+assert_command_log_empty
+run_status 1 --dry-run -S --select --repo --config --local select-repository
+assert_not_contains "Option --local is supported only" "$output_file"
+assert_command_log_empty
+assert_state_log_absent
+
 setup_case select-repository-range-needed-one-transaction
 run_status_pty 0 '1-2\n' -S --select --repo --needed select-repository
 assert_details_selection_parity 0 '1-2\n' -S --select --repo --needed select-repository
