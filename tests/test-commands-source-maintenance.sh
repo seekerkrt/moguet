@@ -1390,6 +1390,62 @@ assert_command_content_absent "sudo pacman"
 assert_path_absent "$local_root/.SRCINFO"
 assert_source_tree_unchanged "$local_root" "$source_tree_before"
 
+setup_case build-local-metadata-short-prompt
+local_root=$case_dir/local-source
+prepare_local_source_root "$local_root" local-eval local-eval
+mv "$local_root/.SRCINFO" "$case_dir/original-srcinfo"
+refresh_repository_metadata_fixture
+MOGUET_TEST_MAKEPKG_PRINTSRCINFO_EXIT_CODE=97 python3 - "$test_binary" "$local_root" "$command_log" <<'PYTHON'
+import os
+from pathlib import Path
+import pty
+import resource
+import select
+import signal
+import subprocess
+import sys
+
+binary, source, log = sys.argv[1:]
+events = Path(log)
+prefix = b":: Evaluate PKGBUILD metadata"
+
+
+def limit_output():
+    signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (bound, bound))
+
+
+for short in (False, True):
+    events.write_text("")
+    master, slave = pty.openpty()
+    try:
+        os.write(master, b"yes\n")
+        with (events.parent / "stdout").open("w+b") as output:
+            # Offset only stdout so the independent state log stays writable.
+            output.seek(8192)
+            result = subprocess.run([binary, "--noedit", "build", "--local", source],
+                                    stdin=slave, stdout=output, stderr=subprocess.PIPE,
+                                    preexec_fn=limit_output if short else None, timeout=10)
+            output.seek(0)
+            raw = output.read()
+        assert result.returncode == 1, result
+        if not short:
+            bound = raw.index(prefix) + len(prefix)
+            assert b"failed with exit code 97" in result.stderr
+            assert "makepkg --printsrcinfo" in events.read_text()
+            assert not select.select([slave], [], [], 0)[0]
+        else:
+            assert len(raw) == bound and raw.endswith(prefix)
+            assert b"Failed to display the confirmation prompt" in result.stderr
+            assert select.select([slave], [], [], 0)[0] and os.read(slave, 16) == b"yes\n"
+            assert not events.read_text(), events.read_text()
+    finally:
+        os.close(master)
+        os.close(slave)
+PYTHON
+assert_request_log_empty
+assert_path_absent "$local_root/.SRCINFO"
+
 for metadata_decline in n no; do
     setup_case "build-local-metadata-tty-$metadata_decline-declined"
     local_root=$case_dir/local-source
