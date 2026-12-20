@@ -1188,6 +1188,10 @@ as `"true"` and numeric values are rejected. `--rebuild` and
 Conflicting overrides fail before external mutation rather than using
 last-one-wins behavior.
 
+For an existing official source checkout, displaying the diff is optional.
+If you request it and the display fails, the command stops before reset, build
+and installation. The fetch and any earlier system update remain in effect.
+
 `review.diff` and `--diff` / `--nodiff` select the AUR reviewed-source prompt
 policy. Skipping that prompt never advances reviewed state. `review.pkgbuild`
 and `--edit` / `--noedit` select invocation-local PKGBUILD / `.install` editor

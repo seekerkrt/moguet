@@ -726,6 +726,8 @@ source、artifact、identity、transaction validationは無効化しません。
 .
 .TP
 .B "--diff"
+既存の公式ソースの差分表示は任意です。表示を希望して失敗した場合は
+reset、ビルド、導入の前に停止します。完了したfetchや先行のシステム更新は残ります。
 AUR sourceについて、previous reviewed revisionからexact fetched targetまでの変更を
 reviewするprompt policyを選びます。reviewed stateがない場合、またはold baseline objectが
 利用できない場合は、cache HEADへfallbackせずcurrent tracked file全体をreviewします。

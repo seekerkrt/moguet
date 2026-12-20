@@ -1801,8 +1801,19 @@ SourceBuildCheckoutPreparation prepare_source_build_checkout(
                 ConfirmationDefault::No, config.no_confirm);
             if(std::holds_alternative<ConfirmationAccepted>(
                    diff_confirmation)) {
-                static_cast<void>(trusted_git_show_diff(
-                    pkg_path, request.git_url, branch));
+                // A child status (including 130) is not a confirmation cancellation.
+                const auto display_failure = [&]() {
+                    return localization::format_translated_message(
+                        // TRANSLATORS: Tool name, package and revision range.
+                        "Failed to display the requested {} diff for {} ({}). The checkout was fetched but was not reset.", "Git", request.package_name, "HEAD..origin/" + branch);
+                };
+                int status;
+                try {
+                    status = trusted_git_show_diff(pkg_path, request.git_url, branch);
+                } catch(const std::exception& error) {
+                    throw std::runtime_error(display_failure() + " " + error.what());
+                }
+                if(status != 0) throw std::runtime_error(display_failure());
             } else if(!std::holds_alternative<ConfirmationDeclined>(
                           diff_confirmation)) {
                 DiagnosticIdentity identity;

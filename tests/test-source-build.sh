@@ -733,7 +733,38 @@ assert_output_before \
     "  produced artifact: clean-root-debug 1.1-1 (not selected; not installed)" \
     "$output_file"
 
-# P0-2: the changed-diff prompt controls display only; reset always follows.
+# Declining the optional display allows reset. A requested display must succeed.
+for route in build upgrade; do
+    for status in 128 130 127 signal; do
+        setup_case "failed-diff-$route-$status"
+        export MOGUET_TEST_GIT_DIFF_QUIET_EXIT_CODE=1
+        export MOGUET_TEST_GIT_DIFF_COLOR_EXIT_CODE=$status
+        if [ "$route" = build ]; then
+            create_existing_checkout
+            run_tty_fail 'y\n' --noedit build clean-root
+        else
+            prepare_upgrade_case
+            write_srcinfo 2 1
+            run_upgrade_tty_fail 'y\n' --noedit upgrade
+            assert_command "sudo pacman -Syu"
+        fi
+        assert_command "git fetch origin"
+        assert_command "git diff HEAD..origin/main --color=always"
+        assert_contains "Failed to display the requested Git diff for clean-root" "$output_file"
+        assert_not_contains "Cancelled:" "$output_file"
+        assert_command_prefix_absent "git reset "
+        assert_command_prefix_absent "makepkg "
+        assert_command_prefix_absent "sudo pacman -U"
+    done
+done
+
+setup_case changed-diff-default-no
+create_existing_checkout
+export MOGUET_TEST_GIT_DIFF_QUIET_EXIT_CODE=1
+run_tty_ok '\n' --noedit build clean-root
+assert_command_absent "git diff HEAD..origin/main --color=always"
+assert_command "git reset --hard origin/main"
+
 setup_case changed-diff-yes
 create_existing_checkout
 export MOGUET_TEST_GIT_DIFF_QUIET_EXIT_CODE=1

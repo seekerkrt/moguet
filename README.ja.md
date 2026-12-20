@@ -1001,6 +1001,9 @@ Moguetが消費し、pacmanやmakepkgへ渡しません。
 build modeのcompatibility aliasです。conflicting overrideはlast-one-winsにせず、
 external mutation前に失敗します。
 
+既存の公式ソースの差分表示は任意です。表示を希望して失敗した場合は
+reset、ビルド、導入の前に停止します。完了したfetchや先行のシステム更新は残ります。
+
 `review.diff`と`--diff` / `--nodiff`はAUR reviewed-source prompt policyを選びます。
 promptをskipしてもreviewed stateは進みません。`review.pkgbuild`と`--edit` / `--noedit`は
 invocation-localなPKGBUILD / `.install` editor behaviorを選び、upstream review acceptanceには

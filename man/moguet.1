@@ -820,6 +820,9 @@ It does not disable source, artifact, identity, or transaction validation.
 .
 .TP
 .B "--diff"
+For an existing official source checkout, displaying the diff is optional.
+If you request it and the display fails, the command stops before reset, build
+and installation. The fetch and any earlier system update remain in effect.
 Select the prompt policy for reviewing AUR source changes from the previous
 reviewed revision to the exact fetched target. If there is no reviewed state,
 or the old baseline object is unavailable, the safe review is a full current
