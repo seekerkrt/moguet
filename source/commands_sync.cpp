@@ -1991,7 +1991,15 @@ void report_system_aur_partial_failure(
             Logger::error(localization::translate_message("The repository system upgrade completed, but some updates required a shared tracking bootstrap."));
             break;
         case SystemAurUpdateOperationStatus::StoppedOnAurCancellation:
-            break; // Target summary already carries cancellation; no failure diagnostic.
+            // An interrupted query has no filtered target summary.
+            if(result.stopped_phase == SystemAurUpdateOperationPhase::AurQuery) {
+                std::cout << localization::format_translated_message(
+                                 // TRANSLATORS: AUR is a runtime project identity.
+                                 "{} update:", "AUR")
+                          << " " << localization::translate_message("Cancelled") << std::endl;
+                Logger::warn(localization::translate_message("Remote revision observation was cancelled."));
+            }
+            break;
         case SystemAurUpdateOperationStatus::StoppedOnAurFailure:
             Logger::error(localization::format_translated_message(
                 // TRANSLATORS: AUR is a runtime project identity.

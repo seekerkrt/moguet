@@ -4291,9 +4291,11 @@ esac
             std::map<std::string, unsigned> recipe_counts;
             unsigned trial_calls = 0;
             unsigned metadata_calls = 0;
-            const unsigned cancel_at = mode == "observation-cancel-before" ? 2 : mode == "observation-cancel-approved" ? 3
-                                                                             : mode == "observation-cancel-execution"  ? 4
-                                                                                                                       : 0;
+            const unsigned cancel_at = mode.starts_with("observation-cancel-initial") ? 1 : mode.starts_with("observation-cancel-before")  ? 2
+                                                                                        : mode.starts_with("observation-cancel-approved")  ? 3
+                                                                                        : mode.starts_with("observation-cancel-execution") ? 4
+                                                                                                                                           : 0;
+            const int observation_exit = mode.ends_with("-42") ? 42 : 0;
             set_devel_tracking_bootstrap_test_hooks({[&](const PackageChildIdentity& requested) -> std::optional<DevelTrackingBootstrapRecipeObservation> {
                                                          ++trial_calls;
                                                          const auto calls = ++recipe_counts[requested.package_name()];
@@ -4318,7 +4320,7 @@ esac
                         if(mode == "advance-before-revalidation" && trial_calls == 3) fixture.advance_recipe_for_bootstrap_test();
                         require(invocation.arguments.back() == "HEAD", "Supplemental trial did not observe recipe HEAD");
                         const auto record = (mode == "advance-before-revalidation" && trial_calls >= 3 ? fixture.recipe_oid() : recipe_x) + "\tHEAD\n";
-                        if(cancel_at == trial_calls) return BoundedCapturedProcessResult{record + record, BoundedProcessExited{0}, SIGINT};
+                        if(cancel_at == trial_calls) return BoundedCapturedProcessResult{record + record, BoundedProcessExited{observation_exit}, SIGINT};
                         return BoundedCapturedProcessResult{record + record, BoundedProcessExited{0}}; }, [&](const std::string& url) -> std::optional<std::string> {
                         ++metadata_calls;
                         require(url == "https://aur.archlinux.org/cgit/aur.git/plain/.SRCINFO?h=" + fixture.package_base() + "&id=" + (mode == "advance-before-revalidation" && trial_calls >= 3 ? fixture.recipe_oid() : recipe_x),
@@ -4328,6 +4330,8 @@ esac
                         return metadata; }});
             }
             AppConfig config;
+            if(cancel_at && mode.ends_with("-42"))
+                configure_reviewed_source_policy_for_test(config, ReviewedSourcePolicyInvocation::Origin::Configuration);
             int saved_terminal = -1;
             unsigned fence_calls = 0;
             if(fence_case) {
@@ -4468,6 +4472,28 @@ esac
             }
             require(result.repository.status == SystemAurUpdateRepositoryPhaseStatus::Completed, "fixture repository phase did not complete");
             if(!result.aur.operation_result && result.aur.diagnostic) std::cerr << *result.aur.diagnostic << '\n';
+            if(cancel_at == 1) {
+                const auto& cancellation = result.query.observation_cancellation;
+                require(!result.is_success() && result.has_partial_completion() && !result.has_query_failure() &&
+                            result.status == SystemAurUpdateOperationStatus::StoppedOnAurCancellation && result.stopped_phase == SystemAurUpdateOperationPhase::AurQuery &&
+                            result.foreign_inventory.status == SystemAurUpdateForeignInventoryPhaseStatus::Completed &&
+                            result.foreign_inventory.inventory.size() == 1 &&
+                            result.query.status == SystemAurUpdateQueryPhaseStatus::Cancelled && cancellation && cancellation->signal_number == SIGINT &&
+                            std::get<BoundedProcessExited>(cancellation->outcome).exit_code == observation_exit &&
+                            result.aur.status == SystemAurUpdateAurPhaseStatus::NotAttempted && !result.aur.operation_result &&
+                            trial_calls == 1 && metadata_calls == 0 && acquisition_creations == 0 && build_entries == 0 && execute_calls == 0 && g_bridge_publication_entries == 0,
+                        "Initial Git cancellation lost evidence or continued");
+                SystemAurUpdateOperationResult missing;
+                missing.repository = result.repository;
+                missing.foreign_inventory = result.foreign_inventory;
+                missing.query.status = SystemAurUpdateQueryPhaseStatus::Cancelled;
+                missing.aur.not_attempted_reason = SystemAurUpdateNotAttemptedReason::AurQueryCancellation;
+
+                require(reduce_system_aur_update_result(std::move(missing)).has_inconsistency(), "Accepted query cancellation without evidence");
+                present_system_aur_update_operation_result(std::move(result));
+                std::cout << "S553 production " << case_name << " PASS\n";
+                continue;
+            }
             require(result.aur.operation_result.has_value(), "bootstrap lost filtered result");
             const auto& filtered = *result.aur.operation_result;
             const auto& targets = filtered.reduced_operation_result.targets;
@@ -4484,7 +4510,7 @@ esac
                             trial_calls == cancel_at && metadata_calls == cancel_at - 1 && build_entries == 0 && execute_calls == 0 && g_bridge_publication_entries == 0,
                         "Bootstrap Git cancellation did not preserve the terminal state");
                 require(result.status == SystemAurUpdateOperationStatus::StoppedOnAurCancellation && target.observation_cancellation && target.observation_cancellation->signal_number == SIGINT &&
-                            std::get<BoundedProcessExited>(target.observation_cancellation->outcome).exit_code == 0 &&
+                            std::get<BoundedProcessExited>(target.observation_cancellation->outcome).exit_code == observation_exit &&
                             target.bootstrap_decision.has_value() == (cancel_at > 2),
                         "Lost signal, child status or approval");
                 auto forged = *filtered.execution;

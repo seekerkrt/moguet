@@ -299,6 +299,7 @@ enum class SystemAurUpdateForeignInventoryPhaseStatus {
 
 enum class SystemAurUpdateQueryPhaseStatus {
     NotAttempted,
+    Cancelled,
     Completed,
     Failed,
 };
@@ -320,6 +321,7 @@ enum class SystemAurUpdateNotAttemptedReason {
     RepositoryFailure,
     ForeignInventoryFailure,
     AurQueryFailure,
+    AurQueryCancellation,
     PriorAggregateInconsistency,
 };
 
@@ -354,6 +356,7 @@ struct SystemAurUpdateQueryPhaseResult {
         not_attempted_reason;
     std::optional<AurUpdateQueryResult> query_result;
     std::optional<std::string> diagnostic;
+    std::optional<AurUpdateGitObservationCancellation> observation_cancellation = std::nullopt;
 };
 
 struct SystemAurUpdateAurPhaseResult {

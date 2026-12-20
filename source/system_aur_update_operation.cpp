@@ -1,5 +1,6 @@
 #include "system_aur_update_operation.hpp"
 #include "aur_devel_update.hpp"
+#include "git_remote_revision_observer.hpp"
 
 #include "app_config.hpp"
 #include "aur_update_execution_preflight.hpp"
@@ -152,7 +153,7 @@ bool query_not_attempted_with_reason(
                SystemAurUpdateQueryPhaseStatus::NotAttempted &&
            has_reason(query.not_attempted_reason, reason) &&
            !query.query_result.has_value() &&
-           !query.diagnostic.has_value();
+           !query.diagnostic.has_value() && !query.observation_cancellation;
 }
 
 bool aur_not_attempted_with_reason(
@@ -506,6 +507,18 @@ SystemAurUpdateOperationResult reduce_system_aur_update_result(
             std::move(result),
             SystemAurUpdateOperationPhase::Reduction);
     }
+
+    if(result.query.status == SystemAurUpdateQueryPhaseStatus::Cancelled) {
+        if(!result.query.observation_cancellation || result.query.observation_cancellation->signal_number <= 0 ||
+           result.query.query_result || result.query.not_attempted_reason || result.query.diagnostic ||
+           !aur_not_attempted_with_reason(result.aur, SystemAurUpdateNotAttemptedReason::AurQueryCancellation)) {
+            return inconsistent_result(std::move(result), SystemAurUpdateOperationPhase::Reduction);
+        }
+        result.status = SystemAurUpdateOperationStatus::StoppedOnAurCancellation;
+        result.stopped_phase = SystemAurUpdateOperationPhase::AurQuery;
+        return result;
+    }
+    if(result.query.observation_cancellation) return inconsistent_result(std::move(result), SystemAurUpdateOperationPhase::Reduction);
 
     if(result.query.status == SystemAurUpdateQueryPhaseStatus::Failed &&
        !result.query.query_result.has_value()) {
@@ -1176,6 +1189,14 @@ execute_prepared_system_aur_update_operation(
         query_result = query_aur_updates_for_foreign_inventory(
             result.foreign_inventory.inventory, aur_update_query_policy(config.user_config));
         if(config.user_config.updates.devel) observe_aur_devel_bootstrap_candidates(query_result, config);
+    } catch(const GitObservationCancelled& stop) {
+        // The repository and inventory are complete, but the interrupted
+        // observation cannot authorize any part of the AUR plan.
+        result.query.status = SystemAurUpdateQueryPhaseStatus::Cancelled;
+        result.query.observation_cancellation = AurUpdateGitObservationCancellation{stop.signal_number(), stop.outcome()};
+        result.aur.status = SystemAurUpdateAurPhaseStatus::NotAttempted;
+        result.aur.not_attempted_reason = SystemAurUpdateNotAttemptedReason::AurQueryCancellation;
+        return reduce_system_aur_update_result(std::move(result));
     } catch(const std::exception& error) {
         result.query.status = SystemAurUpdateQueryPhaseStatus::Failed;
         result.query.diagnostic = error.what();
@@ -1273,7 +1294,7 @@ bool SystemAurUpdateOperationResult::is_success() const noexcept {
            query.status == SystemAurUpdateQueryPhaseStatus::Completed &&
            query.query_result.has_value() &&
            !query.not_attempted_reason.has_value() &&
-           !query.diagnostic.has_value() && aur_completed &&
+           !query.diagnostic.has_value() && !query.observation_cancellation && aur_completed &&
            aur.operation_result.has_value() &&
            !aur.not_attempted_reason.has_value() &&
            !aur.diagnostic.has_value() &&

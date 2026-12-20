@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Moguet 2.13.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-20 15:08+0900\n"
+"POT-Creation-Date: 2026-12-20 19:54+0900\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -4458,6 +4458,9 @@ msgstr ""
 msgid "The repository system upgrade completed, but some updates required a shared tracking bootstrap."
 msgstr ""
 
+msgid "Remote revision observation was cancelled."
+msgstr ""
+
 #. TRANSLATORS: AUR is a runtime project identity.
 #, c++-format
 msgid "The repository system upgrade completed, but the {} update failed."
@@ -6070,9 +6073,6 @@ msgstr ""
 #. TRANSLATORS: {} is the literal service name "AUR".
 #, c++-format
 msgid "Prepared filtered {} update operation lost its source-build preparation snapshot."
-msgstr ""
-
-msgid "Remote revision observation was cancelled."
 msgstr ""
 
 msgid "Unknown interactive confirmation default."
