@@ -1123,8 +1123,8 @@ bool invocation_result_is_consistent(
                    });
         case AurUpdateInvocationExecutionStatus::
             StoppedOnProviderTransactionFailure:
-            return (execution.selected_repository_provider_transaction.status ==
-                        SelectedRepositoryProviderTransactionStatus::Failed ||
+            return (provider_transaction.status == SelectedRepositoryProviderTransactionStatus::BlockedBeforeExecution ||
+                    provider_transaction.status == SelectedRepositoryProviderTransactionStatus::Failed ||
                     execution.selected_repository_provider_transaction.status ==
                         SelectedRepositoryProviderTransactionStatus::
                             OutcomeUnknown) &&
