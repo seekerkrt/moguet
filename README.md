@@ -630,8 +630,20 @@ independently. A successful but unverified observation remains successful with
 the required check, `Unknown` is not rewritten as `NoOp`, and severity,
 blocking, and exit-status effect remain separate dimensions.
 
+`-Qua` checks installed foreign packages against the AUR using the default database.
+Saved source-build preferences do not affect this query. Normal output omits packages
+without an update unless they need attention. There is no up-to-date count or list of
+skip reasons. `--details` adds the number and name of each package at display time.
+With `--devel`, a changed Git revision gets its own update line. A matching revision
+adds no update line. Missing evidence may require a manual check.
+
+Warnings about absent AUR packages, unavailable version comparisons, required checks
+or unsupported tracking can accompany status 0. A failed batch or Git observation
+can leave other updates visible with status 1. An invalid RPC response can stop
+the query before any package results appear.
+
 `-Qua`, exact target-less `-Syu` / `-Su` (including `--repo`), `upgrade-aur`,
-`upgrade-all`, and `--dry-run -S <pkg>` also accept `--details`. Normal output
+`upgrade-all`, and `--dry-run -S <pkg>` also accept `--details`. For updates and dry runs, normal output
 aggregates up-to-date AUR targets and keeps update candidates, non-AUR foreign
 packages, required checks, blockers and partial outcomes visible. Detailed output
 retains per-target skips and the full dry-run route, phase, dependency authority,

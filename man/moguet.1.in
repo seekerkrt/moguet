@@ -683,11 +683,18 @@ The query uses the default database. Targets, database or configuration override
 extra modifiers and the end-of-options marker fail with status 1 before database
 access or RPC. Bare -Qau checks versions only, even with tracking enabled.
 Separate forms such as -Qu -a still go to pacman.
-The default is package-version comparison; an unobserved Git revision is not
-reported as Git UpToDate. --devel adds Git revision assessment. With tracking ON,
-conventional exact-AUR devel suffix candidates without a newer normal version
-are shown with a check-required reason instead of a version-update arrow.
-This check-required result alone retains query exit status zero.
+By default only package versions are compared. Git revisions remain unobserved.
+Saved source-build preferences do not affect this query. Normal output omits packages
+without an update unless they need attention. There is no up-to-date count or list of
+skip reasons. --details adds the number and name of each package at display time.
+With --devel, a changed Git revision gets its own update line. A matching revision
+adds no update line. Missing evidence may require a manual check.
+.
+.PP
+Warnings about absent AUR packages, unavailable version comparisons, required checks
+or unsupported tracking can accompany status 0. A failed batch or Git observation
+can leave other updates visible with status 1. An invalid RPC response can stop
+the query before any package results appear.
 This remains a pacman-compatible query and is distinct from executing
 .BR upgrade-aur .
 Except for the two exact target-less
@@ -719,6 +726,7 @@ exact target-less
 .BR upgrade-all ,
 and
 .BR "--dry-run -S" .
+For -Qua, only package numbers and names are added.
 Normal AUR update output aggregates up-to-date targets and keeps attention visible.
 Detailed output retains per-target skips and full dry-run authority information.
 This invocation-only option changes presentation, not execution, dependency

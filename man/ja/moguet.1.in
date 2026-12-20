@@ -594,10 +594,17 @@ assessmentをplan / build preflightへ延期したことを明示します。
 既定のDBを照会します。対象、DBや設定の変更、追加の修飾子、終端記号は
 DB照会やRPCの前に終了1で拒否します。単独の-Qauは追跡設定にかかわらず
 版だけを比較します。-Qu -a などの分離形は引き続きpacmanに委譲します。
-既定はpackage version比較で、未観測のGit revisionをGit UpToDateと表示しません。
---develはGit revision assessmentを追加します。tracking ON時にnormal versionが新しくないconventionalなexact AUR devel suffix candidateは、version
-update arrowではなく確認が必要なreason付きで表示します。
-このcheck-required resultだけならqueryの終了codeは0です。
+既定ではパッケージの版だけを比較し、Git のリビジョンは確認しません。
+登録済みのソースビルド設定は適用しません。通常表示では、注意が必要な場合を除き、
+更新のない対象を省略します。最新の件数や個別のスキップ理由は表示しません。
+--details は結果表示時に各対象の通し番号と名前を加えます。--devel で Git のリビジョンが
+変わっていれば専用の更新行を表示し、同じなら更新行は出しません。判定に必要な情報が
+足りない場合は確認を求める警告が出ることがあります。
+.
+.PP
+AUR に存在しない、版を比較できない、要確認、追跡非対応といった警告だけなら終了値は 0 です。
+一括照会や Git の観測に失敗すると、他の更新候補を表示しても終了値は 1 になります。
+不正な RPC 応答では個別の結果を表示する前に停止することがあります。
 pacman-compatible queryであり、
 .B upgrade-aur
 の実行とは別です。
@@ -629,6 +636,7 @@ exact target-lessの
 .BR upgrade-all 、
 .B --dry-run -S
 で詳細な診断情報と由来情報を表示します。
+-Qua で追加するのは各対象の通し番号と名前だけです。
 通常のAUR更新表示は最新targetを集約し、要確認情報を残します。
 詳細表示では個別のskip理由とdry-runのauthority情報を確認できます。
 このinvocationだけの表示指定であり、実行、依存解決、選択、readinessは変更しません。

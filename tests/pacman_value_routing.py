@@ -3,6 +3,7 @@ import io
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tarfile
@@ -74,6 +75,11 @@ class Rpc(BaseHTTPRequestHandler):
         names = query.get("arg[]", [])
         self.server.requests.append(names)
         status, body = self.server.replies.pop(0) if self.server.replies else (200, payload(names, "multiinfo") if names else payload(["hit"]))
+        if status == 'interrupt':
+            self.server.waiting.set()
+            self.connection.settimeout(5)
+            self.connection.recv(1)
+            return
         if status is None:
             self.close_connection = True
             return
@@ -145,6 +151,40 @@ with tempfile.TemporaryDirectory() as temp, HTTPServer(("127.0.0.1", 0), Rpc) as
         check(args.split(), 1)
     for args in ("-Q -u -a", "-Qu -a", "--query --upgrades --foreign"):
         check(args.split(), 37, "pacman")
+    # Real libalpm, including spelling-equivalent versions, plus a failed
+    # middle batch. Only --details adds the individual progress lines.
+    names = [f"foreign-{i:03}" for i in range(201)]
+    database(root / "mixed", names)
+    groups = [names[:100], names[100:200], names[200:]]
+    first = payload(groups[0], "multiinfo")
+    first["results"][0]["Version"] = "01-01"
+    replies = [(200, first), (503, b"unavailable"), (200, payload(groups[2], "multiinfo"))]
+    for details in ([], ["--details"]):
+        result = check(["-Qua", *details], 1, requests=groups, default="mixed", replies=replies)
+        lines = result.stdout.decode().splitlines()
+        assert [s for s in lines if s.startswith("foreign-")] == [
+            f"{n} 1-1 -> 2-1" for n in names[1:100]+names[200:]]
+        assert sum("metadata unavailable for foreign package:" in s for s in lines) == 100
+        assert sum("Checking package " in s for s in lines) == (201 if details else 0)
+        assert b"503" in result.stderr
+
+    # Wait for the second request before signalling, without a sleep race.
+    server.requests = []
+    server.waiting = threading.Event()
+    server.replies = [replies[0], ("interrupt", None)]
+    with subprocess.Popen([binary, "-Qua"], cwd=root, stdin=subprocess.DEVNULL,
+                          env=dict(env, SIMULATED_DEFAULT=root / "mixed"),
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+        try:
+            assert server.waiting.wait(5)
+            child.send_signal(signal.SIGINT)
+            out, err = child.communicate(timeout=5)
+            assert child.returncode == -signal.SIGINT and server.requests == groups[:2]
+            assert b" -> " not in out and not err
+        finally:
+            if child.poll() is None:
+                child.kill()
+
     hit = (200, payload(["healthy"]))
     empty = (200, payload([]))
     failed = payload(["excluded"])

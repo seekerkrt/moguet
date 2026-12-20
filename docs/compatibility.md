@@ -444,8 +444,19 @@ Moguetが所有するのはmetadata observation、typed classification、pre-tra
 
 ## AUR update / dry-runのNormalとDetailed表示
 
+`-Qua` は既定のデータベースで導入済みの外部パッケージを調べ、AUR に更新を照会します。
+登録済みのソースビルド設定は適用しません。通常表示では、注意が必要な場合を除き、
+更新のない対象を省略します。最新の件数や個別のスキップ理由は表示しません。
+`--details` は結果表示時に各対象の通し番号と名前を加えます。`--devel` で Git のリビジョンが
+変わっていれば専用の更新行を表示し、同じなら更新行は出しません。判定に必要な情報が
+足りない場合は確認を求める警告が出ることがあります。
+
+AUR に存在しない、版を比較できない、要確認、追跡非対応といった警告だけなら終了値は 0 です。
+一括照会や Git の観測に失敗すると、他の更新候補を表示しても終了値は 1 になります。
+不正な RPC 応答では個別の結果を表示する前に停止することがあります。
+
 `-Qua`、exact target-less `-Syu` / `-Su`（`--repo`を含む）、`upgrade-aur`、
-`upgrade-all`、`--dry-run -S <pkg>`でも`--details`を指定できます。通常表示は
+`upgrade-all`、`--dry-run -S <pkg>`でも`--details`を指定できます。更新処理や dry-run では、通常表示は
 最新のAUR targetを集約し、更新候補、AUR以外のforeign package、要確認、ブロッカー、
 部分完了を残します。詳細表示では個別のskip理由と、dry-runの経路、phase、依存authority、
 build、artifact、transactionの情報を確認できます。表示密度はrouting、readiness、実行、
