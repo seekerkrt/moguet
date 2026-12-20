@@ -178,8 +178,9 @@ void test_package_relation_public_diagnostics() {
         ConfirmedNoMatchingCurrentOrPlannedTarget;
     no_match.attributed_package_evidence.reset();
     no_match.attributed_observation_failure.reset();
-    no_match.active_evidence.observation_completeness =
-        PackageRelationObservationCompleteness::Complete;
+    auto no_match_evidence = no_match.active_evidence.value();
+    no_match_evidence.observation_completeness = PackageRelationObservationCompleteness::Complete;
+    no_match.active_evidence = std::move(no_match_evidence);
     const std::string no_match_diagnostic =
         package_relation_assessment_diagnostic_display(no_match);
     expect_contains(
@@ -204,8 +205,9 @@ void test_package_relation_public_diagnostics() {
     PackageRelationAssessment unknown = relation_presentation_fixture();
     unknown.kind = PackageRelationAssessmentKind::Unknown;
     unknown.attributed_package_evidence.reset();
-    unknown.active_evidence.observation_completeness =
-        PackageRelationObservationCompleteness::Unavailable;
+    auto unknown_evidence = unknown.active_evidence.value();
+    unknown_evidence.observation_completeness = PackageRelationObservationCompleteness::Unavailable;
+    unknown.active_evidence = std::move(unknown_evidence);
     unknown.attributed_observation_failure =
         PackageRelationObservationFailure{
             PackageRelationObservationFailureKind::SourceUnavailable,
@@ -243,8 +245,9 @@ void test_package_relation_public_diagnostics() {
         PackageRelationIdentityMatchKind::InvalidInput;
     invalid.attributed_package_evidence->invalid_reason =
         PackageRelationMatchInvalidReason::InvalidRootAttribution;
-    invalid.active_evidence.observation_completeness =
-        PackageRelationObservationCompleteness::Invalid;
+    auto invalid_evidence = invalid.active_evidence.value();
+    invalid_evidence.observation_completeness = PackageRelationObservationCompleteness::Invalid;
+    invalid.active_evidence = std::move(invalid_evidence);
     const std::string invalid_diagnostic =
         package_relation_assessment_diagnostic_display(invalid);
     expect_contains(
@@ -270,8 +273,9 @@ void test_package_relation_public_diagnostics() {
     declared.kind = PackageRelationAssessmentKind::DeclaredRelation;
     declared.attributed_package_evidence.reset();
     declared.attributed_observation_failure.reset();
-    declared.active_evidence.observation_completeness =
-        PackageRelationObservationCompleteness::Unavailable;
+    auto declared_evidence = declared.active_evidence.value();
+    declared_evidence.observation_completeness = PackageRelationObservationCompleteness::Unavailable;
+    declared.active_evidence = std::move(declared_evidence);
     const std::string declared_diagnostic =
         package_relation_assessment_diagnostic_display(declared);
     expect_contains(

@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -708,8 +709,8 @@ void test_replacement_is_potential_and_repository_only_is_context() {
                     ConfirmedNoMatchingCurrentOrPlannedTarget &&
             repository_only.front().repository_context_evidence.has_value() &&
             package_relation_has_confirmed_match(
-                *repository_only.front()
-                     .repository_context_evidence),
+                repository_only.front()
+                    .repository_context_evidence->value()),
         "Repository candidate alone became an active replacement");
 }
 
@@ -891,6 +892,79 @@ void test_confirmed_matches_coexist_with_failure_evidence() {
         "Confirmed Provide and Invalid duplicate evidence were flattened");
 }
 
+template <typename T>
+concept CanBorrowEvidence = requires(T&& snapshot) {
+    std::forward<T>(snapshot).value();
+};
+
+static_assert(!std::is_default_constructible_v<RelationEvidenceSnapshot>);
+static_assert(!CanBorrowEvidence<RelationEvidenceSnapshot>);
+static_assert(std::is_same_v<
+              decltype(std::declval<RelationEvidenceSnapshot&>().value()),
+              const PackageRelationMatchingEvidence&>);
+
+void test_declaration_snapshot_ownership() {
+    const auto observe = [] {
+        auto root = declaring_package(
+            "root", "root", PackageRelationKind::Conflict, "api>=2",
+            {}, {{0, "root"}, {1, "second"}});
+        root.declarations.push_back(root.declarations.front());
+        root.declarations.push_back(declaration(
+            "root", "root", PackageRelationKind::Replacement, "api>=2"));
+        auto context = repository_context(
+            {repository_candidate("api"), repository_candidate("api")});
+        const ConfiguredRepositoryIdentity extra{"extra", 1};
+        context.required_sources.push_back(extra);
+        context.source_identity_coverage.push_back({extra, true, true});
+        context.packages.back().source = extra;
+        return assess_package_relations(
+            complete_installed({installed_package("api", "1"),
+                                installed_package("api", "2"),
+                                installed_package("provider", "1", {capability("api=3", ObservedVersionSource::InstalledProviderCapability), capability("other", ObservedVersionSource::InstalledProviderCapability)})}),
+            {root}, context);
+    };
+    const auto rows = observe();
+    const auto independent = observe();
+    expect(rows.size() == 6 && rows == independent,
+           "Repeated declarations or independent value equality lost");
+    for(std::size_t i = 0; i < rows.size(); ++i) {
+        const auto& row = rows[i];
+        const auto& active = row.active_evidence.value();
+        const auto& context = row.repository_context_evidence.value().value();
+        expect(active.package_evidence.size() == 3 &&
+                   context.package_evidence.size() == 2 &&
+                   row.declaring_package.roots.size() == 2 &&
+                   row.attributed_package_evidence == active.package_evidence[1 + i % 2] &&
+                   row.kind == (i < 4 ? PackageRelationAssessmentKind::ConfirmedInstalledConflict
+                                      : PackageRelationAssessmentKind::PotentialReplacement),
+               "Active, context or individual attribution changed");
+        const auto& first = rows[i - i % 2];
+        expect(&active == &first.active_evidence.value() &&
+                   &context == &first.repository_context_evidence->value() &&
+                   &active != &independent[i].active_evidence.value() &&
+                   row.active_evidence != *row.repository_context_evidence,
+               "Snapshot sharing or value comparison crossed observation boundaries");
+        if(i >= 2) {
+            expect(&active != &rows[i - 2].active_evidence.value() &&
+                       &context != &rows[i - 2].repository_context_evidence->value(),
+                   "Separate declarations shared an observation");
+        }
+    }
+
+    auto source = rows.front().active_evidence;
+    auto moved = std::move(source);
+    auto assigned = *rows.front().repository_context_evidence;
+    assigned = std::move(moved);
+    const auto& alias = assigned;
+    assigned = alias;
+    std::vector<RelationEvidenceSnapshot> copies{assigned};
+    copies.reserve(copies.capacity() + 1);
+    expect(source == independent.front().active_evidence &&
+               moved == source && assigned == source &&
+               &copies.front().value() == &source.value(),
+           "Move, assignment or relocation invalidated immutable evidence");
+}
+
 } // namespace
 
 int main() {
@@ -902,6 +976,7 @@ int main() {
         test_replacement_is_potential_and_repository_only_is_context();
         test_unknown_declared_and_invalid_boundaries();
         test_confirmed_matches_coexist_with_failure_evidence();
+        test_declaration_snapshot_ownership();
         std::cout << "package relation assessment tests: all checks passed\n";
         return 0;
     } catch(const std::exception& error) {
