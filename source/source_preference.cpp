@@ -760,8 +760,26 @@ std::vector<std::string> source_preference_display_lines(
     return lines;
 }
 
+// The two numeric suffixes belong to the writer. Match the full package
+// name so a crashed write for foo-bar never changes the authority for foo.
+bool is_internal_entry_for(std::string_view leaf, std::string_view package) {
+    if(!leaf.starts_with(ATOMIC_TEMP_PREFIX)) return false;
+    leaf.remove_prefix(ATOMIC_TEMP_PREFIX.size());
+    if(!leaf.starts_with(package)) return false;
+    leaf.remove_prefix(package.size());
+    for(int part = 0; part < 2; ++part) {
+        if(!leaf.starts_with('-')) return false;
+        leaf.remove_prefix(1);
+        const auto count = leaf.find_first_not_of("0123456789");
+        if(leaf.empty() || count == 0) return false;
+        leaf.remove_prefix(std::min(count, leaf.size()));
+    }
+    return leaf.empty();
+}
+
 std::vector<std::string> enumerate_source_preference_names(
-    const xdg_directory_safety::PreparedDirectory& directory) {
+    const xdg_directory_safety::PreparedDirectory& directory,
+    std::optional<std::string_view> strict_package = std::nullopt) {
     const int directory_descriptor =
         SourcePreferenceDirectoryAccess::descriptor(directory);
     int read_descriptor = -1;
@@ -799,6 +817,7 @@ std::vector<std::string> enumerate_source_preference_names(
             }
             break;
         }
+        if(strict_package && !is_internal_entry_for(entry->d_name, *strict_package)) continue;
         const std::string name(entry->d_name);
         if(name == "." || name == "..") continue;
         if(!is_valid_package_name(name)) {
@@ -1602,6 +1621,9 @@ StrictSourcePreferenceResult read_source_preference_strict(
         [[maybe_unused]] SourcePreferenceDescriptor directory_lock =
             lock_source_preference_directory(
                 directory.value(), LOCK_SH);
+        // Under the shared lock a cooperative writer has no live temporary
+        // entry. A surviving one is evidence of an interrupted mutation.
+        static_cast<void>(enumerate_source_preference_names(*directory, package_name));
 
         const std::optional<struct stat> observed_status =
             inspect_source_preference_entry(

@@ -1467,6 +1467,8 @@ void test_deterministic_descriptor_races_fail_closed() {
             "replacement mismatch preserved the untrusted artifact",
             artifact_contents, g_race_contents);
     }
+    expect(std::holds_alternative<SourcePreferenceFailure>(read_source_preference_strict(replace_package)),
+           "Strict read ignored displaced data alongside a canonical entry");
     fs::remove(replacement_artifacts.front());
     fs::remove(replacement_source);
 
@@ -1674,7 +1676,16 @@ void test_deterministic_descriptor_races_fail_closed() {
             "removal mismatch preserved the untrusted tombstone",
             artifact_contents, g_race_contents);
     }
+    for(int retry = 0; retry < 2; ++retry) {
+        const auto observed = read_source_preference_strict(remove_package);
+        expect(expect_strict_alternative<SourcePreferenceFailure>(observed, "interrupted removal").kind ==
+                       SourcePreferenceFailureKind::InvalidEntryName &&
+                   fs::exists(removal_artifacts.front()),
+               "Strict read hid or removed a tombstone");
+    }
+    expect(std::holds_alternative<SourcePreferenceAbsent>(read_source_preference_strict("race-remove")), "Tombstone affected another package");
     fs::remove(removal_artifacts.front());
+    expect(std::holds_alternative<SourcePreferenceAbsent>(read_source_preference_strict(remove_package)), "Clean absence rejected after recovery");
 
     const std::string post_remove_package = "race-post-remove-target";
     write_preference(post_remove_package, "ORIGINAL=post-remove\n");
