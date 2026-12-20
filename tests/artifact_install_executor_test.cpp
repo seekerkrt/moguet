@@ -962,6 +962,10 @@ void test_install_reason_reducer_integration() {
             "reason-policy-" + std::to_string(index) + ".pkg.tar.zst");
         reset_stubs_with_identity(fixture);
         if(test_case.installed) {
+            if(test_case.needed && std::string(test_case.installed_version) != ARTIFACT_VERSION) {
+                metadata_stub::enqueue_version_comparison(ARTIFACT_VERSION, test_case.installed_version,
+                                                          std::string(test_case.installed_version) == "2:1.04.0-3" ? 0 : 1);
+            }
             metadata_stub::set_package_metadata(
                 PACKAGE_NAME, test_case.installed_version,
                 test_case.installed_reason);
@@ -1125,6 +1129,11 @@ void test_exact_pacman_argv_and_session_boundary() {
          ALPM_PKG_REASON_EXPLICIT, true, false, nullptr,
          ArtifactInstallExecutionOutcome::Installed,
          "needed-different.pkg.tar.zst"},
+        {"needed with equivalent installed version",
+         DesiredInstallReason::Explicit, true, "2:1.04.0-3",
+         ALPM_PKG_REASON_EXPLICIT, true, false, nullptr,
+         ArtifactInstallExecutionOutcome::SkippedAsNeeded,
+         "needed-equivalent.pkg.tar.zst"},
         {"needed with same installed version",
          DesiredInstallReason::Explicit, true, ARTIFACT_VERSION,
          ALPM_PKG_REASON_EXPLICIT, true, false, nullptr,
@@ -1141,6 +1150,10 @@ void test_exact_pacman_argv_and_session_boundary() {
         const fs::path artifact_path = fixture.artifact_path();
         reset_stubs_with_identity(fixture);
         if(test_case.installed) {
+            if(test_case.needed && std::string(test_case.installed_version) != ARTIFACT_VERSION) {
+                metadata_stub::enqueue_version_comparison(ARTIFACT_VERSION, test_case.installed_version,
+                                                          std::string(test_case.installed_version) == "2:1.04.0-3" ? 0 : 1);
+            }
             metadata_stub::set_package_metadata(
                 PACKAGE_NAME, test_case.installed_version,
                 test_case.installed_reason);

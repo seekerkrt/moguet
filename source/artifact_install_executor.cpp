@@ -74,7 +74,7 @@ ExistingInstallReason map_existing_install_reason(
 
 InstalledArtifactPolicyState map_installed_artifact_policy_state(
     const ArtifactPackageIdentity& identity,
-    const InstalledPackageQueryResult& query_result) {
+    const InstalledPackageQueryResult& query_result, bool needed) {
     if(std::holds_alternative<PackageNotFound>(query_result)) {
         return InstalledArtifactPolicyState{
             InstalledVersionState::NotInstalled, std::nullopt};
@@ -101,11 +101,15 @@ InstalledArtifactPolicyState map_installed_artifact_policy_state(
             "Installed package metadata contains an empty version."));
     }
 
-    // POLICY: epoch/pkgrelを含むversionを加工せず、artifact identityとexact比較する。
-    InstalledVersionState version_state =
-        metadata->version == identity.full_version
-            ? InstalledVersionState::SameVersion
-            : InstalledVersionState::DifferentVersion;
+    // Only --needed predicts a pacman skip. Never use ordering equivalence
+    // for artifact identity, or compare a release-less dependency expression.
+    const bool equivalent = metadata->version == identity.full_version ||
+                            (needed && is_valid_full_package_version(identity.full_version) &&
+                             is_valid_full_package_version(metadata->version) &&
+                             compare_arch_package_versions(identity.full_version, metadata->version) == ArchVersionOrdering::Equal);
+    InstalledVersionState version_state = equivalent
+                                              ? InstalledVersionState::SameVersion
+                                              : InstalledVersionState::DifferentVersion;
     return InstalledArtifactPolicyState{
         version_state, map_existing_install_reason(metadata->reason)};
 }
@@ -166,7 +170,7 @@ PreparedArtifactInstall prepare_artifact_install(
             PackageMetadataSession::open(database_paths);
         InstalledPackageQueryResult query_result =
             session.query_installed_package(identity.package_name);
-        return map_installed_artifact_policy_state(identity, query_result);
+        return map_installed_artifact_policy_state(identity, query_result, options.needed);
     }();
     // LANDMINE: reason reducerとpacman -Uの前にsession scopeを必ず閉じる。
     InstallReasonDirective directive = resolve_install_reason_directive(
