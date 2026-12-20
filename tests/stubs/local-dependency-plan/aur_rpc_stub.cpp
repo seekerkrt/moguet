@@ -17,6 +17,7 @@ std::map<std::string, std::optional<AurPackageInfo>> g_package_responses;
 std::map<std::string, std::vector<std::string>> g_provider_responses;
 std::map<std::string, std::string> g_package_failures;
 std::map<std::string, std::string> g_provider_failures;
+std::optional<AurPackageInfo> g_next_info;
 std::vector<AurQuery> g_query_history;
 
 const std::optional<AurPackageInfo>& require_package_response(
@@ -53,7 +54,12 @@ const std::vector<std::string>& require_provider_response(
 
 namespace local_dependency_plan_query_stub {
 
+void set_next_aur_info(AurPackageInfo package) {
+    g_next_info = std::move(package);
+}
+
 void reset_aur_stub() {
+    g_next_info.reset();
     g_package_responses.clear();
     g_provider_responses.clear();
     g_package_failures.clear();
@@ -130,6 +136,7 @@ std::optional<AurPackageInfo> AurClient::info(
     const std::string& package_name) {
     g_query_history.push_back(
         AurQuery{AurQueryKind::LegacyInfo, package_name});
+    if(g_next_info) return std::exchange(g_next_info, std::nullopt);
     return require_package_response(package_name);
 }
 

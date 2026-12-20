@@ -54,6 +54,7 @@ std::size_t repository_query_count(
     RepositoryQueryKind kind, const std::string& subject);
 
 void reset_aur_stub();
+void set_next_aur_info(AurPackageInfo package);
 void set_aur_package_response(
     std::string package_name, std::optional<AurPackageInfo> package);
 void set_aur_package_failure(

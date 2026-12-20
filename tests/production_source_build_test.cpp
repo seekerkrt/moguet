@@ -3578,6 +3578,24 @@ void test_standalone_original_execution_binding() {
     const auto aur = prepare("bound-aur", false);
     const auto other = prepare("second-aur", false);
     const auto ordered = prepare("ordered-aur", false);
+    const SourceBuildEnvironment flags{{{"CFLAGS", "-O3"}, {"EMPTY", ""}}};
+    expect_database_paths();
+    const auto with_flags = require_prepared_remote_source_build("ordered-aur", flags, config, SourceEnvironmentEmptyValuePolicy::Forward);
+    expect(!with_flags.invocation.work_items.at(0).request.custom_environment.defines("CFLAGS") &&
+               with_flags.invocation.work_items.at(1).request.custom_environment == flags,
+           "Explicit environment reached a dependency");
+    AurPackageInfo original;
+    original.Name = "ordered-aur";
+    original.PackageBase = "second-aur";
+    original.Version = "1-1";
+    query_stub::set_next_aur_info(original);
+    bool refused_drift = false;
+    try {
+        static_cast<void>(prepare_remote_source_build("ordered-aur", flags, config, SourceEnvironmentEmptyValuePolicy::Forward));
+    } catch(const std::exception& error) {
+        refused_drift = std::string_view(error.what()).find("projection omitted ordered-aur") != std::string_view::npos;
+    }
+    expect(refused_drift, "Changed root Base assigned build flags to an unrelated dependency");
     const auto official = prepare("bound-official", true);
     const auto other_official = prepare("second-official", true);
     ordered.require_execution_binding(config, false);
