@@ -445,6 +445,12 @@ std::optional<AurPackageInfo> AurClient::info(const std::string& package_name) {
             package_name, {}, {}, {},
             {"unique-refresh-name-change-virtual=2"});
     }
+    if(package_name == "release-optional") return package_info(package_name, {"release-lib=1", "release-lib>1-1"});
+    if(package_name == "release-lib") {
+        auto info = package_info(package_name);
+        info.Version = "1-2";
+        return info;
+    }
     if(package_name == "conflict-single-root") {
         return package_info(
             package_name, {"conflict-virtual>=2"},

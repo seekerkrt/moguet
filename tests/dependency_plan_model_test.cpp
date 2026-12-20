@@ -2203,6 +2203,8 @@ void test_unique_aur_provider_refresh_firewall() {
 }
 
 void test_invocation_conflicts_before_provider_prompt() {
+    const auto compatible = resolve_build_plan_for_preflight({"release-optional"});
+    require_executable_build_plan("release-optional", compatible);
     const auto expect_conflict_before_prompt = [](
                                                    const std::function<void(const ProviderSelectionCallback&)>&
                                                        resolve) {
