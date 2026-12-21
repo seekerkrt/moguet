@@ -94,11 +94,17 @@ bool add_repository_provider_candidates(
     return true;
 }
 
-} // namespace
+RepositoryMetadataFailure disabled_dependency(const std::string& name, const std::vector<std::string>& order) {
+    return {RepositoryMetadataFailureKind::InstallationDisabled, std::nullopt,
+            localization::format_translated_message(
+                // TRANSLATORS: Dependency name and the literal repository usage setting.
+                "No repository offering dependency {} permits installation ({}).", name, "Usage"),
+            order};
+}
 
-StrictRepositoryPackageQueryResult query_repository_package_strict(
+StrictRepositoryPackageQueryResult query_exact(
     const PacmanRepositoryConfiguration& configuration,
-    const std::string& package_name) {
+    const std::string& package_name, bool for_install) {
     require_valid_package_name(package_name);
 
     RepositoryExactPackageObservationResult result =
@@ -115,10 +121,23 @@ StrictRepositoryPackageQueryResult query_repository_package_strict(
 
     const RepositoryExactPackageObservation& observation =
         std::get<RepositoryExactPackageObservation>(result);
+    bool disabled = false;
     for(const auto& source_result : observation.source_results) {
         if(const auto* package =
                std::get_if<RepositoryExactPackage>(&source_result);
            package != nullptr) {
+            if(for_install) {
+                try {
+                    if(!pacman_repository_allows_install(package->repository.repository_name)) {
+                        disabled = true;
+                        continue;
+                    }
+                } catch(const PackageMetadataError& error) {
+                    auto failure = repository_failure(error.failure(), package->repository.repository_name);
+                    failure.configured_repository_order = observation.configured_repository_order;
+                    return failure;
+                }
+            }
             return RepositoryPackagePresent{
                 package->repository.repository_name,
                 package->repository.configured_order,
@@ -146,12 +165,13 @@ StrictRepositoryPackageQueryResult query_repository_package_strict(
             },
             failure.reason);
     }
+    // An ineligible package is still present. Do not enter AUR fallback.
+    if(disabled) return disabled_dependency(package_name, observation.configured_repository_order);
     return RepositoryPackageNotFound{
         observation.configured_repository_order};
 }
 
-StrictRepositoryPackageQueryResult query_repository_package_strict(
-    const std::string& package_name) {
+StrictRepositoryPackageQueryResult query_configured_exact(const std::string& package_name, bool for_install) {
     require_valid_package_name(package_name);
 
     PacmanRepositoryConfiguration configuration;
@@ -160,7 +180,21 @@ StrictRepositoryPackageQueryResult query_repository_package_strict(
     } catch(const PackageMetadataError& error) {
         return repository_failure(error.failure());
     }
-    return query_repository_package_strict(configuration, package_name);
+    return query_exact(configuration, package_name, for_install);
+}
+} // namespace
+
+StrictRepositoryPackageQueryResult query_repository_package_strict(
+    const PacmanRepositoryConfiguration& configuration, const std::string& package_name) {
+    return query_exact(configuration, package_name, false);
+}
+
+StrictRepositoryPackageQueryResult query_repository_package_strict(const std::string& package_name) {
+    return query_configured_exact(package_name, false);
+}
+
+StrictRepositoryPackageQueryResult query_repository_dependency_strict(const std::string& package_name) {
+    return query_configured_exact(package_name, true);
 }
 
 StrictRepositoryProvidersQueryResult query_repository_providers_strict(
@@ -196,8 +230,15 @@ StrictRepositoryProvidersQueryResult query_repository_providers_strict(
                std::get_if<RepositoryProviderSourceObservation>(
                    &source_result);
            source != nullptr) {
+            if(source->packages.empty()) continue;
+            snapshot.observed_packages.insert(snapshot.observed_packages.end(), source->packages.begin(), source->packages.end());
+            try {
+                if(!pacman_repository_allows_install(source->repository.repository_name)) continue;
+            } catch(const PackageMetadataError& error) {
+                snapshot.source_failures.push_back(repository_failure(error.failure(), source->repository.repository_name));
+                continue;
+            }
             for(const auto& package : source->packages) {
-                snapshot.observed_packages.push_back(package);
                 if(!add_repository_provider_candidates(
                        snapshot.candidates, package,
                        dependency_name)) {
@@ -223,6 +264,8 @@ StrictRepositoryProvidersQueryResult query_repository_providers_strict(
             },
             failure.reason));
     }
+    if(snapshot.candidates.empty() && !snapshot.observed_packages.empty() && snapshot.source_failures.empty())
+        snapshot.source_failures.push_back(disabled_dependency(dependency_name, observation.configured_repository_order));
     return snapshot;
 }
 

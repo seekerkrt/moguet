@@ -1,3 +1,157 @@
+# Moguet v2.14.0
+
+## English
+
+Moguet can now ask for another provider when your first choice reveals a new
+dependency. It also checks more failure conditions before removing packages
+and distinguishes an unavailable AUR response from a missing package.
+
+### Upgrading from v2.13.0
+
+* Existing configurations, source registrations and review histories need no
+  migration. Git revision tracking and automatic recipe acceptance remain off
+  by default. Use `--devel` for one supported invocation or set `devel = true`
+  under `[updates]` to enable tracking.
+* **Check scripts that use `-Qua`.** Use `moguet -Qua` without targets on the
+  default database. Targets, database or configuration overrides, extra
+  modifiers and `--` could previously be ignored. They now return status 1
+  before database or RPC access. `--details`, `--noconfirm` and either
+  `--devel` or `--no-devel` remain supported. Bare `-Qau` compares versions
+  only, even with tracking enabled. Separate `-Qu -a` goes to pacman.
+* If `clean` stops before running pacman, check your XDG paths. Keep Moguet's
+  cache separate from its configuration and state directories, with no
+  nesting or symlinks. Moguet stops if it cannot verify the paths. It leaves
+  existing data in place.
+
+### AUR searches and update checks
+
+* Each RPC request has 10 seconds to connect and 30 seconds in total,
+  including connection time. A slow response can time out even while data
+  is arriving. Several requests can take more than 30 seconds altogether.
+* Ordinary searches warn on non-2xx HTTP responses, explicit RPC errors and
+  empty bodies, and keep results from other terms. A valid empty result needs
+  no warning. A failed update batch no longer triggers a request per package.
+  Later batches can still succeed. A structurally invalid update response can
+  stop the query.
+* Check the exit status even when `-Qua` lists updates. A failed batch or Git
+  observation can produce partial results and status 1. A missing AUR package
+  or a manual check notice alone can give status 0. Registered AUR updates
+  also distinguish missing packages, unavailable metadata and versions that
+  cannot be compared.
+
+### Selection, updates and cancellation
+
+* Interactive dependency resolution rechecks earlier choices and allows up
+  to 32 replans. Unresolved choices still block execution with `--noconfirm`.
+  Build planning now respects dependencies introduced by individual split
+  packages and preserves dependency order across PackageBases.
+  Mixed repository and AUR plans
+  check the selected repository, installation eligibility and conflicts
+  before the first transaction.
+* When a repository upgrade requires temporarily removing an AUR package,
+  Moguet verifies a newer replacement before confirmation and again just
+  before removal. If a requested diff for an existing official source checkout
+  fails to display, Moguet stops before reset, build or installation.
+  Completed fetches and system upgrades remain in effect.
+* At an ordinary manual AUR recipe prompt, `n` declines recording acceptance
+  and can still allow installation. Use `q` to cancel. Declining initial Git
+  tracking setup can leave an ordinary update for the same PackageBase
+  unattempted, with a nonzero exit status. Cancelling a Git observation
+  stops further checks even if the Git process succeeds.
+
+### Files, completion and performance
+
+* Moguet protects existing checkouts, detects interrupted registration
+  changes and checks history capacity before writing. With `--needed`,
+  skip predictions recognize equivalent full versions while package files
+  still undergo exact identity checks.
+* For `-G --output-dir=DIR` and patch registration or update, directory
+  paths can end in `/` or `/.`. Existing destination checks still apply.
+* Bash, Zsh and Fish offer fewer invalid option combinations. Japanese
+  diagnostics have been updated. Both manuals clarify review choices and
+  how `add-src` applies each assignment to all packages listed so far.
+* AUR update checks use libalpm directly for version comparisons. Search,
+  selection and plan display do less repeated work. In an
+  [isolated comparison](https://github.com/seekerkrt/moguet/issues/719#issuecomment-7884448731)
+  before and after Phase 5 of the second audit on Arch Linux (Ryzen 7 7800X3D,
+  GCC 16.2.1, Release), median time to select all 5,000 repository packages
+  in a simulated CLI fell from 335.551 to 32.865 ms (10 pairs after warm-up).
+  In a synthetic relationship check with 400 entries and all pairs matching,
+  median peak RSS fell from 126,164 to 15,886 KiB (16 pairs).
+  Small inputs can be slower and large selections can use more memory.
+  These measurements exclude live downloads and package transactions.
+
+## 日本語
+
+Moguet v2.14.0では、依存先の提供パッケージ（provider）を選んだ後に別の依存先が
+見つかった場合も、対話で選択を続けられます。パッケージの削除前に確認する条件を増やし、
+AURからの応答を取得できない場合とパッケージが存在しない場合を区別します。
+
+### v2.13.0からの更新
+
+* 既存の設定、ソース登録、レビュー履歴の移行は不要です。Gitリビジョン追跡と
+  レシピの自動受諾は引き続き既定で無効です。追跡を有効にするには、対応する操作で
+  `--devel` を指定するか、設定の `[updates]` に `devel = true` を記載してください。
+* **`-Qua` を使うスクリプトを確認してください。** `moguet -Qua` は対象を指定せず、
+  既定のデータベースで使います。従来は無視されることがあった対象、データベースや
+  設定の変更、追加の修飾子、`--` は、データベースやRPCへの照会前に終了値1で拒否します。
+  `--details`、`--noconfirm`、`--devel` または `--no-devel` は引き続き使用できます。
+  単独の `-Qau` は追跡が有効でも版だけを比較し、分離形の `-Qu -a` はpacmanに委譲します。
+* `clean` がpacmanの実行前に停止したら、XDGの配置を確認してください。
+  Moguetのキャッシュは設定・状態ディレクトリから分離し、入れ子やシンボリックリンクを
+  避けてください。経路を検査できない場合も停止し、既存データはそのまま残します。
+
+### AUR検索と更新確認
+
+* RPCの接続期限は10秒、接続時間を含む1要求全体の期限は30秒です。
+  低速な応答は受信中でも時間切れになる場合があります。複数の要求を送る操作では
+  合計の待ち時間が30秒を超えることがあります。
+* 通常検索ではHTTP非2xx、明示的なRPCエラー、空の応答本文を警告し、他の検索語の
+  結果を残します。正常な空の検索結果には警告しません。更新の一括照会に失敗したときは
+  パッケージごとの再照会を抑え、後続の一括照会を続けます。更新応答の構造が不正な
+  場合は照会を停止することがあります。
+* `-Qua` に更新候補が表示されても終了値を確認してください。一括照会やGitの観測に
+  失敗すると、一部の結果を表示して終了値1を返す場合があります。AURに存在しない旨や
+  要確認の警告だけなら終了値は0です。登録済みAURの更新でも、対象の不存在、
+  メタデータの取得不能、版の比較不能を区別します。
+
+### 選択・更新・取消
+
+* 対話での依存解決では以前の選択も再照合し、最大32回まで再計画します。
+  未解決の選択があれば `--noconfirm` でも実行しません。
+  分割パッケージの各構成パッケージが持つ依存関係を考慮し、
+  PackageBase単位で依存順にビルドします。
+  公式とAURが混在する計画では、最初の取引前に選択したリポジトリ、
+  導入の可否、競合を検査します。
+* 公式更新でAURパッケージの一時削除が必要な場合、確認を求める前と削除直前の両方で
+  再導入候補が導入済みの版より新しいことを確かめます。取得済みの公式ソースで希望した
+  差分表示に失敗すると、リセット、ビルド、導入の前に停止します。完了した取得や
+  システム更新は取り消されません。
+* 通常のAURレシピの手動確認で `n` を選ぶと受諾履歴の更新を辞退しますが、導入に
+  進む場合があります。取り消すには `q` を使ってください。Git追跡の初期登録を辞退し、
+  同じPackageBaseの通常更新が未試行になると、終了値は非0です。Gitの観測を取り消すと、
+  Gitプロセスが成功しても後続の照会を止めます。
+
+### ファイルの保全・補完・性能
+
+* 既存のチェックアウトを保護し、登録変更の中断による残留物を検出します。履歴の
+  書き込み前には空きも確認します。`--needed` のスキップ予測は完全な版表記が異なっても
+  同値なら考慮し、パッケージファイル自体の同一性は引き続き厳密に検査します。
+* `-G --output-dir=DIR` とパッチの登録・更新で、末尾が `/` や `/.` のディレクトリを
+  指定できます。既存の出力先検査は維持します。
+* Bash・Zsh・Fishの補完で、無効なオプションの組み合わせが出にくくなりました。
+  日本語の診断を改善し、英日マニュアルにレビュー時の選択の違いと、`add-src` の各代入が
+  それまでに列挙した全対象に適用されることを明記しました。
+* AUR更新照会の版比較にはlibalpmを直接使い、検索・選択・計画表示での重複処理を
+  減らしました。Arch Linux（Ryzen 7 7800X3D、GCC 16.2.1、Release）で
+  第二次総点検のPhase 5前後を比較した
+  [隔離測定](https://github.com/seekerkrt/moguet/issues/719#issuecomment-7884448731)では、
+  公式パッケージ5,000件を全選択する模擬CLIの所要時間が、予熱後10対の中央値で
+  335.551 msから32.865 msに短縮しました。合成した400件の全組み合わせが一致する
+  関係評価では、最大常駐メモリ（RSS）が16対の中央値で126,164 KiBから
+  15,886 KiBに減りました。少数入力では遅くなる場合があり、
+  大量選択でメモリ使用量が増える場合もあります。実通信やパッケージ取引は測定に含みません。
+
 # Moguet v2.13.0
 
 ## English

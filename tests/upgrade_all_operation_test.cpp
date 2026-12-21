@@ -381,16 +381,16 @@ void arrange_virtualbox_cross_source_observation() {
 
 void enqueue_aur_query(
     const std::vector<std::pair<std::string, std::string>>& packages,
-    const std::string& comparison = "1") {
+    const std::string& remote_version = "2.0-1") {
     std::map<std::string, AurPackageInfo> response;
     for(const auto& [package_name, package_base] : packages) {
         response.emplace(
             package_name,
-            package_info(package_name, package_base));
+            package_info(package_name, package_base, remote_version));
     }
     stub::enqueue_info_many_result(std::move(response));
     for(std::size_t index = 0; index < packages.size(); ++index) {
-        stub::enqueue_vercmp_result(comparison);
+        stub::expect_version_comparison(remote_version, "1.0-1");
     }
 }
 
@@ -782,7 +782,7 @@ void test_devel_query_policy_reaches_aur_preflight_and_execution() {
             stub::reset();
             stub::set_preference_directory(preference_directory({}));
             stub::set_foreign_inventory(foreign_inventory({"policy-git"}));
-            enqueue_aur_query({{"policy-git", "policy-git"}}, "0");
+            enqueue_aur_query({{"policy-git", "policy-git"}}, "1.0-1");
             AppConfig config;
             config.user_config.updates.devel = enabled;
             auto prepared = take_prepared(prepare_upgrade_all_operation(config), "devel policy fixture");
@@ -814,7 +814,7 @@ void test_read_only_aur_preflight_requires_check_stays_blocked() {
     stub::set_preference_directory(preference_directory({}));
     stub::set_foreign_inventory(foreign_inventory({"dry-check-git"}));
     enqueue_aur_query(
-        {{"dry-check-git", "dry-check-git"}}, "0");
+        {{"dry-check-git", "dry-check-git"}}, "1.0-1");
     AppConfig config;
     config.user_config.updates.devel = true;
     PreparedUpgradeAllOperation prepared = take_prepared(
@@ -2282,7 +2282,7 @@ void test_devel_requires_check_preserves_prior_phases_and_blocks_aur() {
     stub::set_preference_directory(preference_directory({}));
     stub::set_foreign_inventory(foreign_inventory({"manual-check-git"}));
     enqueue_aur_query(
-        {{"manual-check-git", "manual-check-git"}}, "0");
+        {{"manual-check-git", "manual-check-git"}}, "1.0-1");
     AppConfig config;
     config.user_config.updates.devel = true;
     PreparedUpgradeAllOperation prepared = take_prepared(

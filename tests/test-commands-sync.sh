@@ -28,6 +28,7 @@ require_exact_test_command makepkg "$repo_root/tests/stubs/makepkg"
 require_exact_test_command pacman "$repo_root/tests/stubs/commands-sync/pacman"
 require_exact_test_command sudo "$repo_root/tests/stubs/commands-sync/sudo"
 require_exact_test_command git "$repo_root/tests/stubs/git"
+require_exact_test_command vercmp "$repo_root/tests/stubs/vercmp"
 
 setup_case() {
     case_name=$1
@@ -97,6 +98,7 @@ setup_case() {
     unset MOGUET_TEST_SOURCE_PREFERENCE_EXTERNAL
     unset MOGUET_TEST_PACMAN_U_SUCCESS_LOG
     unset MOGUET_TEST_REPLACE_WORKSPACE_AFTER_PACMAN_U
+    unset MOGUET_TEST_ALPM_VERCMP_LOG
     unset MOGUET_TEST_ALPM_VERCMP_EXPECTED_LHS
     unset MOGUET_TEST_ALPM_VERCMP_EXPECTED_RHS
     unset MOGUET_TEST_ALPM_VERCMP_RESULT
@@ -123,7 +125,9 @@ write_repository_package() {
 }
 
 declare_system_update_version_guard_oracle() {
-    # The selected update is 0.9-1 installed, 1.0-1 RPC and actual artifact.
+    # An update (0.9-1) and a current package (1.0-1) share RPC version
+    # 1.0-1. The built artifact has the same version as the RPC response.
+    export MOGUET_TEST_ALPM_VERCMP_LOG=$command_log
     export MOGUET_TEST_ALPM_VERCMP_EXPECTED_LHS=1.0-1
     export MOGUET_TEST_ALPM_VERCMP_EXPECTED_RHS=0.9-1
     export MOGUET_TEST_ALPM_VERCMP_RESULT=1
@@ -1209,6 +1213,56 @@ for execution_case in syu-explicit syu-dependency su-explicit; do
     fi
 done
 
+# A structurally supported transition still requires a strictly newer replacement
+# before approval and again immediately before the first removal.
+for scenario in equal-version older-version uncomparable became-equal; do
+    setup_coordinated_execution "$scenario" explicit
+    if [ "$scenario" = older-version ]; then
+        export MOGUET_TEST_ALPM_VERCMP_EXPECTED_LHS=7.2.15-1
+        export MOGUET_TEST_ALPM_VERCMP_EXPECTED_RHS=7.2.16-1
+        export MOGUET_TEST_ALPM_VERCMP_RESULT=-1
+    fi
+    run_status_pty 1 'yes\n' --noedit --nodiff -Syu
+    assert_no_mutation_events
+    assert_contains 'virtualbox-ext-oracle 7.2.16-1 explicit' "$foreign_inventory"
+    if [ "$scenario" = became-equal ]; then
+        assert_event_count 2 'aur info-strict virtualbox-ext-oracle'
+        assert_contains 'Explicitly approve this non-atomic removal' "$output_file"
+        assert_contains 'Cross-source state changed after confirmation' "$output_file"
+    else
+        assert_event_count 1 'aur info-strict virtualbox-ext-oracle'
+        assert_not_contains 'Explicitly approve this non-atomic removal' "$output_file"
+        assert_contains 'Cannot confirm a newer replacement version' "$output_file"
+    fi
+done
+
+# Exercise the actual resolver and coordinator together. The resolved set
+# stays the same even when a duplicate disappears or the check order changes.
+for scenario in tool-first declaration-drift declaration-order; do
+    setup_coordinated_execution "$scenario" dependency
+    write_repository_package tool
+    if [ "$scenario" = tool-first ]; then
+        run_status_pty 0 'yes\nyes\nyes\n' --noedit --nodiff -Syu
+        assert_event_pattern_count 1 '^sudo pacman -U --asdeps -- '
+        assert_event_count 1 'makepkg -sc'
+        assert_contains 'virtualbox-ext-oracle 7.2.18-1 dependency' "$foreign_inventory"
+        assert_contains 'Coordinated cross-source transition completed' "$output_file"
+    else
+        run_status_pty 1 'yes\nyes\nyes\n' --noedit --nodiff -Syu
+        assert_event_prefix_absent '^(git|makepkg) '
+        assert_event_prefix_absent '^sudo pacman -(U|D)'
+        assert_not_contains 'virtualbox-ext-oracle' "$foreign_inventory"
+        assert_contains 'The prepared AUR replacement differs from the confirmed transition' "$output_file"
+        assert_contains 'The repository system upgrade completed.' "$output_file"
+    fi
+    assert_coordinated_only_target
+    assert_event_before 'sudo pacman -R -- virtualbox-ext-oracle' 'sudo pacman -Syu'
+    assert_event_before 'fixture phase repository' 'aur info-many virtualbox-ext-oracle'
+    assert_event_before 'aur info-many virtualbox-ext-oracle' 'alpm sync-query core/tool'
+    assert_event_count_before 4 'aur info-strict virtualbox-ext-oracle' 'alpm sync-query core/tool'
+    assert_contains 'virtualbox 7.2.18-1 explicit' "$foreign_inventory"
+done
+
 # Run the policy-enabled transition with actual Git objects. Strict Git sees
 # the canonical remote identity; this transport can only read the private repo.
 setup_coordinated_execution success explicit policy-on
@@ -1465,6 +1519,7 @@ for sync_operation in -Syu -Su; do
     for enabled in false true; do
         for dry in actual dry-run; do
             setup_case "devel-policy-$sync_operation-$enabled-$dry"
+            declare_system_update_version_guard_oracle
             printf 'schema_version = 1\n[updates]\ndevel = %s\n' "$enabled" > "$config_file"
             foreign_inventory=$case_dir/foreign-inventory.state
             printf 'system-current 1.0-1 explicit\n' > "$foreign_inventory"
@@ -1477,6 +1532,8 @@ for sync_operation in -Syu -Su; do
             else
                 run_status 0 --noedit --nodiff --noconfirm "$sync_operation" --dry-run
             fi
+            assert_event_count 1 "alpm-compare 1.0-1 1.0-1"
+            assert_event_prefix_absent '^vercmp '
             if [ "$enabled" = true ]; then
                 assert_contains 'tracking observation' "$command_log"
                 assert_contains 'requires check' "$output_file"
@@ -1497,6 +1554,7 @@ for sync_operation in -Syu -Su; do
 done
 
 setup_case system-aur-update-independent-requires-check-is-attention
+declare_system_update_version_guard_oracle
 foreign_inventory=$case_dir/foreign-inventory.state
 printf '%s\n' \
     'tree-sitter-cli-git 1.0-1 explicit' \
@@ -1529,12 +1587,12 @@ assert_not_contains "Loading custom build flags" "$output_file"
 # RequiresCheck(ProvenanceMissing), without suffix candidate evidence.
 for scenario in attention-only mixed-update; do
     setup_case "system-aur-update-authoritative-requires-check-$scenario"
+    declare_system_update_version_guard_oracle
     foreign_inventory=$case_dir/foreign-inventory.state
     printf '%s\n' 'system-current 1.0-1 explicit' > "$foreign_inventory"
     if [ "$scenario" = mixed-update ]; then
         printf '%s\n' 'system-update-a 0.9-1 explicit' >> "$foreign_inventory"
         printf 'system-update-a 0.9-1\n' > "$package_metadata_state"
-        declare_system_update_version_guard_oracle
     fi
     export MOGUET_TEST_FOREIGN_PACKAGE_INVENTORY_STATE_FILE=$foreign_inventory
     export MOGUET_TEST_PACKAGE_METADATA_EVENT_LOG=$command_log
@@ -1594,6 +1652,7 @@ assert_not_contains "The completed repository system upgrade was not rolled back
 assert_not_contains "Loading custom build flags" "$output_file"
 
 setup_case system-aur-update-required-requires-check-is-partial
+declare_system_update_version_guard_oracle
 foreign_inventory=$case_dir/foreign-inventory.state
 printf '%s\n' \
     'system-required-root 0.9-1 explicit' \
@@ -1613,6 +1672,7 @@ assert_contains "The completed repository system upgrade was not rolled back." "
 assert_not_contains "Warning: Requires check" "$output_file"
 
 setup_case system-aur-update-work-failure-is-partial
+declare_system_update_version_guard_oracle
 foreign_inventory=$case_dir/foreign-inventory.state
 printf 'system-update-a 0.9-1 explicit\n' > "$foreign_inventory"
 export MOGUET_TEST_FOREIGN_PACKAGE_INVENTORY_STATE_FILE=$foreign_inventory
@@ -2053,6 +2113,34 @@ for flag in --auto-accept-upstream --no-auto-accept-upstream; do
     assert_state_log_absent
 done
 
+setup_case dry-select-repository
+run_status_pty 0 '1-2\n' --dry-run -S --select --repo --needed select-repository
+assert_event_at 1 "root search repository select-repository"
+assert_no_mutation_events
+assert_state_log_absent
+assert_cache_root_absent
+
+setup_case dry-select-aur
+run_status_pty 1 'q\n' --dry-run -S --select --aur --needed select-scope
+assert_event_at 1 "root search aur select-scope"
+assert_no_mutation_events
+assert_state_log_absent
+
+setup_case dry-repo-invalid-local
+run_status 1 --dry-run -Su --repo --local
+assert_contains "Option --local is supported only with operation build." "$output_file"
+assert_command_log_empty
+assert_state_log_absent
+assert_cache_root_absent
+run_status 1 --dry-run -S --repo repo-a
+assert_command_log_empty
+run_status 1 --dry-run -S --select --repo -- --local
+assert_command_log_empty
+run_status 1 --dry-run -S --select --repo --config --local select-repository
+assert_not_contains "Option --local is supported only" "$output_file"
+assert_command_log_empty
+assert_state_log_absent
+
 setup_case select-repository-range-needed-one-transaction
 run_status_pty 0 '1-2\n' -S --select --repo --needed select-repository
 assert_details_selection_parity 0 '1-2\n' -S --select --repo --needed select-repository
@@ -2073,7 +2161,90 @@ assert_event_count 1 "$repository_group_transaction"
 assert_event_pattern_count 1 '^sudo pacman -S '
 assert_event_prefix_absent '^(pacman|pacman-conf|git|makepkg|aur) '
 
-setup_case select-mixed-repository-before-aur
+setup_case mixed-conflict-dry
+write_repository_package repo-a
+export MOGUET_TEST_MIXED_CONFLICT=repo-a
+run_status 1 --details --dry-run -S repo-a mixed-aur
+assert_contains "Planned-target conflict confirmed" "$output_file"
+assert_no_mutation_events
+assert_cache_root_absent
+
+setup_case mixed-conflict-actual
+write_repository_package repo-a
+run_status 1 --noconfirm -S --needed mixed-aur repo-a
+assert_contains "Planned-target conflict confirmed" "$output_file"
+assert_no_mutation_events
+
+setup_case mixed-conflict-installed
+write_repository_package repo-a
+printf 'repo-a 1-1 explicit\n' > "$package_metadata_state"
+export MOGUET_TEST_FOREIGN_PACKAGE_INVENTORY_STATE_FILE=$package_metadata_state
+run_status 1 --details --dry-run -S repo-a mixed-aur
+assert_contains "Installed conflict" "$output_file"
+assert_no_mutation_events
+
+setup_case mixed-unknown-version
+write_repository_package repo-a
+export MOGUET_TEST_MIXED_CONFLICT='repo-a>=2'
+run_status 1 --details --dry-run -S repo-a mixed-aur
+assert_no_mutation_events
+unset MOGUET_TEST_MIXED_CONFLICT
+
+setup_case mixed-replaces
+write_repository_package repo-a
+export MOGUET_TEST_MIXED_REPLACES=repo-a
+run_status 1 --noconfirm -S repo-a mixed-aur
+assert_contains "Potential replacement impact" "$output_file"
+assert_no_mutation_events
+unset MOGUET_TEST_MIXED_REPLACES
+
+setup_case mixed-no-match
+write_repository_package repo-a
+export MOGUET_TEST_MIXED_CONFLICT=unrelated
+run_status 0 --details --dry-run -S repo-a mixed-aur
+assert_no_mutation_events
+
+setup_case mixed-selected-exact
+export MOGUET_TEST_MIXED_CONFLICT='mixed-virtual=2'
+export MOGUET_TEST_PACMAN_CONF_REPOSITORY_LIST='core
+extra'
+printf 'core mixed-repo 1 1\nextra mixed-repo 1 1\n' > "$repository_metadata_state"
+export MOGUET_TEST_ALPM_VERCMP_EXPECTED_LHS=2
+export MOGUET_TEST_ALPM_VERCMP_EXPECTED_RHS=2
+export MOGUET_TEST_ALPM_VERCMP_RESULT=0
+run_status_pty 1 '1 2\n' -S --select --needed select-mixed
+assert_contains "Planned-target conflict confirmed" "$output_file"
+assert_no_mutation_events
+run_status_pty 1 '1 2\n' --details --dry-run -S --select select-mixed
+assert_contains "Planned-target conflict confirmed" "$output_file"
+assert_no_mutation_events
+
+setup_case mixed-search-usage
+export MOGUET_TEST_MIXED_CONFLICT=unrelated
+export MOGUET_TEST_PACMAN_CONF_REPOSITORY_LIST='core
+archive
+extra'
+printf 'core mixed-repo 1 1\nextra mixed-repo 1 1\n' > "$repository_metadata_state"
+run_status_pty 0 '1 2\n' --details --dry-run -S --select select-mixed
+assert_contains "  2. archive" "$output_file"
+assert_contains "  3. extra" "$output_file"
+assert_no_mutation_events
+
+setup_case mixed-selected-missing
+write_repository_package mixed-repo
+run_status_pty 1 '1 2\n' -S --select select-mixed
+assert_contains "Repository authority changed" "$output_file"
+assert_no_mutation_events
+unset MOGUET_TEST_MIXED_CONFLICT
+
+setup_mixed_selection() {
+    setup_case "$1"
+    export MOGUET_TEST_PACMAN_CONF_REPOSITORY_LIST='core
+extra'
+    printf 'core mixed-repo 1 1\nextra mixed-repo 1 1\n' > "$repository_metadata_state"
+}
+
+setup_mixed_selection select-mixed-repository-before-aur
 run_status_pty 0 '1 2\n' --noedit --nodiff -S --select --needed select-mixed
 mixed_repository_transaction='sudo pacman -S --needed -- extra/mixed-repo'
 assert_event "root search all select-mixed"
@@ -2087,20 +2258,21 @@ assert_event_pattern_count 1 '^sudo pacman -U --needed -- .*/mixed-aur-1\.0-1-x8
 assert_event_absent "sudo pacman -S --needed -- extra/mixed-repo mixed-aur"
 assert_cache_entry_present mixed-aur
 
-setup_case select-repository-failure-stops-aur-and-cache
+setup_mixed_selection select-repository-failure-stops-aur-and-cache
 export MOGUET_TEST_SUDO_MAIN_STATUS=42
 run_status_pty 42 '1 2\n' --noedit --nodiff -S --select select-mixed
 failed_selected_repository_transaction='sudo pacman -S -- extra/mixed-repo'
 assert_event "$failed_selected_repository_transaction"
 assert_event_count 1 "$failed_selected_repository_transaction"
-assert_event_count 1 "pacman-conf --verbose RootDir DBPath"
-assert_event_before "pacman-conf --verbose RootDir DBPath" "$failed_selected_repository_transaction"
+# Search eligibility + full repository order, then the existing build preflight.
+assert_event_count 3 "pacman-conf --verbose RootDir DBPath"
+assert_event_count_before 3 "pacman-conf --verbose RootDir DBPath" "$failed_selected_repository_transaction"
 assert_event_prefix_absent '^(git|makepkg) '
 assert_event_pattern_count 0 '^sudo pacman -U '
 assert_contains "The selected repository package transaction failed; selected AUR packages were not executed." "$output_file"
 assert_cache_entry_absent mixed-aur
 
-setup_case select-aur-failure-keeps-completed-repository-transaction
+setup_mixed_selection select-aur-failure-keeps-completed-repository-transaction
 export MOGUET_TEST_MAKEPKG_EXIT_CODE=47
 export MOGUET_TEST_MAKEPKG_PACKAGELIST_EXIT_CODE=0
 run_status_pty 1 '1 2\n' --noedit --nodiff -S --select select-mixed
@@ -2123,6 +2295,28 @@ assert_event_prefix_absent '^(sudo|pacman|pacman-conf|git|makepkg) '
 assert_cache_entry_absent selected-base
 assert_cache_entry_absent resolved-base
 assert_state_log_absent
+
+for mode in later earlier shared; do
+    setup_case "sync-split-dependency-$mode"
+    export MOGUET_TEST_SPLIT_DEPENDENCY=$mode
+    export MOGUET_TEST_MAKEPKG_ARTIFACT_IDENTITIES='split-suite|split-one|1.0-1
+split-suite|split-two|1.0-1
+plan-b|plan-b|1.0-1'
+    if [ "$mode" = earlier ]; then
+        run_status 0 --noedit --nodiff -S --aur split-two split-one
+    else
+        run_status 0 --noedit --nodiff -S --aur split-one split-two
+    fi
+    dependency_clone="git clone https://aur.archlinux.org/plan-b.git plan-b"
+    suite_clone="git clone https://aur.archlinux.org/split-suite.git split-suite"
+    assert_event_before "$dependency_clone" "$suite_clone"
+    assert_event_count 1 "$dependency_clone"
+    assert_event_count 1 "$suite_clone"
+    assert_event_count 2 "makepkg -sc"
+    assert_event_pattern_count 1 '^sudo pacman -U -- .*split-one-'
+    assert_event_pattern_count 1 '^sudo pacman -U -- .*split-two-'
+    unset MOGUET_TEST_SPLIT_DEPENDENCY
+done
 
 setup_case select-same-package-base-aggregates-one-build
 MOGUET_TEST_MAKEPKG_ARTIFACT_IDENTITIES='split-suite|split-one|1.0-1

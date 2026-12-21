@@ -16,7 +16,9 @@
 
 #include <algorithm>
 #include <stdexcept>
+#include <string_view>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
 
 namespace {
@@ -372,13 +374,25 @@ void append_source_artifact_transaction(
     observation.transaction_intents.push_back(std::move(transaction));
 }
 
+using RootCandidateIndices = std::unordered_map<std::string_view, std::vector<std::size_t>>;
+
 const RootPackageSearchCandidate* find_root_metadata(
     const RootPackageSearchSnapshot& discovery,
-    const SelectedRootPackageTarget& selected) {
+    const SelectedRootPackageTarget& selected,
+    const RootCandidateIndices* indices = nullptr) {
     auto match = [&selected](const RootPackageSearchCandidate& candidate) {
         return same_root_package_identity(
             candidate.candidate.identity(), selected.identity());
     };
+    if(indices && !indices->empty()) {
+        const auto found = indices->find(selected.package_name());
+        if(found == indices->end()) return nullptr;
+        for(auto index : found->second) {
+            const auto& item = discovery.candidates[index];
+            if(match(item)) return &item;
+        }
+        return nullptr;
+    }
     auto found = std::find_if(
         discovery.candidates.begin(), discovery.candidates.end(), match);
     return found == discovery.candidates.end() ? nullptr : &*found;
@@ -722,7 +736,7 @@ void validate_blocked_plan_roots(
     }
 }
 
-void validate_root_package_prepared(
+RootCandidateIndices validate_root_package_prepared(
     const PreparedRootPackageInstall& prepared) {
     if(!prepared.discovery_snapshot.has_value() ||
        !prepared.routing_projection.has_value()) {
@@ -743,13 +757,27 @@ void validate_root_package_prepared(
         reject_inconsistent_input(
             "Prepared repository root targets do not match routing.");
     }
+    // Both validation and metadata projection search the same snapshot.
+    // Even the first k distinct matches cost k(k+1) comparisons in total.
+    // Compare k² with the measured cost of indexing n entries, rounding
+    // conservatively and avoiding multiplication overflow. Both the keys
+    // and the matches borrow from discovery, never from the index.
+    RootCandidateIndices indices;
+    const auto count = routing.repository_targets().size() + routing.aur_targets().size();
+    constexpr std::size_t INDEX_COST = 16;
+    if(count != 0 && count / INDEX_COST > discovery.candidates.size() / count) {
+        indices.reserve(discovery.candidates.size());
+        for(std::size_t i = 0; i < discovery.candidates.size(); ++i) {
+            indices[discovery.candidates[i].candidate.package_name()].push_back(i);
+        }
+    }
     for(std::size_t index = 0;
         index < routing.repository_targets().size(); ++index) {
         const RepositoryRootPackageRouteTarget& target =
             routing.repository_targets()[index];
         if(prepared.exact_repository_targets[index] !=
                target.exact_package_target() ||
-           find_root_metadata(discovery, target.selected_target()) ==
+           find_root_metadata(discovery, target.selected_target(), &indices) ==
                nullptr) {
             reject_inconsistent_input(
                 "Prepared repository root correlation is inconsistent.");
@@ -759,7 +787,7 @@ void validate_root_package_prepared(
     std::vector<AurRootPackageIdentity> aur_roots;
     aur_roots.reserve(routing.aur_targets().size());
     for(const AurRootPackageRouteTarget& target : routing.aur_targets()) {
-        if(find_root_metadata(discovery, target.selected_target()) == nullptr) {
+        if(find_root_metadata(discovery, target.selected_target(), &indices) == nullptr) {
             reject_inconsistent_input(
                 "Prepared AUR root discovery correlation is inconsistent.");
         }
@@ -771,7 +799,7 @@ void validate_root_package_prepared(
             reject_inconsistent_input(
                 "Repository-only root preparation retained AUR authority.");
         }
-        return;
+        return indices;
     }
     if(!prepared.aur_build_plan.has_value() ||
        !prepared.source_invocation.has_value() ||
@@ -782,6 +810,7 @@ void validate_root_package_prepared(
     validate_plan_roots(
         prepared.aur_build_plan.value(), aur_roots,
         "Prepared AUR root BuildPlan correlation is inconsistent.");
+    return indices;
 }
 
 bool same_required_artifact_target(
@@ -2130,6 +2159,8 @@ void append_blocked_root_preparation(
         }
         observation.configured_repository_order.emplace(
             std::cref(discovery_order));
+    } else if(plan_repository_order) {
+        observation.configured_repository_order.emplace(std::cref(*plan_repository_order));
     }
 
     if(!failure.routing_projection.has_value()) {
@@ -2521,7 +2552,7 @@ std::unique_ptr<UnifiedPlanProjection> project_root_package_unified_plan(
         std::get<std::reference_wrapper<
             const PreparedRootPackageInstall>>(input.source)
             .get();
-    validate_root_package_prepared(prepared);
+    const auto indices = validate_root_package_prepared(prepared);
     const RootPackageSearchSnapshot& discovery =
         prepared.discovery_snapshot.value();
     const RootPackageRoutingProjection& routing =
@@ -2549,6 +2580,8 @@ std::unique_ptr<UnifiedPlanProjection> project_root_package_unified_plan(
         }
         observation.configured_repository_order.emplace(
             std::cref(discovery.repository_order.value()));
+    } else if(plan_repository_order) {
+        observation.configured_repository_order.emplace(std::cref(*plan_repository_order));
     }
     observation.route_preflight_authorities.push_back(
         UnifiedPlanBorrowedAuthorityReference<
@@ -2578,7 +2611,7 @@ std::unique_ptr<UnifiedPlanProjection> project_root_package_unified_plan(
             UnifiedPlanBorrowedAuthorityReference<
                 RootPackageSearchCandidate>(
                 *find_root_metadata(
-                    discovery, target.selected_target())));
+                    discovery, target.selected_target(), &indices)));
     }
     for(std::size_t index = 0; index < routing.aur_targets().size();
         ++index) {
@@ -2591,7 +2624,7 @@ std::unique_ptr<UnifiedPlanProjection> project_root_package_unified_plan(
             UnifiedPlanBorrowedAuthorityReference<
                 RootPackageSearchCandidate>(
                 *find_root_metadata(
-                    discovery, target.selected_target())));
+                    discovery, target.selected_target(), &indices)));
     }
     if(plan != nullptr) {
         append_repository_dependency_intents(*plan, repository_transaction);

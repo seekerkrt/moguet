@@ -9,6 +9,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 
 namespace {
@@ -272,35 +273,44 @@ RootPackageSearchResult aggregate_root_package_search(
 
     std::vector<RootPackageSearchCandidate> aggregated;
     aggregated.reserve(pending.size());
-    for(auto& incoming : pending) {
-        std::optional<std::size_t> duplicate_index;
-        for(std::size_t index = 0; index < aggregated.size(); ++index) {
-            RootPackageCandidatePairResult pair =
-                assess_root_package_candidate_pair(
-                    aggregated[index].candidate,
-                    incoming.candidate);
-            if(const auto* pair_invalid = pair.invalid();
-               pair_invalid != nullptr) {
-                invalid.candidate_pair_issues.insert(
-                    invalid.candidate_pair_issues.end(),
-                    pair_invalid->issues.begin(),
-                    pair_invalid->issues.end());
-                return invalid;
+    {
+        // Release the index before ranking. Only exact names can duplicate or
+        // conflict, including AUR candidates with different PackageBases.
+        std::unordered_map<std::string, std::vector<std::size_t>> indices_by_name;
+        indices_by_name.reserve(pending.size());
+        for(auto& incoming : pending) {
+            std::optional<std::size_t> duplicate_index;
+            // Own the key across moves and replacements. Visit matches in encounter order.
+            auto& indices = indices_by_name[incoming.candidate.package_name()];
+            for(std::size_t index : indices) {
+                RootPackageCandidatePairResult pair =
+                    assess_root_package_candidate_pair(
+                        aggregated[index].candidate,
+                        incoming.candidate);
+                if(const auto* pair_invalid = pair.invalid();
+                   pair_invalid != nullptr) {
+                    invalid.candidate_pair_issues.insert(
+                        invalid.candidate_pair_issues.end(),
+                        pair_invalid->issues.begin(),
+                        pair_invalid->issues.end());
+                    return invalid;
+                }
+                if(pair.duplicate() != nullptr) {
+                    duplicate_index = index;
+                    aggregated[index].candidate = pair.duplicate()->candidate;
+                }
             }
-            if(pair.duplicate() != nullptr) {
-                duplicate_index = index;
-                aggregated[index].candidate = pair.duplicate()->candidate;
-            }
-        }
 
-        if(duplicate_index.has_value()) {
-            merge_group_names(
-                aggregated[duplicate_index.value()].selectable_group_names,
-                incoming.selectable_group_names);
-        } else {
-            aggregated.push_back(RootPackageSearchCandidate{
-                std::move(incoming.candidate),
-                std::move(incoming.selectable_group_names)});
+            if(duplicate_index.has_value()) {
+                merge_group_names(
+                    aggregated[duplicate_index.value()].selectable_group_names,
+                    incoming.selectable_group_names);
+            } else {
+                indices.push_back(aggregated.size());
+                aggregated.push_back(RootPackageSearchCandidate{
+                    std::move(incoming.candidate),
+                    std::move(incoming.selectable_group_names)});
+            }
         }
     }
 
@@ -332,13 +342,13 @@ RootPackageSearchResult aggregate_root_package_search(
     }
 
     std::optional<std::vector<std::string>> configured_repository_order;
-    if(repository_snapshot.has_value()) {
-        configured_repository_order.emplace(
-            std::move(repository_snapshot->repository_order));
+    std::optional<std::vector<std::string>> searchable_order;
+    if(repository_snapshot) {
+        configured_repository_order = std::move(repository_snapshot->configured_order);
+        searchable_order.emplace(std::move(repository_snapshot->repository_order));
     }
     return RootPackageSearchSnapshot{
-        std::move(aggregated),
-        std::move(configured_repository_order)};
+        std::move(aggregated), std::move(configured_repository_order), std::move(searchable_order)};
 }
 
 } // namespace

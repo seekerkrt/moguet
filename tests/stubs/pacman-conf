@@ -3,6 +3,11 @@ set -eu
 
 printf 'pacman-conf %s\n' "$*" >> "$MOGUET_TEST_COMMAND_LOG"
 
+if [ "$#" -eq 3 ] && [ "$1" = --repo ] && [ "$3" = Usage ]; then
+    if [ "$2" = archive ]; then echo Sync; else echo All; fi
+    exit 0
+fi
+
 if [ "$#" -eq 1 ] && [ "$1" = HoldPkg ]; then
     if [ -n "${MOGUET_TEST_HOLDPKG:-}" ]; then
         printf '%s\n' "$MOGUET_TEST_HOLDPKG"

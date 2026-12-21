@@ -1,6 +1,6 @@
 msgid ""
 msgstr ""
-"Project-Id-Version: Moguet 2.13.0\n"
+"Project-Id-Version: Moguet 2.14.0\n"
 "Report-Msgid-Bugs-To: \n"
 "POT-Creation-Date: 2026-12-04 11:10+0900\n"
 "PO-Revision-Date: 2026-10-12 18:00+0900\n"
@@ -1349,6 +1349,12 @@ msgstr "失敗区分を利用できません"
 msgid "Failed selected repository provider transaction has no diagnostic."
 msgstr "失敗した選択済みリポジトリプロバイダーのトランザクションに診断情報がありません。"
 
+msgid "  selected repository provider transaction did not start: preflight blocked installation."
+msgstr "  事前確認で導入を見送ったため、選択したリポジトリのプロバイダー取引は開始していません。"
+
+msgid "  selected repository provider transaction outcome unknown: check the installed packages before retrying."
+msgstr "  選択したリポジトリのプロバイダー取引の結果が不明です。再試行の前に導入済みのパッケージを確認してください。"
+
 #, c++-format
 msgid "  selected repository provider transaction failed: {}"
 msgstr "  選択済みリポジトリプロバイダーのトランザクションに失敗しました: {}"
@@ -2593,6 +2599,9 @@ msgstr "完了"
 msgid "blocked before execution"
 msgstr "実行前に阻止"
 
+msgid "repository provider transaction outcome unknown"
+msgstr "リポジトリのプロバイダー取引の結果が不明です"
+
 msgid "stopped after repository provider transaction failure"
 msgstr "リポジトリプロバイダーのトランザクション失敗後に停止"
 
@@ -3418,6 +3427,11 @@ msgstr "パッケージを確認中 {}/{}: {}"
 msgid "Foreign package not found in {}: {}"
 msgstr "{}に外部パッケージが見つかりません: {}"
 
+#. TRANSLATORS: The placeholders are the AUR project identity and an installed package name.
+#, c++-format
+msgid "{} metadata unavailable for foreign package: {}"
+msgstr "外部パッケージ {1} の {0} メタデータを取得できませんでした"
+
 #, c++-format
 msgid "Failed to compare versions: {} -> {}"
 msgstr "バージョンを比較できませんでした: {} -> {}"
@@ -3979,6 +3993,14 @@ msgstr "バイナリを再インストールできませんでした。"
 
 msgid "Failed to revert one or more packages."
 msgstr "1つ以上のパッケージを元へ戻せませんでした。"
+
+#, c++-format
+msgid "Cannot verify clean paths. Use accessible, non-symlink directories for {}, {} and {}."
+msgstr "クリーンアップ対象を確認できません。{}、{}、{} に、シンボリックリンクを含まずアクセス可能なディレクトリを指定してください。"
+
+#, c++-format
+msgid "Cache overlaps configuration or state. Set {} apart from {} and {} before cleaning."
+msgstr "キャッシュが設定または状態の領域と重なっています。クリーンアップ前に {} を {}、{} から分離してください。"
 
 msgid "Cleaning package caches..."
 msgstr "パッケージキャッシュをクリーンアップしています..."
@@ -6000,6 +6022,89 @@ msgstr "{} が指定されているため、必須の確認を利用できませ
 
 msgid "The required confirmation is unavailable because standard input is non-interactive. Any earlier completed phases remain unchanged."
 msgstr "標準入力が非対話のため、必須の確認を利用できません。これより前に完了した処理は変更されません。"
+
+msgid "Remote revision observation was cancelled."
+msgstr "リモートのリビジョン確認を取り消しました。"
+
+msgid "only the package suffix suggests a development build"
+msgstr "パッケージ名の接尾辞だけが開発版を示しています"
+
+msgid "no verified build provenance is available"
+msgstr "検証済みのビルド来歴を利用できません"
+
+msgid "the installed artifact changed"
+msgstr "導入済みの成果物が変わりました"
+
+msgid "the recipe has advanced"
+msgstr "レシピが更新されています"
+
+msgid "source metadata is missing"
+msgstr "ソースのメタデータがありません"
+
+msgid "source metadata is malformed"
+msgstr "ソースのメタデータが不正です"
+
+msgid "the source identity changed"
+msgstr "ソースの識別情報が変わりました"
+
+msgid "the transport requires review"
+msgstr "転送方法の確認が必要です"
+
+msgid "the revision selector requires review"
+msgstr "リビジョン指定の確認が必要です"
+
+msgid "multiple sources track moving revisions"
+msgstr "複数のソースが可変リビジョンを追跡しています"
+
+msgid "the architecture-specific source is unresolved"
+msgstr "アーキテクチャ別のソースを解決できません"
+
+msgid "build provenance is missing"
+msgstr "ビルド来歴がありません"
+
+msgid "build provenance is invalid"
+msgstr "ビルド来歴が不正です"
+
+msgid "build provenance is corrupted"
+msgstr "ビルド来歴が破損しています"
+
+msgid "build provenance uses a newer schema"
+msgstr "ビルド来歴が新しいスキーマを使用しています"
+
+msgid "build source evidence is unavailable"
+msgstr "ビルド元の証拠を確認できません"
+
+msgid "remote observation failed"
+msgstr "リモートの観測に失敗しました"
+
+msgid "remote observation timed out"
+msgstr "リモートの観測がタイムアウトしました"
+
+msgid "the remote reference was not found"
+msgstr "リモートの参照が見つかりません"
+
+msgid "the remote response is malformed"
+msgstr "リモートの応答が不正です"
+
+msgid "the remote response is ambiguous"
+msgstr "リモートの応答が曖昧です"
+
+msgid "the version control system is unsupported"
+msgstr "バージョン管理システムが未対応です"
+
+msgid "the source form is unsupported"
+msgstr "ソースの形式が未対応です"
+
+#, c++-format
+msgid "{} {}, child {} ({})"
+msgstr "{} {}、子パッケージ {}（{}）"
+
+#, c++-format
+msgid "{} revision matches the validated installed baseline."
+msgstr "{} リビジョンは検証済みの導入時の記録と一致します。"
+
+msgid "Failed to display the confirmation prompt."
+msgstr "確認の質問を表示できませんでした。"
 
 msgid "Failed to read the interactive confirmation input."
 msgstr "対話確認の入力を読み取れませんでした。"
@@ -8649,6 +8754,9 @@ msgstr "{}評価が不明な例外で失敗しました。"
 msgid "Prepared recipe policy work requires interactive review."
 msgstr "準備済みのレシピ受諾ポリシーを適用するには、対話形式でのレビューが必要です。"
 
+msgid "Cannot confirm a newer replacement version. No package mutation was attempted."
+msgstr "再導入候補が新版であることを確認できません。パッケージの変更は試みていません。"
+
 msgid "Cross-source state changed after confirmation; rerun required. No package mutation was attempted."
 msgstr "承認後にリポジトリとAURの遷移根拠が変わりました。再実行が必要です。パッケージ変更は開始していません。"
 
@@ -11128,3 +11236,38 @@ msgstr "不明な状態ログエラーコードです。"
 #, c++-format
 #~ msgid "Failed to remove {}"
 #~ msgstr "{}を削除できませんでした"
+
+#. TRANSLATORS: The placeholders are a CLI operation, tool name and CLI operation.
+#, c++-format
+msgid "Unsupported foreign update query. Use {} without targets or {} options, or {} alone."
+msgstr "未対応の外部パッケージ更新照会です。{} には対象や {} オプションを付けずに使うか、{} を単独で指定してください。"
+
+#. TRANSLATORS: The placeholders are a tool name and CLI operation.
+#, c++-format
+msgid "No targets or {} options. {} alone checks versions only."
+msgstr "対象や {} オプションは指定できません。{} 単独では版だけを比較します。"
+
+#. TRANSLATORS: Tool name, package and revision range.
+#, c++-format
+msgid "Failed to display the requested {} diff for {} ({}). The checkout was fetched but was not reset."
+msgstr "{} の差分表示に失敗しました。対象は {}（{}）です。取得は完了しましたが、作業ツリーはリセットしていません。"
+
+msgid "not attempted: the shared devel tracking bootstrap did not proceed"
+msgstr "未試行。同じベースの開発版追跡の初期登録が見送られました"
+
+msgid "The repository system upgrade completed, but some updates required a shared tracking bootstrap."
+msgstr "公式リポジトリのシステム更新は完了しましたが、一部の更新には共通の追跡初期登録が必要です。"
+
+#. TRANSLATORS: Dependency name and the literal repository usage setting.
+#, c++-format
+msgid "No repository offering dependency {} permits installation ({})."
+msgstr "依存先 {} を提供するリポジトリのいずれも導入を許可していません（{}）。"
+
+#, c++-format
+msgid "Cannot lock staged checkout {} for {}. The directory was preserved."
+msgstr "一時チェックアウト {}（対象 {}）をロックできません。ディレクトリを保持しました。"
+
+#. TRANSLATORS: AUR and RPC service identities and search context.
+#, c++-format
+msgid "{} {} reported a search error for {}."
+msgstr "{} {} が {} の検索エラーを返しました。"

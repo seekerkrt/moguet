@@ -73,6 +73,17 @@ ConfirmationResult default_result(
     return ConfirmationDeclined{origin};
 }
 
+bool write_confirmation_prompt(std::ostream& output, const std::string& question, ConfirmationDefault answer) {
+    // NO_TRANSLATE: Prompt framing and response tokens are fixed UI syntax.
+    const auto cancel = localization::format_translated_message("(type {} to cancel)", "q/quit/cancel");
+    try {
+        output << ":: " << question << " " << prompt_suffix(answer) << " " << cancel << " " << std::flush;
+        return output.good();
+    } catch(const std::ios_base::failure&) {
+        return false;
+    }
+}
+
 } // namespace
 
 ExplicitConfirmationAcceptance parse_explicit_confirmation_acceptance(
@@ -204,13 +215,7 @@ ConfirmationResult request_confirmation(
     }
 
     for(;;) {
-        // NO_TRANSLATE: Prompt framing, suffix, and response tokens are fixed
-        // UI syntax; question and the cancel instruction are translated.
-        output << ":: " << question << " " << prompt_suffix(default_answer)
-               << " "
-               << localization::format_translated_message(
-                      "(type {} to cancel)", "q/quit/cancel")
-               << " ";
+        if(!write_confirmation_prompt(output, question, default_answer)) return ConfirmationInputFailure{true};
         std::string line;
         if(!std::getline(input, line)) {
             if(input.eof() && !input.bad()) {
@@ -260,12 +265,7 @@ ExplicitConfirmationResult request_explicit_confirmation(
     }
 
     for(;;) {
-        // NO_TRANSLATE: This is the fixed no-default confirmation grammar.
-        output << ":: " << question << " "
-               << prompt_suffix(ConfirmationDefault::None) << " "
-               << localization::format_translated_message(
-                      "(type {} to cancel)", "q/quit/cancel")
-               << " ";
+        if(!write_confirmation_prompt(output, question, ConfirmationDefault::None)) return ConfirmationInputFailure{true};
         std::string line;
         if(!std::getline(input, line)) {
             if(input.eof() && !input.bad()) {
@@ -322,7 +322,8 @@ std::string confirmation_stop_diagnostic(const ConfirmationResult& result) {
         return localization::translate_message(
             "The required confirmation is unavailable because standard input is non-interactive. Any earlier completed phases remain unchanged.");
     }
-    if(std::holds_alternative<ConfirmationInputFailure>(result)) {
+    if(const auto* failure = std::get_if<ConfirmationInputFailure>(&result)) {
+        if(failure->prompt_output_failed) return localization::translate_message("Failed to display the confirmation prompt.");
         return localization::translate_message(
             "Failed to read the interactive confirmation input.");
     }

@@ -66,6 +66,9 @@ sealed snapshotとselected transfer inputを保持するため追加のmemory / 
 
 transaction failureはpackageごとのpartial successを証明しない。failed transaction後にchild successを推測せず、safeなattempt identity / versionをfailure evidenceとしてsuccessful outcomeから分離する。
 
+単独とPackageBaseの`--needed`によるskip予測と導入理由の変更可否には、完全な版同士のlibalpm比較での同値も含める。
+導入済みの依存をskipしながら明示導入に変更できるとは扱わない。成果物identityの照合は引き続き厳密一致とする。
+
 workspace cleanupはtransaction success後に限る。cleanup failureはtransaction failureへflattenせず、すでにcompletedした全childの正確なinstalled / skipped-as-needed outcomeとunselected identityを保持するpartial successとして報告する。先行して完了したpackageをrollbackしたと報告せず、未実行のchildを成功扱いしない。
 
 ### `--noconfirm`とselection

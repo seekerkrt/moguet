@@ -2260,6 +2260,29 @@ void test_post_source_metadata_failure_stops_all_source_mutation() {
 }
 
 void test_update_status_unknown_is_incomplete_but_continues() {
+    {
+        stub::reset();
+        const std::vector<std::string> packages = {"aur-one", "repo-two", "later"};
+        stub::set_source_identity(packages.front(), registered_aur_identity(packages.front()));
+        AppConfig config = full_option_config();
+        auto prepared = prepare_sources(packages, config);
+        enqueue_post_metadata(packages);
+        for(int i = 0; i < 2; ++i)
+            stub::enqueue_source_success(source_execution(SourceBuildExecutionStatus::UpdateStatusUnknownSkipped, "shared diagnostic"));
+        stub::enqueue_source_success(source_execution(SourceBuildExecutionStatus::Installed));
+        const auto result = execute_prepared_system_source_upgrade(std::move(prepared), config, OBSERVER);
+        expect(result.diagnostics.size() == 2 && result.registered_source_results.back().status == RegisteredSourceUpgradeStatus::Updated,
+               "unknown AUR/repository statuses lost diagnostics or stopped independent work");
+        for(std::size_t i = 0; i < 2; ++i) {
+            const auto& detail = result.diagnostics[i];
+            const auto& source = result.registered_source_results[i];
+            expect(!detail.stops_execution && detail.original_preference_index == source.original_preference_index &&
+                       detail.preference_package_name == packages[i] && detail.resolved_package_base == source.resolved_package_base &&
+                       detail.diagnostic == "shared diagnostic" && source.diagnostic == detail.diagnostic,
+                   "unknown status lost registered identity or message");
+        }
+        stub::require_script_consumed();
+    }
     stub::reset();
     const std::vector<std::string> packages = {"unknown", "later"};
     AppConfig config = full_option_config();

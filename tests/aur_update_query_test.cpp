@@ -2,7 +2,6 @@
 
 #include "aur_rpc.hpp"
 #include "package_metadata.hpp"
-#include "process.hpp"
 
 #include <algorithm>
 #include <exception>
@@ -15,6 +14,8 @@
 #include <utility>
 #include <vector>
 
+#include <unistd.h>
+
 namespace aur_devel_update_test_stub {
 extern unsigned refinement_calls;
 }
@@ -25,17 +26,16 @@ using InfoManyHandler = std::function<std::map<std::string, AurPackageInfo>(
     const std::vector<std::string>&)>;
 using InfoStrictHandler =
     std::function<std::optional<AurPackageInfo>(const std::string&)>;
-using ExecHandler = std::function<CapturedCommandResult(const std::string&)>;
+using Comparisons = std::vector<std::pair<std::string, std::string>>;
 
 struct QueryFixture {
     ForeignPackageInventory inventory;
     std::vector<std::vector<std::string>> info_many_calls;
     std::vector<std::string> info_strict_calls;
-    std::vector<std::string> exec_calls;
+    Comparisons comparisons;
     std::vector<std::string> events;
     InfoManyHandler info_many_handler;
     InfoStrictHandler info_strict_handler;
-    ExecHandler exec_handler;
     PacmanRepositoryConfiguration configuration;
     std::optional<PacmanRepositoryConfiguration> observed_configuration;
     std::optional<PackageMetadataFailure> configuration_failure;
@@ -130,12 +130,6 @@ void reset_fixture() {
     g_fixture.info_strict_handler = [](const std::string& package_name) {
         return std::optional<AurPackageInfo>(package_info(package_name));
     };
-    g_fixture.exec_handler = [](const std::string& command) {
-        if(!command.starts_with("vercmp ")) {
-            throw std::runtime_error("Unexpected query command: " + command);
-        }
-        return CapturedCommandResult{"0", 0};
-    };
 }
 
 ForeignPackageInventory make_inventory(
@@ -198,13 +192,13 @@ void expect_aur_query_not_started(const std::string& context) {
     expect(
         g_fixture.info_strict_calls.empty(),
         context + ": strict per-package AUR info was queried");
-    expect(g_fixture.exec_calls.empty(), context + ": vercmp was invoked");
+    expect(g_fixture.comparisons.empty(), context + ": ALPM was invoked");
 }
 
 } // namespace
 
 // WHY: query orchestrationだけをisolatedに固定するため、production transport、
-// package metadata read phase、process runnerをlinkせず同じsymbolを差し込む。
+// package metadata read phaseをstub化し、process runnerはlinkしない。
 PackageMetadataError::PackageMetadataError(PackageMetadataFailure failure)
     : std::runtime_error(failure.diagnostic), failure_(std::move(failure)) {
 }
@@ -251,13 +245,11 @@ std::optional<AurPackageInfo> AurClient::info_strict(
     return g_fixture.info_strict_handler(package_name);
 }
 
-CapturedCommandResult capture_command_output(const char* command) {
-    if(command == nullptr) throw std::runtime_error("Null query command");
-
-    const std::string command_string(command);
-    g_fixture.exec_calls.push_back(command_string);
-    g_fixture.events.push_back("exec:" + command_string);
-    return g_fixture.exec_handler(command_string);
+// Link no process runner. Observe only calls made by the production adapter.
+extern "C" int __real_alpm_pkg_vercmp(const char*, const char*);
+extern "C" int __wrap_alpm_pkg_vercmp(const char* lhs, const char* rhs) {
+    g_fixture.comparisons.emplace_back(lhs, rhs);
+    return __real_alpm_pkg_vercmp(lhs, rhs);
 }
 
 namespace {
@@ -321,7 +313,7 @@ void test_explicit_inventory_core_skips_inventory_boundary_and_preserves_order()
         g_fixture.info_strict_calls.empty(),
         "Non-empty explicit inventory query used strict fallback");
     expect(
-        g_fixture.exec_calls.size() == expected_inventory.size(),
+        g_fixture.comparisons == Comparisons{{"1.0-1", "1.0-1"}, {"1.0-1", "2.0-1"}},
         "Explicit inventory core did not compare every queried package");
 }
 
@@ -385,6 +377,7 @@ void test_one_through_one_hundred_packages_use_one_batch() {
         expect(
             g_fixture.info_strict_calls.empty(),
             "Non-empty bounded batch used fallback");
+        expect(g_fixture.comparisons == Comparisons(count, {"1.0-1", "1.0-1"}), "Bounded comparison history differs");
     }
 }
 
@@ -408,6 +401,7 @@ void test_one_hundred_and_one_packages_use_two_batches() {
     expect(
         g_fixture.info_strict_calls.empty(),
         "Non-empty 101-package batches used fallback");
+    expect(g_fixture.comparisons == Comparisons(101, {"1.0-1", "1.0-1"}), "101 comparison history differs");
 }
 
 void test_empty_batch_uses_per_package_fallback_and_continues() {
@@ -443,6 +437,7 @@ void test_empty_batch_uses_per_package_fallback_and_continues() {
     expect_classification(
         result.plan, 49, AurUpdateClassification::NonAurForeign,
         "Confirmed fallback absence was not classified as non-AUR");
+    expect(g_fixture.comparisons == Comparisons(100, {"1.0-1", "1.0-1"}), "Absent fallback entry reached ALPM");
 }
 
 void test_partial_non_empty_batch_does_not_fallback() {
@@ -459,6 +454,7 @@ void test_partial_non_empty_batch_does_not_fallback() {
 
     const AurUpdateQueryResult result = query_installed_aur_updates();
 
+    expect(g_fixture.comparisons == Comparisons(2, {"1.0-1", "1.0-1"}), "Partial comparison history differs");
     expect(g_fixture.info_many_calls.size() == 1, "Partial batch query count differs");
     expect(
         g_fixture.info_strict_calls.empty(),
@@ -504,7 +500,7 @@ void test_ordinary_batch_failure_is_recoverable_and_later_batch_succeeds() {
     expect_classification(
         result.plan, 100, AurUpdateClassification::UpToDate,
         "Later successful batch was not reflected in the plan");
-    expect(g_fixture.exec_calls.size() == 1, "Failed batch unexpectedly invoked vercmp");
+    expect(g_fixture.comparisons.size() == 1, "Failed batch unexpectedly invoked ALPM");
 }
 
 void test_ordinary_fallback_failure_marks_batch_unavailable_and_continues() {
@@ -556,8 +552,8 @@ void test_ordinary_fallback_failure_marks_batch_unavailable_and_continues() {
         result.plan, 100, AurUpdateClassification::UpToDate,
         "Batch after ordinary fallback failure was not reflected in the plan");
     expect(
-        g_fixture.exec_calls.size() == 1,
-        "Fallback-failed batch unexpectedly invoked vercmp");
+        g_fixture.comparisons.size() == 1,
+        "Fallback-failed batch unexpectedly invoked ALPM");
 }
 
 void test_batch_schema_failure_propagates_immediately() {
@@ -575,7 +571,7 @@ void test_batch_schema_failure_propagates_immediately() {
     expect(
         g_fixture.info_strict_calls.empty(),
         "Batch schema failure entered fallback");
-    expect(g_fixture.exec_calls.empty(), "Batch schema failure reached version comparison");
+    expect(g_fixture.comparisons.empty(), "Batch schema failure reached version comparison");
 }
 
 void test_fallback_schema_failure_propagates_immediately() {
@@ -600,84 +596,65 @@ void test_fallback_schema_failure_propagates_immediately() {
     expect(
         g_fixture.info_strict_calls.front() == "schema-fallback-1",
         "Fallback schema failure occurred on an unexpected package");
-    expect(g_fixture.exec_calls.empty(), "Fallback schema failure reached version comparison");
+    expect(g_fixture.comparisons.empty(), "Fallback schema failure reached version comparison");
 }
 
 void test_version_comparison_classifies_and_fails_closed() {
-    reset_fixture();
-    g_fixture.inventory = {
-        {"version-newer", "installed-newer"},
-        {"version-same", "installed-same"},
-        {"version-older", "installed-older"},
-        {"version-invalid", "installed-invalid"},
-        {"version-prefix-junk", "installed-prefix-junk"}};
-    g_fixture.info_many_handler = [](const std::vector<std::string>&) {
-        return std::map<std::string, AurPackageInfo>{
-            {"version-newer", package_info("version-newer", "remote-newer")},
-            {"version-same", package_info("version-same", "remote-same")},
-            {"version-older", package_info("version-older", "remote-older")},
-            {"version-invalid", package_info("version-invalid", "remote-invalid")},
-            {"version-prefix-junk",
-             package_info("version-prefix-junk", "remote-prefix-junk")}};
-    };
-    g_fixture.exec_handler = [](const std::string& command) {
-        if(!command.starts_with("vercmp ")) {
-            throw std::runtime_error("Unexpected query command: " + command);
-        }
-        if(command.find("remote-newer") != std::string::npos) return CapturedCommandResult{"1", 0};
-        if(command.find("remote-same") != std::string::npos) return CapturedCommandResult{"0", 0};
-        if(command.find("remote-older") != std::string::npos) return CapturedCommandResult{"-1", 0};
-        if(command.find("remote-invalid") != std::string::npos) {
-            return CapturedCommandResult{"invalid", 0};
-        }
-        if(command.find("remote-prefix-junk") != std::string::npos) {
-            return CapturedCommandResult{"1junk", 0};
-        }
-        throw std::runtime_error("Unexpected vercmp fixture command: " + command);
-    };
-
-    const AurUpdateQueryResult result = query_installed_aur_updates();
-
-    expect_classification(
-        result.plan, 0, AurUpdateClassification::UpdateAvailable,
-        "Positive vercmp result was not update-available");
-    expect_classification(
-        result.plan, 1, AurUpdateClassification::UpToDate,
-        "Zero vercmp result was not up to date");
-    expect_classification(
-        result.plan, 2, AurUpdateClassification::UpToDate,
-        "Negative vercmp result was not up to date");
-    expect_classification(
-        result.plan, 3,
-        AurUpdateClassification::VersionComparisonUnavailable,
-        "Invalid vercmp output did not fail closed");
-    expect_classification(
-        result.plan, 4,
-        AurUpdateClassification::VersionComparisonUnavailable,
-        "Numeric-prefix junk vercmp output did not fail closed");
-    expect(g_fixture.exec_calls.size() == 5, "Version fixture vercmp call count differs");
-
-    // Fault injection hardens the result contract; no natural vercmp trigger is assumed.
-    const std::vector<CapturedCommandResult> unavailable_results = {
-        {"-1", 7}, {"0", 7}, {"1", 7}, {"-1garbage", 0}, {"0garbage", 0}, {"1garbage", 0}, {"1x", 0}, {"1 2", 0}, {"--1", 0}, {"garbage", 0}, {"", 0}, {"999999999999999999999999999999", 0}};
-    for(const auto& comparison_result : unavailable_results) {
+    using Relation = AurVersionRelation;
+    const auto check = [](const std::string& remote, const std::string& installed, Relation relation) {
         reset_fixture();
-        g_fixture.inventory = {{"version-failure", "1.0-1"}};
-        g_fixture.exec_handler = [comparison_result](const std::string&) {
-            return comparison_result;
+        g_fixture.inventory = {{"version", installed, InstalledPackageReason::Dependency}};
+        g_fixture.info_many_handler = [&](const std::vector<std::string>&) {
+            return std::map<std::string, AurPackageInfo>{{"version", package_info("version", remote, "base")}};
         };
-        const AurUpdateQueryResult unavailable = query_installed_aur_updates();
-        expect_classification(
-            unavailable.plan, 0,
-            AurUpdateClassification::VersionComparisonUnavailable,
-            "vercmp output [" + comparison_result.output + "] / exit " +
-                std::to_string(comparison_result.exit_code) + " did not fail closed");
-        expect(g_fixture.exec_calls.size() == 1, "Failure case did not invoke vercmp once");
+        const auto result = query_installed_aur_updates();
+        expect_plan_matches_inventory(result.plan, g_fixture.inventory);
+        const auto& entry = result.plan.entries.front();
+        const bool unavailable = relation == Relation::Unavailable;
+        auto expected = AurUpdateClassification::UpToDate;
+        if(unavailable) expected = AurUpdateClassification::VersionComparisonUnavailable;
+        if(relation == Relation::NewerThanInstalled) expected = AurUpdateClassification::UpdateAvailable;
+        expect(entry.aur_package == AurUpdateRemotePackage{"version", "base", remote, relation} &&
+                   entry.classification == expected && result.recoverable_failures.empty(),
+               "Wrong version evidence or classification for " + remote.substr(0, 30) + " / " + installed.substr(0, 30));
+        expect(g_fixture.comparisons == (unavailable ? Comparisons{} : Comparisons{{remote, installed}}),
+               "Unexpected ALPM operands or count");
+    };
+    check("1.0-1", "1.0-1", Relation::SameAsInstalled);
+    check("1:1", "2", Relation::NewerThanInstalled);
+    check("0:1", "1", Relation::SameAsInstalled);
+    check("1-1", "1-2", Relation::OlderThanInstalled);
+    check("1-2", "1", Relation::SameAsInstalled);
+    check("1-1.10", "1-1.2", Relation::NewerThanInstalled);
+    check("01.0", "1.0", Relation::SameAsInstalled);
+    check("1.r31.gabcd", "1.r30.gffff", Relation::NewerThanInstalled);
+    check("1A", "1a", Relation::OlderThanInstalled);
+    check("-x", "1", Relation::OlderThanInstalled);
+    check("1." + std::string(8192, 'a'), "1." + std::string(8192, 'b'), Relation::OlderThanInstalled);
+    for(const auto* help : {"-h", "--help"}) {
+        check(help, "1", Relation::Unavailable);
+        check("1", help, Relation::NewerThanInstalled);
     }
-    expect(
-        result.plan.entries[4].aur_package.has_value() &&
-            result.plan.entries[4].aur_package->version == "remote-prefix-junk",
-        "Failed comparison lost remote metadata");
+    // Synthetic owned values bypass the inventory/RPC metadata validators.
+    for(const auto& invalid : {std::string{}, std::string("1\0x", 3)}) {
+        check(invalid, "1", Relation::Unavailable);
+        check("1", invalid, Relation::Unavailable);
+    }
+
+    const long page_size = sysconf(_SC_PAGESIZE);
+    expect(page_size > 0, "No page size for Linux argument boundary");
+    const auto limit = static_cast<std::size_t>(page_size) * 32;
+    // 7 bytes for the prefix, four quotes, one space and the NUL.
+    // Split the payload across both arguments. Each apostrophe costs four.
+    for(const bool quoted : {false, true}) {
+        const auto half = limit / 2;
+        const std::string rhs = std::string(half - (quoted ? 4 : 0), 'a') + (quoted ? "'" : "");
+        const std::string lhs = "2" + std::string(half - 13 - 1 - (quoted ? 4 : 0), 'a') + (quoted ? "'" : "");
+        check(lhs, rhs.substr(1), Relation::NewerThanInstalled);
+        check(lhs, rhs, Relation::NewerThanInstalled);
+        check(lhs, rhs + "a", Relation::Unavailable);
+        check(lhs + "a", rhs, Relation::Unavailable);
+    }
 }
 
 void test_installed_and_aur_identity_are_preserved() {
@@ -688,8 +665,6 @@ void test_installed_and_aur_identity_are_preserved() {
             {"installed-query-name",
              package_info("aur-response-name", "aur-version", "split-package-base")}};
     };
-    g_fixture.exec_handler = [](const std::string&) { return CapturedCommandResult{"1", 0}; };
-
     const AurUpdateQueryResult result = query_installed_aur_updates();
 
     expect(result.plan.entries.size() == 1, "Identity fixture plan size differs");
@@ -721,20 +696,8 @@ void test_query_projects_exact_aur_suffix_candidates_conservatively() {
              package_info("split-child-git", "1.0-1", "split-suite")},
             {"plain-package", package_info("plain-package", "1.0-1")},
             {"comparison-failed-git",
-             package_info("comparison-failed-git", "opaque-remote")}};
+             package_info("comparison-failed-git", "--help")}};
     };
-    g_fixture.exec_handler = [comparison_index = std::size_t{0}](
-                                 const std::string&) mutable {
-        const std::size_t current_index = comparison_index++;
-        if(current_index == 0) {
-            return CapturedCommandResult{"1", 0};
-        }
-        if(current_index == 4) {
-            return CapturedCommandResult{"invalid", 0};
-        }
-        return CapturedCommandResult{"0", 0};
-    };
-
     const AurUpdateQueryResult result = query_installed_aur_updates();
 
     expect_plan_matches_inventory(result.plan, g_fixture.inventory);
@@ -846,7 +809,7 @@ void test_query_dependency_surface_is_read_only() {
     expect(result.plan.entries.size() == 1, "Read-only fixture did not produce a plan");
     expect(g_fixture.inventory_calls == 1, "Read-only query skipped inventory");
     expect(g_fixture.info_many_calls.size() == 1, "Read-only query skipped AUR metadata");
-    expect(g_fixture.exec_calls.size() == 1, "Read-only query did not invoke vercmp once");
+    expect(g_fixture.comparisons.size() == 1, "Read-only query did not invoke ALPM once");
     expect(
         event_index("configuration") < event_index("inventory-open"),
         "Inventory started before configuration was resolved");
@@ -854,16 +817,6 @@ void test_query_dependency_surface_is_read_only() {
         event_index("inventory-release") <
             event_index("info-many:read-only-package"),
         "AUR RPC started before the inventory read phase was released");
-    for(const auto& command : g_fixture.exec_calls) {
-        expect(command.starts_with("vercmp "), "Query invoked a non-vercmp command");
-        for(const char* forbidden : {
-                "git clone", "git fetch", "makepkg", "sudo", "pacman -S",
-                "pacman -U", "pacman -R"}) {
-            expect(
-                command.find(forbidden) == std::string::npos,
-                "Query invoked a mutating command: " + command);
-        }
-    }
 }
 
 template <typename Callable>
@@ -874,14 +827,16 @@ void run_case(const std::string& name, Callable callable) {
 
 void test_version_only_policy_preserves_version_and_failure_classification() {
     for(const auto policy : {AurUpdateQueryPolicy::VersionOnly, AurUpdateQueryPolicy::TrackingEnabled}) {
-        for(const auto& comparison : std::vector<CapturedCommandResult>{{"1", 0}, {"0", 0}, {"-1", 0}, {"invalid", 0}, {"1", 7}}) {
+        for(const std::string remote : {"2.0-1", "1.0-1", "0.9-1", "-h", "--help"}) {
             reset_fixture();
             g_fixture.inventory = {{"query-git", "1.0-1", InstalledPackageReason::Explicit}};
-            g_fixture.exec_handler = [comparison](const std::string&) { return comparison; };
+            g_fixture.info_many_handler = [&](const std::vector<std::string>&) {
+                return std::map<std::string, AurPackageInfo>{{"query-git", package_info("query-git", remote)}};
+            };
             const auto result = query_installed_aur_updates(policy);
             const auto& entry = result.plan.entries.front();
-            const bool newer = comparison.output == "1" && comparison.exit_code == 0;
-            const bool unavailable = comparison.output == "invalid" || comparison.exit_code != 0;
+            const bool newer = remote == "2.0-1";
+            const bool unavailable = remote == "-h" || remote == "--help";
             const auto expected = unavailable                                   ? AurUpdateEffectiveState::VersionComparisonUnavailable
                                   : newer                                       ? AurUpdateEffectiveState::UpdateAvailable
                                   : policy == AurUpdateQueryPolicy::VersionOnly ? AurUpdateEffectiveState::UpToDate
@@ -894,7 +849,7 @@ void test_version_only_policy_preserves_version_and_failure_classification() {
             expect(aur_update_basis(entry) == (newer ? std::optional{AurUpdateBasis::Version} : std::nullopt), "Query policy changed update basis");
             expect(aur_devel_update_test_stub::refinement_calls == (policy == AurUpdateQueryPolicy::VersionOnly ? 0u : 1u),
                    "VersionOnly reached tracking refinement or TrackingEnabled bypassed it");
-            expect(result.devel_observations.empty() && g_fixture.exec_calls.size() == 1 && g_fixture.info_many_calls.size() == 1,
+            expect(result.devel_observations.empty() && g_fixture.comparisons.size() == (unavailable ? 0u : 1u) && g_fixture.info_many_calls.size() == 1,
                    "Query added unexpected observations or commands");
         }
         for(const bool failed : {false, true}) {
@@ -908,7 +863,7 @@ void test_version_only_policy_preserves_version_and_failure_classification() {
             expect(project_aur_update_effective_state(result.plan.entries.front()) ==
                        (failed ? AurUpdateEffectiveState::MetadataUnavailable : AurUpdateEffectiveState::NonAurForeign),
                    "Query policy flattened RPC failure/absence");
-            expect(result.recoverable_failures.size() == (failed ? 1u : 0u) && g_fixture.exec_calls.empty(), "RPC failure diagnostics changed");
+            expect(result.recoverable_failures.size() == (failed ? 1u : 0u) && g_fixture.comparisons.empty(), "RPC failure diagnostics changed");
             expect(aur_devel_update_test_stub::refinement_calls == (policy == AurUpdateQueryPolicy::VersionOnly ? 0u : 1u), "Explicit inventory policy was lost");
         }
     }

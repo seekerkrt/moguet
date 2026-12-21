@@ -20,6 +20,7 @@ cache rootはXDG user cache authorityへ切り替える。legacy cacheを正本�
 - symlinkまたはroot escapeをfollowしない。
 - 通常のfilesystem identity replacementを検出し、fail closedする。
 - rollbackはownershipとidentityを証明できるentryだけを対象にする。
+- cleanでは既定log作成前、cache準備前、pacman実行前、削除直前に、管理cacheが設定・状態の各管理領域と同一または包含関係にないことを確認する。既存部分はdirectoryの同一性、未作成部分はpath componentで比較し、symlinkや検査不能時は停止する。
 - cache cleanupは全targetのpreflightが完了する前に削除を開始しない。mutation-before-preflightを許可しない。
 - legacy cacheを自動的に読み込み、移行、変更、削除しない。
 - Git executionは、危険なparent-process routingまたはconfig environmentを暗黙に継承しない。
@@ -42,6 +43,11 @@ fetch / resetしてbuildを続けず、後続makepkg / installやdurable reviewe
 期待どおりの既存checkoutの通常fetch / update、entryが本当に欠落している場合のfresh acquisitionは
 維持する。このinvocationが新規作成したentryの取得失敗時は、既存のownership、containment、
 generation / named-lineage検証に基づくabort rollbackを維持する。
+
+新規の永続checkoutは一時名で保持したFDに排他leaseを取得し、非置換で公開する。
+同じFDの複製でleaseを引き継ぎ、clone開始前は確認済みの空ディレクトリだけを回収する。
+取得中の失敗は保持した世代の検証を経て回収し、取得確定後のレビュー失敗では保持する。
+競合や同一性の不一致で回収できない場合は対象と理由を表示する。
 
 ### Bounded recursive cleanup（v2.8.0 / #550）
 

@@ -358,6 +358,40 @@ void test_alternative_source_conflict_is_atomic_and_ordered() {
         "conflicting identities did not retain display order");
 }
 
+void test_nonadjacent_alternatives_keep_snapshot_order() {
+    RootPackageSearchSnapshot snapshot{{
+        aur_entry("zeta", "first-base"),
+        repository_entry("extra", "alpha"),
+        aur_entry("zeta", "first-base"),
+        repository_entry("core", "alpha"),
+        aur_entry("zeta", "second-base"),
+        aur_entry("alpha", "alpha-base"),
+    }};
+    const auto conflicts = parse_root_package_selection("6 1-5 3 1", snapshot);
+    const auto retry = parse_root_package_selection("1-6 ^4-6", snapshot);
+    snapshot.candidates.clear();
+    const auto& issues = require_invalid_expression(conflicts, "two conflicts").issues;
+    expect(issues.size() == 2, "Conflicts were combined or duplicated");
+    const auto& first = std::get<ConflictingRootPackageSelectionAlternatives>(issues[0]);
+    const auto& second = std::get<ConflictingRootPackageSelectionAlternatives>(issues[1]);
+    const std::vector<RootPackageIdentity> bases{
+        AurRootPackageIdentity{"zeta", "first-base"},
+        AurRootPackageIdentity{"zeta", "second-base"}};
+    const std::vector<RootPackageIdentity> sources{
+        RepositoryRootPackageIdentity{"extra", "alpha"},
+        RepositoryRootPackageIdentity{"core", "alpha"},
+        AurRootPackageIdentity{"alpha", "alpha-base"}};
+    expect(first.package_name == "zeta" && first.identities == bases,
+           "Different PackageBases or conflict order lost");
+    expect(second.package_name == "alpha" && second.identities == sources,
+           "Repository and AUR alternatives lost their display order");
+    expect_selected_identities(
+        require_expression_selection(retry, "retry after conflicts"),
+        {AurRootPackageIdentity{"zeta", "first-base"},
+         RepositoryRootPackageIdentity{"extra", "alpha"}},
+        "retry after conflicts");
+}
+
 void test_exclusion_precedes_alternative_conflict() {
     const RootPackageSearchSnapshot snapshot{{
         repository_entry("core", "shared", {"both"}),
@@ -799,6 +833,7 @@ int main() {
         test_overlapping_selectors_deduplicate_full_identity();
         test_group_selector_ignores_aur_group_metadata();
         test_alternative_source_conflict_is_atomic_and_ordered();
+        test_nonadjacent_alternatives_keep_snapshot_order();
         test_exclusion_precedes_alternative_conflict();
         test_invalid_tokens_are_typed_and_atomic();
         test_provider_all_selector_is_invalid_for_root_selection();

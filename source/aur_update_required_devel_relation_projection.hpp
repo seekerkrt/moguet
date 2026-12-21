@@ -758,6 +758,9 @@ project_aur_update_required_devel_relations(
     }
 
     std::vector<PendingRequiredDevelRelation> pending_relations;
+    // Keep the original first projection point after edge checks. A failure
+    // belongs to this plan too, and must never escape this observation.
+    std::optional<BuildPlanArtifactTargetProjectionResult> artifacts;
     for(const RequiresCheckTargetIdentity& requires_check :
         requires_check_targets) {
         for(std::size_t edge_index = 0;
@@ -815,8 +818,8 @@ project_aur_update_required_devel_relations(
                 edge.dependency_spec);
         }
 
-        const BuildPlanArtifactTargetProjectionResult artifact_projection =
-            project_build_plan_required_artifact_targets(plan);
+        if(!artifacts) artifacts.emplace(project_build_plan_required_artifact_targets(plan));
+        const auto& artifact_projection = *artifacts;
         for(std::size_t order_index = 0;
             order_index < plan.order.size(); ++order_index) {
             const BuildPlanEntry& entry = plan.order[order_index];

@@ -1522,6 +1522,10 @@ ResolvedSourceBuildIdentity resolve_observed_source_build_identity(
             "AUR",
             package_name));
     }
+    if(info->Name != package_name) {
+        throw std::runtime_error(localization::format_translated_message(
+            "{} required artifact target projection omitted {}.", "BuildPlan", package_name));
+    }
     if(info->PackageBase.empty()) {
         // TRANSLATORS: The placeholders are the AUR identity, package name, and PackageBase field identity.
         throw std::runtime_error(localization::format_translated_message(
@@ -1656,8 +1660,12 @@ RemoteSourceBuildPreparation prepare_remote_source_build(
         auto root_work_item = std::find_if(
             work_items.begin(), work_items.end(),
             [&source](const ProductionSourceBuildWorkItem& candidate) {
-                return candidate.request.checkout_name ==
-                       source.package_base();
+                return candidate.required_target_provenance == RequiredTargetProvenance::AurBuildPlanProjection &&
+                       candidate.request.checkout_name == source.package_base() &&
+                       std::any_of(candidate.required_targets.begin(), candidate.required_targets.end(), [&](const auto& target) {
+                           return target.package_name == source.requested_name() && target.package_base == source.package_base() &&
+                                  target.desired_reason == DesiredInstallReason::Explicit;
+                       });
             });
         if(root_work_item == work_items.end()) {
             throw std::logic_error(localization::format_translated_message(

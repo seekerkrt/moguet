@@ -1,4 +1,5 @@
 #include "devel_package_assessment.hpp"
+#include <csignal>
 #ifdef MOGUET_TEST_AUR_DEVEL_ROUTING
 #include "aur_devel_update.hpp"
 #include "app_config.hpp"
@@ -263,6 +264,20 @@ void counts(Fixture& fixture, unsigned p, unsigned i, unsigned r, unsigned remot
             "I/O count/retry mismatch");
 }
 void positive_matrix() {
+    {
+        Fixture fixture(40, "https://example.invalid/upstream.git", VcsSelector::branch("exact/branch"));
+        set_exact_git_branch_validation_process_test_hook([](const auto&, const auto&) {
+            return BoundedCapturedProcessResult{"exact/branch\n", BoundedProcessExited{0}, SIGINT};
+        });
+        bool cancelled = false;
+        try {
+            static_cast<void>(fixture.assess());
+        } catch(const GitObservationCancelled& error) {
+            cancelled = error.signal_number() == SIGINT;
+        }
+        set_exact_git_branch_validation_process_test_hook({});
+        require(cancelled && fixture.remote_calls == 0, "Cancelled branch validation became a recoverable assessment");
+    }
     for(unsigned length : {40U, 64U})
         for(bool branch : {false, true})
             for(const std::string mode : {"same", "different", "format", "source"}) {
@@ -576,6 +591,21 @@ void recipe_head_observation_matrix() {
             return metadata;
         };
         set_devel_tracking_bootstrap_test_hooks(std::move(hooks));
+        if(process.cancellation_signal) {
+            bool cancelled = false;
+            try {
+                route_rpc::version = "1-1";
+                auto query = query_aur_updates_for_foreign_inventory({InstalledPackageMetadata{f.child.package_name(), "1-1", InstalledPackageReason::Explicit}});
+                AppConfig config;
+                config.user_config.updates.devel = true;
+                config.user_config.review.diff = ReviewPolicy::Prompt;
+                observe_aur_devel_bootstrap_candidates(query, config);
+            } catch(const GitObservationCancelled& error) {
+                cancelled = error.signal_number() == SIGINT && std::get<BoundedProcessExited>(error.outcome()).exit_code == 0;
+            }
+            require(cancelled && head_calls == 1 && metadata_calls == 0 && f.remote_calls == 0, "Cancelled recipe reached later observations");
+            return;
+        }
         const auto observed = observe_devel_tracking_bootstrap(f.child);
         if(expected)
             require(arm<Unavailable>(observed).reason == *expected, "recipe observation lost typed failure");
@@ -607,6 +637,7 @@ void recipe_head_observation_matrix() {
                 "recipe trial created provenance or changed review state");
         std::cout << "S564 recipe observation " << label << " / typed collector PASS\n";
     };
+    check("cancelled", {record(), BoundedProcessExited{0}, SIGINT}, std::nullopt, false);
     check("single", {record(), BoundedProcessExited{0}}, std::nullopt, true);
     check("identical duplicate", {record() + record(), BoundedProcessExited{0}}, std::nullopt, true);
     check("five identical records", {record() + record() + record() + record() + record(), BoundedProcessExited{0}}, std::nullopt, true);
@@ -845,6 +876,224 @@ void normal_route_matrix() {
         }
     }
 }
+using InstalledBase = InstalledPackageBaseIdentity;
+using Relation = AurVersionRelation;
+using Origin = AurDevelAssessmentOrigin;
+
+AurUpdatePlanEntry candidate(const std::string& name, const std::string& base, Relation relation = Relation::SameAsInstalled) {
+    const char* version = relation == Relation::OlderThanInstalled ? "0-1" : relation == Relation::NewerThanInstalled ? "2-1"
+                                                                                                                      : "1-1";
+    return classify_aur_update({name, "1-1", InstalledPackageReason::Explicit, AurUpdateRemotePackage{name, base, version, relation}});
+}
+
+struct RefinementFixture {
+    Fixture fixture;
+    InstalledPackageStateSnapshot inventory;
+    std::vector<DevelPackageAssessmentTarget> targets;
+    unsigned reads = 0;
+
+    RefinementFixture() {
+        set_aur_devel_refinement_test_hooks({[&] {
+                                                 ++reads;
+                                                 AurDevelUpdateContextObservation context;
+                                                 context.installed_inventory = inventory;
+                                                 return context;
+                                             },
+                                             [&](const DevelPackageAssessmentTarget& target) { targets.push_back(target); }});
+    }
+    ~RefinementFixture() {
+        set_aur_devel_refinement_test_hooks({});
+    }
+    void put(const std::string& name, const InstalledBase& base) {
+        inventory.insert_or_assign(name, InstalledPackageMetadata{name, "1-1", InstalledPackageReason::Explicit, base});
+    }
+};
+
+void split_inventory_matrix() {
+    struct Case {
+        const char* child;
+        const char* base;
+        State expected;
+        bool valid = true;
+    };
+    constexpr Case cases[] = {
+        {"z", "split", State::RequiresCheck},
+        {"a", "split", State::RequiresCheck},
+        {"m-git", "split", State::RequiresCheck},
+        {"plain", "base-git", State::RequiresCheck},
+        {"ordinary", "ordinary", State::NotApplicable},
+        {"absent", "split", State::RequiresCheck, false},
+        {"wrong", "split", State::RequiresCheck, false},
+    };
+    for(unsigned count : {0U, 1U, 5U, 6U, 7U, 48U}) {
+        RefinementFixture f;
+        for(auto name : {"z", "m-git", "a"})
+            f.put(name, InstalledBase::known("split"));
+        f.put("plain", InstalledBase::known("base-git"));
+        f.put("ordinary", InstalledBase::known("ordinary"));
+        f.put("wrong", InstalledBase::known("elsewhere"));
+        AurUpdatePlan plan;
+        for(unsigned i = 0; i < 8; ++i)
+            plan.entries.push_back(candidate("z", "split", Relation::NewerThanInstalled));
+        const auto newer = plan.entries;
+        for(unsigned i = 0; i < count; ++i) {
+            const auto& row = cases[i % std::size(cases)];
+            plan.entries.push_back(candidate(row.child, row.base, i % 2 ? Relation::OlderThanInstalled : Relation::SameAsInstalled));
+        }
+        const auto observations = refine_aur_devel_updates(plan);
+        require(observations.size() == count && f.reads == (count ? 1U : 0U), "eligible count or context lifetime");
+        for(unsigned i = 0; i < newer.size(); ++i)
+            require(plan.entries[i] == newer[i] && aur_update_basis(plan.entries[i]) == AurUpdateBasis::Version, "newer version refined");
+        std::size_t accepted = 0;
+        for(unsigned i = 0; i < count; ++i) {
+            const auto& obs = observations[i];
+            const auto& entry = plan.entries[newer.size() + i];
+            require(obs.plan_index == newer.size() + i && obs.context && obs.context == observations.front().context && obs.evidence &&
+                        obs.evidence->assessment == entry.devel_assessment && entry.devel_assessment_origin == Origin::CurrentObservation,
+                    "wrong entry evidence");
+            const auto& row = cases[i % std::size(cases)];
+            require(entry.devel_assessment.state() == row.expected, "wrong devel state");
+            if(!row.valid) {
+                require(obs.evidence->issue == DevelPackageAssessmentIssue::InvalidTarget, "absent or mismatched child accepted");
+                continue;
+            }
+            const auto& target = f.targets.at(accepted++);
+            require(target.selected_child == row.child && target.package_base.package_base() == row.base &&
+                        target.known_devel_context == (row.expected == State::RequiresCheck),
+                    "selected child or suffix context");
+            if(target.package_base.package_base() == "split") {
+                const auto& base = target.package_base;
+                require(target.installed_children == std::vector{PackageChildIdentity::make(base, "a"), PackageChildIdentity::make(base, "m-git"),
+                                                                 PackageChildIdentity::make(base, "z")},
+                        "split order or identity");
+            }
+            if(target.known_devel_context) check(*obs.evidence, Check::ProvenanceMissing);
+        }
+        require(f.targets.size() == accepted && f.fixture.stages[Stage::Provenance] == accepted, "shared assessment");
+    }
+}
+
+void changing_inventory() {
+    RefinementFixture f;
+    const auto known = InstalledBase::known("split");
+    f.put("child", known);
+    AurUpdatePlan plan;
+    plan.entries.assign(6, candidate("child", "split"));
+    const auto run = [&](State expected, std::size_t size) {
+        f.targets.clear();
+        const auto obs = refine_aur_devel_updates(plan);
+        require(obs.size() == 6 && f.targets.size() == 6, "snapshot lost a target");
+        for(const auto& t : f.targets)
+            require(t.installed_children.size() == size && t.known_devel_context == (size == 2), "stale split context");
+        for(const auto& o : obs)
+            require(o.evidence->assessment.state() == expected, "stale assessment");
+        return obs.front().context;
+    };
+    const auto first = run(State::NotApplicable, 1);
+    f.put("other-git", known);
+    require(run(State::RequiresCheck, 2) != first && arm<InstalledPackageStateSnapshot>(*first->installed_inventory).size() == 1, "context reused");
+    f.inventory.erase("other-git");
+    run(State::NotApplicable, 1);
+    f.put("other-git", known);
+    run(State::RequiresCheck, 2);
+    f.put("other-git", InstalledBase::known("elsewhere"));
+    run(State::NotApplicable, 1);
+    const auto invalid = [&] {
+        f.targets.clear();
+        const auto obs = refine_aur_devel_updates(plan);
+        require(obs.size() == 6 && f.targets.empty(), "incomplete inventory assessed");
+        for(const auto& o : obs)
+            require(o.evidence->issue == DevelPackageAssessmentIssue::InvalidTarget && o.evidence->stage == Stage::Target, "inventory failure flattened");
+    };
+    for(const auto& value : {InstalledBase::missing(), InstalledBase::unknown(), InstalledBase::malformed(), InstalledBase::unavailable()}) {
+        f.put("other-git", value);
+        invalid();
+        f.put("other-git", known);
+        run(State::RequiresCheck, 2);
+    }
+    set_aur_devel_refinement_test_hooks({[] {
+                                             AurDevelUpdateContextObservation context;
+                                             context.installed_inventory = PackageMetadataFailure{PackageMetadataErrorCode::QueryFailed, "inventory unavailable"};
+                                             return context;
+                                         },
+                                         {}});
+    invalid();
+    set_aur_devel_refinement_test_hooks({[]() -> AurDevelUpdateContextObservation {
+                                             throw PackageMetadataError({PackageMetadataErrorCode::ConfigurationUnavailable, "configuration unavailable"});
+                                         },
+                                         {}});
+    const auto before = plan;
+    try {
+        static_cast<void>(refine_aur_devel_updates(plan));
+        require(false, "configuration failure swallowed");
+    } catch(const PackageMetadataError& error) {
+        require(error.failure().code == PackageMetadataErrorCode::ConfigurationUnavailable && plan == before, "configuration failure changed plan");
+    }
+}
+
+void refinement_exception_order() {
+    RefinementFixture f;
+    f.put("ok", InstalledBase::known("ok"));
+    f.put("!unrelated", InstalledBase::missing());
+    f.put("bad/name", InstalledBase::known("later"));
+    AurUpdatePlan plan;
+    plan.entries.assign(6, candidate("ok", "ok"));
+    plan.entries[1] = candidate("next", "later");
+    plan.entries[2].aur_package->package_base = "bad/base";
+    const auto before = plan;
+    try {
+        static_cast<void>(refine_aur_devel_updates(plan));
+        require(false, "invalid child skipped after missing base");
+    } catch(const std::invalid_argument& error) {
+        require(std::string(error.what()).find("Package child") != std::string::npos, "wrong first failure");
+    }
+    require(plan.entries.front().devel_assessment_origin == Origin::CurrentObservation, "earlier entry not updated");
+    for(std::size_t i = 1; i < plan.entries.size(); ++i)
+        require(plan.entries[i] == before.entries[i], "entry updated after failure");
+    f.inventory.erase("bad/name");
+    try {
+        static_cast<void>(refine_aur_devel_updates(plan));
+        require(false, "invalid remote accepted");
+    } catch(const std::runtime_error& error) {
+        require(std::string(error.what()).find("bad/base") != std::string::npos && plan.entries[1].devel_assessment_origin == Origin::CurrentObservation &&
+                    plan.entries[2] == before.entries[2],
+                "remote validation reordered");
+    }
+}
+
+void repeated_devel_observations() {
+    Fixture f;
+    set_aur_devel_update_database_paths_for_test(PacmanDatabasePaths{"/", f.db});
+    route_rpc::version = "1-1";
+    const ForeignPackageInventory input(6, InstalledPackageMetadata{"assessment-git", "1-1", InstalledPackageReason::Explicit});
+    set_aur_devel_refinement_test_hooks({[]() -> AurDevelUpdateContextObservation {
+                                             throw std::runtime_error("tracking OFF requested a context");
+                                         },
+                                         {}});
+    const auto off = query_aur_updates_for_foreign_inventory(input, AurUpdateQueryPolicy::VersionOnly);
+    set_aur_devel_refinement_test_hooks({});
+    require(off.devel_observations.empty() && f.stages.empty() && !f.sessions && !f.remote_calls, "tracking OFF performed observations");
+    std::vector<Stage> events;
+    set_devel_package_assessment_test_hooks({[&](Stage stage) { events.push_back(stage); },
+                                             [&](const ValidatedGitRemoteRevisionRequest& request) {
+                                                 ++f.remote_calls;
+                                                 return parse_git_remote_revision_observation(request, 0, (f.remote_calls % 2 ? f.oid : std::string(40, '0')) + "\tHEAD\n");
+                                             }});
+    const auto query = query_aur_updates_for_foreign_inventory(input, AurUpdateQueryPolicy::TrackingEnabled);
+    set_aur_devel_update_database_paths_for_test(std::nullopt);
+    require(query.devel_observations.size() == input.size() && f.remote_calls == input.size() && f.sessions == 2 * input.size(), "Git or installed reads reused");
+    std::vector<Stage> expected;
+    for(std::size_t i = 0; i < input.size(); ++i) {
+        expected.insert(expected.end(), {Stage::Provenance, Stage::Installed, Stage::Reviewed, Stage::Source, Stage::Remote,
+                                         Stage::PostProvenance, Stage::PostInstalled, Stage::PostReviewed});
+        const auto& obs = query.devel_observations[i];
+        require(obs.plan_index == i && obs.evidence->post_check == DevelPackagePostCheck::Validated &&
+                    obs.evidence->assessment.state() == (i % 2 ? State::UpdateAvailable : State::UpToDate),
+                "reused Git result");
+    }
+    require(events == expected, "P/I/R observation order or count");
+}
+
 void registered_observation_parity() {
     for(const std::string mode : {"same", "different", "missing", "unknown", "split", "repo-only", "absent"}) {
         Fixture f;
@@ -922,6 +1171,10 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv) {
             recipe_head_observation_matrix();
             bootstrap_trial_observation_matrix();
             normal_route_matrix();
+            split_inventory_matrix();
+            changing_inventory();
+            refinement_exception_order();
+            repeated_devel_observations();
             registered_observation_parity();
             return 0;
         }

@@ -1455,7 +1455,17 @@ PresentationProjection project_upgrade_all_presentation_with_operation_state(
             {}, diagnostic.diagnostic));
     }
 
-    if(result.aur.preparation_confirmation) {
+    // The operation owner has already checked the cancellation evidence and
+    // completed prefix. Presentation consumes that projection without reducing again.
+    if(result.aur.observation_cancellation) {
+        const bool cancelled = operation_state.outcome == OperationOutcome::PartialFailure;
+        items.push_back(make_upgrade_all_attention_item(
+            std::nullopt, std::nullopt, cancelled ? result.status : UpgradeAllOperationStatus::InconsistentResult,
+            UpgradeAllOperationPhase::AurQuery, DiagnosticSourceKind::Aur,
+            cancelled ? DiagnosticRequiredAction::None : DiagnosticRequiredAction::ReportInconsistency,
+            cancelled ? DiagnosticClass::Cancelled : DiagnosticClass::InternalInconsistency,
+            true, false, {}, cancelled ? result.aur.diagnostic : std::nullopt));
+    } else if(result.aur.preparation_confirmation) {
         const auto diagnostic = project_confirmation_diagnostic(
             *result.aur.preparation_confirmation, DiagnosticOperation::UpgradeAll,
             DiagnosticPhase::Preflight, {});
@@ -1531,10 +1541,9 @@ PresentationProjection project_upgrade_all_presentation_with_operation_state(
     return partition_presentation_items(std::move(items));
 }
 
-PresentationProjection project_build_plan_presentation(
-    const BuildPlan& plan) {
+BuildPlanDisplay project_build_plan_display(const BuildPlan& plan) {
     std::vector<PresentationItem> items;
-    const PlanStateProjection state = project_build_plan_state(plan);
+    PlanStateProjection state = project_build_plan_state(plan);
     const ExecutionReadiness& install = execution_readiness(
         state, ExecutionCapability::Install);
     items.reserve(plan.package_targets.size() + install.reasons.size());
@@ -1570,5 +1579,5 @@ PresentationProjection project_build_plan_presentation(
         apply_plan_readiness_reason(*item, std::move(reason));
     }
 
-    return partition_presentation_items(std::move(items));
+    return {std::move(state), partition_presentation_items(std::move(items))};
 }

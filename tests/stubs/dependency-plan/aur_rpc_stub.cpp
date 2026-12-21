@@ -16,6 +16,8 @@ std::size_t g_selected_provider_provides_info_queries = 0;
 std::size_t g_selected_provider_metadata_info_queries = 0;
 std::size_t g_unique_refresh_removal_info_queries = 0;
 std::size_t g_unique_refresh_failure_info_queries = 0;
+bool g_case21_exact = false;
+std::size_t g_siblings = 1;
 std::size_t g_unique_refresh_name_change_info_queries = 0;
 std::size_t g_case33_b_info_queries = 0;
 
@@ -70,6 +72,14 @@ bool is_leaf_package(const std::string& package_name) {
 
 namespace dependency_plan_aur_rpc_stub {
 
+void reveal_sibling() {
+    ++g_siblings;
+}
+
+void set_case21_exact(bool available) {
+    g_case21_exact = available;
+}
+
 void reset_selected_provider_identity_queries() {
     g_selected_provider_identity_info_queries = 0;
     g_selected_provider_provides_info_queries = 0;
@@ -87,6 +97,8 @@ std::vector<AurPackageInfo> AurClient::search(const std::string& query) {
 
 std::vector<std::string> AurClient::search_names_by_provides(
     const std::string& provided_name) {
+    if(provided_name.starts_with("layer-") || provided_name.starts_with("sibling-"))
+        return {"left-" + provided_name, "right-" + provided_name};
     if(provided_name == "case7-virtual-api") {
         return {"case7-provider-pkg", "case7-provider-pkg"};
     }
@@ -183,6 +195,24 @@ std::vector<std::string> AurClient::search_names_by_provides_strict(
 }
 
 std::optional<AurPackageInfo> AurClient::info(const std::string& package_name) {
+    if(package_name == "nested-app") return package_info(package_name, {"layer-1"});
+    if(package_name == "independent-app") return package_info(package_name, {"layer-1", "layer-2", "layer-3"});
+    if(package_name == "growing-app") {
+        std::vector<std::string> dependencies;
+        for(std::size_t i = 0; i < g_siblings; ++i)
+            dependencies.push_back("sibling-" + std::to_string(i));
+        return package_info(package_name, dependencies);
+    }
+    if(package_name.starts_with("layer-") || package_name.starts_with("sibling-")) return std::nullopt;
+    if(package_name.starts_with("left-layer-") || package_name.starts_with("right-layer-") ||
+       package_name.starts_with("left-sibling-") || package_name.starts_with("right-sibling-")) {
+        const auto name = package_name.substr(package_name.find('-') + 1);
+        std::vector<std::string> children;
+        if(package_name == "right-layer-1") children = {"layer-2"};
+        if(package_name == "right-layer-2") children = {"layer-3"};
+        if(package_name == "right-layer-3") children = {"nested-app"};
+        return package_info(package_name, children, {}, {}, {name + "=1"});
+    }
     if(package_name == "case1-app") return package_info(package_name);
 
     if(package_name == "case2-app") {
@@ -199,6 +229,9 @@ std::optional<AurPackageInfo> AurClient::info(const std::string& package_name) {
         return package_info(package_name);
     }
 
+    if(package_name == "ordered-roles") {
+        return package_info(package_name, {"case3-shared"}, {"case2-build-dep", "case3-shared", "case2-build-dep"}, {"case2-build-dep", "case3-shared"});
+    }
     if(package_name == "case3-app") {
         return package_info(package_name, {"case3-shared"}, {"case3-shared"});
     }
@@ -317,6 +350,7 @@ std::optional<AurPackageInfo> AurClient::info(const std::string& package_name) {
             "case19-suite");
     }
 
+    if(package_name == "case21-virtual" && g_case21_exact) return package_info(package_name);
     if(package_name == "case21-app") {
         return package_info(package_name, {"case21-virtual"});
     }
@@ -435,6 +469,19 @@ std::optional<AurPackageInfo> AurClient::info(const std::string& package_name) {
         return package_info(
             package_name, {}, {}, {},
             {"unique-refresh-name-change-virtual=2"});
+    }
+    if(package_name == "release-drift") return package_info(package_name, {"changing-lib=1-1", "changing-lib=1-2"});
+    if(package_name == "changing-lib") {
+        static unsigned s_calls = 0;
+        auto info = package_info(package_name);
+        info.Version = ++s_calls == 1 ? "1-1" : "1-2";
+        return info;
+    }
+    if(package_name == "release-optional") return package_info(package_name, {"release-lib=1", "release-lib>1-1"});
+    if(package_name == "release-lib") {
+        auto info = package_info(package_name);
+        info.Version = "1-2";
+        return info;
     }
     if(package_name == "conflict-single-root") {
         return package_info(

@@ -15,6 +15,10 @@
 #endif
 #ifdef MOGUET_TEST_DEVEL_BOOTSTRAP_INTEGRATION
 #include "aur_devel_update.hpp"
+#include "dry_run.hpp"
+#include "presentation_projection.hpp"
+#include "source_preference.hpp"
+#include "upgrade_all_operation.hpp"
 #include "system_aur_update_operation.hpp"
 #include "aur_update_cli_presentation.hpp"
 #include "commands_aur_update.hpp"
@@ -3120,6 +3124,83 @@ void deny_after_bridge_publication(const XdgGenerationStoreTestRaceContext&) {
 }
 
 #ifdef MOGUET_TEST_DEVEL_BOOTSTRAP_INTEGRATION
+// Reuse a published baseline and two installed, non-split sidecars. The
+// loopback server appends actual RPCs to this same ordered observation log.
+void check_upgrade_all_observation_stop(const std::string& oid, const fs::path& commands) {
+    const char* trace = std::getenv("MOGUET_TEST_OBSERVATION_LOG");
+    require(trace != nullptr, "Missing upgrade-all observation log");
+    const auto event = [&](const std::string& message) {
+        std::ofstream output(trace, std::ios::app);
+        output << message << std::endl;
+        require(output.good(), "Failed to record upgrade-all observation");
+    };
+    for(const std::string scenario : {"execute-cancel", "no-registration", "success", "off", "git-error", "timeout", "rpc-error", "cancel-zero", "cancel-nonzero", "absent"}) {
+        const auto command_bytes = fs::file_size(commands);
+        if(scenario == "success") {
+            create_source_preference_entry("bootstrap-a");
+            create_source_preference_entry("zz-bootstrap-c");
+        }
+        if(scenario == "absent") create_source_preference_entry("not-installed");
+        event("begin " + scenario);
+        std::cout << "A09 begin " << scenario << std::endl;
+        set_aur_devel_refinement_test_hooks({{}, [&](const auto& target) {
+                                                 event("metadata " + target.selected_child.value());
+                                             }});
+        set_devel_package_assessment_test_hooks({[&](auto stage) {
+                                                     if(stage == DevelPackageAssessmentStage::PostProvenance) event("post-check");
+                                                 },
+                                                 [&](const auto& request) {
+                                                     const auto* branch = request.key().selector().exact_branch();
+                                                     const auto record = oid + "\t" + (branch ? "refs/heads/" + branch->name() : "HEAD") + "\n";
+                                                     const int code = scenario == "cancel-nonzero" || scenario == "git-error" ? 42 : 0;
+                                                     BoundedCapturedProcessResult result{record, BoundedProcessExited{code}};
+                                                     if(scenario == "timeout") result.outcome = BoundedProcessTimedOut{};
+                                                     if(scenario.starts_with("cancel-") || scenario == "execute-cancel") result.cancellation_signal = SIGINT;
+                                                     event(scenario == "timeout" ? "git timeout" : "git exit=" + std::to_string(code) + (result.cancellation_signal ? " SIGINT" : ""));
+                                                     return classify_git_remote_revision_bounded_process_fixture_for_test(request, std::move(result));
+                                                 }});
+        AppConfig config;
+        if(scenario == "execute-cancel") {
+            config.user_config.updates.devel = true;
+            auto prepared = prepare_upgrade_all_operation(config);
+            auto result = execute_prepared_upgrade_all_operation(std::get<PreparedUpgradeAllOperation>(std::move(prepared)), config);
+            require(result.has_partial_completion() && result.system_source.system.status == SystemUpgradePhaseStatus::Completed &&
+                        result.foreign_inventory.status == UpgradeAllForeignInventoryPhaseStatus::Completed &&
+                        result.stopped_phase == UpgradeAllOperationPhase::AurQuery && !result.aur.operation_result && !result.is_success(),
+                    "Lost completed prefix or started AUR execution after cancellation");
+            const auto& stop = result.aur.observation_cancellation;
+            require(result.status == UpgradeAllOperationStatus::StoppedOnAurCancellation && !result.has_query_failure() &&
+                        !result.has_inconsistency() && result.aur.status == UpgradeAllAurPhaseStatus::NotAttempted &&
+                        stop && stop->signal_number == SIGINT && std::get<BoundedProcessExited>(stop->outcome).exit_code == 0,
+                    "Git cancellation became an ordinary query failure");
+            const auto presentation = project_upgrade_all_presentation_with_operation_state(result, project_upgrade_all_operation_state(result));
+            require(std::any_of(presentation.attention_items.begin(), presentation.attention_items.end(), [](const auto& item) {
+                        return item.diagnostic_class == DiagnosticClass::Cancelled && item.is_blocking && !item.requires_manual_action;
+                    }),
+                    "Missing cancellation in upgrade-all presentation");
+            result.aur.observation_cancellation.reset();
+            require(result.has_inconsistency(), "Missing Git cancellation evidence was accepted");
+            event("system completed, inventory completed, AUR not attempted, cancelled");
+            event("end cancelled");
+            std::cout << "A09 end " << scenario << " status=cancelled" << std::endl;
+            continue;
+        }
+        std::vector<std::string> values{"moguet", scenario == "off" ? "--no-devel" : "--devel", "upgrade-all", "--dry-run"};
+        std::vector<char*> args;
+        for(auto& value : values)
+            args.push_back(value.data());
+        const auto parsed = parse_cli_arguments(static_cast<int>(args.size()), args.data());
+        require(parsed && validate_cli_invocation_contract(*parsed).is_valid(), "Invalid upgrade-all dry-run invocation");
+        config.user_config = compose_user_config(config.user_config, parsed->cli_overrides);
+        const int status = run_dry_run(*parsed, config);
+        event("end " + std::to_string(status));
+        std::cout << "A09 end " << scenario << " status=" << status << std::endl;
+        require(fs::file_size(commands) == command_bytes, "Dry-run dispatched a transaction");
+    }
+    set_aur_devel_refinement_test_hooks({});
+    set_devel_package_assessment_test_hooks({});
+}
+
 std::map<fs::path, std::string> bootstrap_cache_snapshot(const fs::path& checkout) {
     std::map<fs::path, std::string> out;
     if(!fs::exists(checkout)) return out;
@@ -3213,8 +3294,10 @@ void test_reviewed_devel_execution_bridge(bool normal = false, const std::string
         const bool outer = case_name.starts_with("outer-");
         const bool version_only = case_name.starts_with("version-only-");
         const bool tracking_version = case_name.starts_with("tracking-version-");
-        const std::string policy_case = version_only ? case_name.substr(13) : tracking_version ? case_name.substr(17)
-                                                                                               : case_name;
+        const bool policy_on = case_name.starts_with("optin-");
+        const std::string policy_case = policy_on ? case_name.substr(6) : version_only   ? case_name.substr(13)
+                                                                      : tracking_version ? case_name.substr(17)
+                                                                                         : case_name;
         const bool version_update = version_only || tracking_version;
         const bool multi = bootstrap && policy_case.starts_with("multi-");
         const std::string shape_case = multi ? policy_case.substr(6) : policy_case;
@@ -3979,7 +4062,14 @@ done
                 write_file(path, text);
                 fs::permissions(path, fs::perms::owner_all);
             };
-            script(bin / "pacman-conf", "#!/bin/sh\nif [ \"$1\" = --repo-list ]; then printf 'core\\n'; else printf 'RootDir = /\\nDBPath = %s\\n' \"$MOGUET_TEST_PACKAGE_METADATA_DB_PATH\"; fi\n");
+            script(bin / "pacman-conf", R"(#!/bin/sh
+case "$*" in
+    "--repo-list") echo core ;;
+    "--repo core Usage") echo All ;;
+    "--verbose RootDir DBPath") printf 'RootDir = /\nDBPath = %s\n' "$MOGUET_TEST_PACKAGE_METADATA_DB_PATH" ;;
+    *) exit 99 ;;
+esac
+)");
             const std::string system_update_option = ordinary_version_split && mode == "su" ? "-Su" : "-Syu";
             script(bin / "sudo", "#!/bin/sh\ncase \"$*\" in 'pacman " + system_update_option + "'|'pacman " + system_update_option + " --noconfirm') ;; *) exit 99 ;; esac\nprintf '%s\\n' \"$*\" >> \"$MOGUET_TEST_COMMAND_LOG\"\n");
             const bool provider_case = mode.starts_with("provider-") || mode == "before-provider";
@@ -4202,6 +4292,12 @@ done
             }
             std::map<std::string, unsigned> recipe_counts;
             unsigned trial_calls = 0;
+            unsigned metadata_calls = 0;
+            const unsigned cancel_at = mode.starts_with("observation-cancel-initial") ? 1 : mode.starts_with("observation-cancel-before")  ? 2
+                                                                                        : mode.starts_with("observation-cancel-approved")  ? 3
+                                                                                        : mode.starts_with("observation-cancel-execution") ? 4
+                                                                                                                                           : 0;
+            const int observation_exit = mode.ends_with("-42") ? 42 : 0;
             set_devel_tracking_bootstrap_test_hooks({[&](const PackageChildIdentity& requested) -> std::optional<DevelTrackingBootstrapRecipeObservation> {
                                                          ++trial_calls;
                                                          const auto calls = ++recipe_counts[requested.package_name()];
@@ -4226,7 +4322,9 @@ done
                         if(mode == "advance-before-revalidation" && trial_calls == 3) fixture.advance_recipe_for_bootstrap_test();
                         require(invocation.arguments.back() == "HEAD", "Supplemental trial did not observe recipe HEAD");
                         const auto record = (mode == "advance-before-revalidation" && trial_calls >= 3 ? fixture.recipe_oid() : recipe_x) + "\tHEAD\n";
+                        if(cancel_at == trial_calls) return BoundedCapturedProcessResult{record + record, BoundedProcessExited{observation_exit}, SIGINT};
                         return BoundedCapturedProcessResult{record + record, BoundedProcessExited{0}}; }, [&](const std::string& url) -> std::optional<std::string> {
+                        ++metadata_calls;
                         require(url == "https://aur.archlinux.org/cgit/aur.git/plain/.SRCINFO?h=" + fixture.package_base() + "&id=" + (mode == "advance-before-revalidation" && trial_calls >= 3 ? fixture.recipe_oid() : recipe_x),
                                 "Supplemental trial lost exact recipe metadata URL");
                         auto metadata = authoritative_metadata;
@@ -4234,6 +4332,8 @@ done
                         return metadata; }});
             }
             AppConfig config;
+            if(policy_on || (cancel_at && mode.ends_with("-42")))
+                configure_reviewed_source_policy_for_test(config, ReviewedSourcePolicyInvocation::Origin::Configuration);
             int saved_terminal = -1;
             unsigned fence_calls = 0;
             if(fence_case) {
@@ -4374,6 +4474,28 @@ done
             }
             require(result.repository.status == SystemAurUpdateRepositoryPhaseStatus::Completed, "fixture repository phase did not complete");
             if(!result.aur.operation_result && result.aur.diagnostic) std::cerr << *result.aur.diagnostic << '\n';
+            if(cancel_at == 1) {
+                const auto& cancellation = result.query.observation_cancellation;
+                require(!result.is_success() && result.has_partial_completion() && !result.has_query_failure() &&
+                            result.status == SystemAurUpdateOperationStatus::StoppedOnAurCancellation && result.stopped_phase == SystemAurUpdateOperationPhase::AurQuery &&
+                            result.foreign_inventory.status == SystemAurUpdateForeignInventoryPhaseStatus::Completed &&
+                            result.foreign_inventory.inventory.size() == 1 &&
+                            result.query.status == SystemAurUpdateQueryPhaseStatus::Cancelled && cancellation && cancellation->signal_number == SIGINT &&
+                            std::get<BoundedProcessExited>(cancellation->outcome).exit_code == observation_exit &&
+                            result.aur.status == SystemAurUpdateAurPhaseStatus::NotAttempted && !result.aur.operation_result &&
+                            trial_calls == 1 && metadata_calls == 0 && acquisition_creations == 0 && build_entries == 0 && execute_calls == 0 && g_bridge_publication_entries == 0,
+                        "Initial Git cancellation lost evidence or continued");
+                SystemAurUpdateOperationResult missing;
+                missing.repository = result.repository;
+                missing.foreign_inventory = result.foreign_inventory;
+                missing.query.status = SystemAurUpdateQueryPhaseStatus::Cancelled;
+                missing.aur.not_attempted_reason = SystemAurUpdateNotAttemptedReason::AurQueryCancellation;
+
+                require(reduce_system_aur_update_result(std::move(missing)).has_inconsistency(), "Accepted query cancellation without evidence");
+                present_system_aur_update_operation_result(std::move(result));
+                std::cout << "S553 production " << case_name << " PASS\n";
+                continue;
+            }
             require(result.aur.operation_result.has_value(), "bootstrap lost filtered result");
             const auto& filtered = *result.aur.operation_result;
             const auto& targets = filtered.reduced_operation_result.targets;
@@ -4383,6 +4505,26 @@ done
                         targets[bootstrap_index].update.installed_name == fixture.package_name(),
                     "bootstrap lost original query target correlation");
             const auto& target = targets[bootstrap_index];
+            if(cancel_at) {
+                require(!result.is_success() && filtered.execution && filtered.reduced_operation_result.reduction_issues.empty() &&
+                            filtered.reduced_operation_result.status == AurUpdateOperationStatus::StoppedOnWorkItemCancellation &&
+                            target.status == AurUpdateOperationTargetStatus::Cancelled && !target.cancellation &&
+                            trial_calls == cancel_at && metadata_calls == cancel_at - 1 && build_entries == 0 && execute_calls == 0 && g_bridge_publication_entries == 0,
+                        "Bootstrap Git cancellation did not preserve the terminal state");
+                require(result.status == SystemAurUpdateOperationStatus::StoppedOnAurCancellation && target.observation_cancellation && target.observation_cancellation->signal_number == SIGINT &&
+                            std::get<BoundedProcessExited>(target.observation_cancellation->outcome).exit_code == observation_exit &&
+                            target.bootstrap_decision.has_value() == (cancel_at > 2),
+                        "Lost signal, child status or approval");
+                auto forged = *filtered.execution;
+                forged.work_item_results.at(bootstrap_index).cancellation = ConfirmationCancelled{ConfirmationCancellationReason::ExplicitToken};
+                require(reduce_aur_update_operation_result(filtered.preflight, filtered.preparation,
+                                                           DevelRequiresCheckPolicy::SkipIndependentTarget, forged)
+                                .status == AurUpdateOperationStatus::InconsistentResult,
+                        "Confirmation and observation cancellation were accepted together");
+                present_filtered_aur_update_execution_result(filtered);
+                std::cout << "S553 production " << case_name << " PASS\n";
+                continue;
+            }
             if(version_update) {
                 require(config.user_config.updates.devel == tracking_version && trial_calls == 0 && acquisition_creations == 0 &&
                             target.update.devel_assessment_origin == (tracking_version ? AurDevelAssessmentOrigin::Conservative : AurDevelAssessmentOrigin::DisabledByPolicy) &&
@@ -4650,7 +4792,7 @@ done
                 require(filtered.reduced_operation_result.reduction_issues.empty() &&
                             filtered.reduced_operation_result.status != AurUpdateOperationStatus::InconsistentResult,
                         "valid split outcome became a reducer correlation failure");
-                present_filtered_aur_update_execution_result(filtered);
+                if(mode != "split-both-mixed-decline") present_filtered_aur_update_execution_result(filtered);
                 const bool cancelled_split = mode == "split-review-cancel";
                 const bool failed_install = mode == "split-both-nonzero";
                 const bool failed_binding = mode == "split-both-binding-failure";
@@ -4674,6 +4816,35 @@ done
                                 targets.back().status == AurUpdateOperationTargetStatus::NotAttempted &&
                                 acquisition_creations == 0 && build_entries == 0 && execute_calls == 0,
                             "mixed selected group decline erased intent or became success");
+                    require(result.status == SystemAurUpdateOperationStatus::IncompleteSharedBootstrap &&
+                                !result.has_inconsistency() && result.has_partial_completion(),
+                            "shared decline lost repository completion");
+                    for(int fault : {0, 1, 2, 3}) {
+                        auto execution = *filtered.execution;
+                        auto& item = execution.work_item_results[bootstrap_index];
+                        if(fault == 0) item.bootstrap_decision->confirmation.reset();
+                        if(fault == 1) item.bootstrap_skipped_roots.pop_back();
+                        if(fault == 2) item.child_results.back().status = AurUpdateChildExecutionStatus::Installed;
+                        if(fault == 3) item.bootstrap_decision = AurUpdateBootstrapDecision{AurUpdateBootstrapDecisionState::ObservationChanged, std::nullopt};
+                        const auto reduced = reduce_aur_update_operation_result(filtered.preflight, filtered.preparation, DevelRequiresCheckPolicy::SkipIndependentTarget, execution);
+                        require(reduced.status == (fault == 3 ? AurUpdateOperationStatus::IncompleteSharedBootstrap : AurUpdateOperationStatus::InconsistentResult),
+                                "shared bootstrap decision correlation failed");
+                    }
+                    std::optional<SystemAurUpdateOperationResult> checked(std::move(result));
+                    for(int fault = 0; fault < 6; ++fault) {
+                        auto& nested = *checked->aur.operation_result;
+                        auto& items = fault < 3 ? nested.execution->work_item_results : nested.reduced_operation_result.execution_work_items;
+                        auto saved = items;
+                        if(fault % 3 == 0) items.front().bootstrap_decision->confirmation.reset();
+                        if(fault % 3 == 1) items.front().bootstrap_skipped_roots.clear();
+                        if(fault % 3 == 2) items.front().child_results.back().status = AurUpdateChildExecutionStatus::Installed;
+                        checked.emplace(reduce_system_aur_update_result(std::move(*checked)));
+                        require(checked->has_inconsistency(), "system reduction accepted divergent bootstrap snapshots");
+                        auto& restored = *checked->aur.operation_result;
+                        (fault < 3 ? restored.execution->work_item_results : restored.reduced_operation_result.execution_work_items).swap(saved);
+                        checked->aur.status = SystemAurUpdateAurPhaseStatus::IncompleteSharedBootstrap;
+                    }
+                    present_system_aur_update_operation_result(std::move(*checked));
                     std::cout << "S564 split " << mode << " PASS\nS553 production " << case_name << " PASS\n";
                     continue;
                 }
@@ -4881,7 +5052,7 @@ done
                         "filtered provider transaction lost active provider or retained declined contribution");
             }
             if(mode == "provider-failure") {
-                const auto assert_provider_failure = [&](const AurUpdateSourceBuildExecutionResult& execution, SelectedRepositoryProviderTransactionStatus status) {
+                const auto assert_provider_failure = [&](const AurUpdateSourceBuildExecutionResult& execution, SelectedRepositoryProviderTransactionStatus status, std::string_view expected) {
                     const auto reduced = reduce_aur_update_operation_result(filtered.preflight, filtered.preparation,
                                                                             DevelRequiresCheckPolicy::SkipIndependentTarget, execution);
                     require(reduced.status == AurUpdateOperationStatus::StoppedOnProviderTransactionFailure &&
@@ -4894,16 +5065,35 @@ done
                                 reduced.targets[2].status == AurUpdateOperationTargetStatus::NotAttempted &&
                                 execution.work_item_results[1].status == AurUpdateWorkItemExecutionStatus::BootstrapSkipped,
                             "provider failure lost declined target or executed source");
+                    const auto& transaction = reduced.selected_repository_provider_transaction;
+                    require(transaction.diagnostic == execution.selected_repository_provider_transaction.diagnostic &&
+                                transaction.package_state_change == execution.selected_repository_provider_transaction.package_state_change,
+                            "provider reduction lost the original diagnostic or changed the transaction evidence");
+                    const auto presentation = format_aur_update_cli_presentation(reduced);
+                    require(presentation.error_lines.size() == 1 && presentation.error_lines.front().find(expected) != std::string::npos &&
+                                presentation.error_lines.front().find("untrusted-provider-detail") == std::string::npos &&
+                                std::none_of(presentation.summary_lines.begin(), presentation.summary_lines.end(), [&](const auto& line) {
+                                    return line.find("untrusted-provider-detail") != std::string::npos || line.find(expected) != std::string::npos;
+                                }),
+                            "provider stop lost or duplicated its diagnostic or exposed untrusted detail");
                 };
                 require(filtered.execution->status == AurUpdateInvocationExecutionStatus::StoppedOnProviderTransactionFailure &&
                             filtered.reduced_operation_result.reduction_issues.empty() && sidecar_calls.empty() &&
                             build_entries == 0 && execute_calls == 0 && g_bridge_publication_entries == 0,
                         "provider failure did not stop before source execution");
-                assert_provider_failure(*filtered.execution, SelectedRepositoryProviderTransactionStatus::Failed);
+                require(filtered.execution->selected_repository_provider_transaction.command_exit_status == 42, "provider fixture never reached the failing transaction");
+                assert_provider_failure(*filtered.execution, SelectedRepositoryProviderTransactionStatus::Failed,
+                                        "selected repository provider transaction failed: Failed to install selected repository providers.");
+                // Inject only the terminal evidence. The active providers and the independent bootstrap skip come from the runner.
                 auto unknown = *filtered.execution;
                 unknown.selected_repository_provider_transaction.status = SelectedRepositoryProviderTransactionStatus::OutcomeUnknown;
                 unknown.selected_repository_provider_transaction.command_exit_status.reset();
-                assert_provider_failure(unknown, SelectedRepositoryProviderTransactionStatus::OutcomeUnknown);
+                unknown.selected_repository_provider_transaction.diagnostic = "untrusted-provider-detail\n\x1b[31m";
+                assert_provider_failure(unknown, SelectedRepositoryProviderTransactionStatus::OutcomeUnknown, "selected repository provider transaction outcome unknown");
+                auto blocked = unknown;
+                blocked.selected_repository_provider_transaction.status = SelectedRepositoryProviderTransactionStatus::BlockedBeforeExecution;
+                blocked.selected_repository_provider_transaction.package_state_change = PackageStateChange::NoChange;
+                assert_provider_failure(blocked, SelectedRepositoryProviderTransactionStatus::BlockedBeforeExecution, "selected repository provider transaction did not start");
                 for(const std::string corruption : {"decision", "origin", "intent", "accepted", "index", "root", "mapping", "updated", "completed", "cancelled"}) {
                     auto forged = unknown;
                     auto preflight = filtered.preflight;
@@ -4975,6 +5165,9 @@ done
                                 filtered.execution->selected_repository_provider_transaction.status == (mode == "before-cache" ? SelectedRepositoryProviderTransactionStatus::NotRequired : SelectedRepositoryProviderTransactionStatus::BlockedBeforeExecution) &&
                                 !filtered.execution->selected_repository_provider_transaction.command_exit_status,
                             "pre-source policy stop lost decisions, remaining work, phase or provider result");
+                    require(format_aur_update_cli_presentation(filtered.reduced_operation_result).error_lines ==
+                                std::vector<std::string>{*filtered.reduced_operation_result.review_policy_diagnostic},
+                            "review refusal gained a duplicate provider diagnostic");
                     std::cout << mode << ": accepted/declined/accepted; system dispatch=1, source/install/provider dispatch=0; retained filtered result\n";
                 } else if(mode == "all-decline") {
                     require(result.is_success(), "all-decline did not complete with attention");
@@ -4985,6 +5178,7 @@ done
                                 targets[0].status == AurUpdateOperationTargetStatus::NotAttempted && targets[1].status == AurUpdateOperationTargetStatus::Cancelled &&
                                 targets[2].status == AurUpdateOperationTargetStatus::NotAttempted && !items[2].bootstrap_decision,
                             "decision cancellation continued or lost unattempted targets");
+                    present_filtered_aur_update_execution_result(filtered);
                 } else {
                     require(!result.is_success() && targets[0].status == AurUpdateOperationTargetStatus::Failed &&
                                 targets[1].status == AurUpdateOperationTargetStatus::Skipped && targets[2].status == AurUpdateOperationTargetStatus::NotAttempted,
@@ -5003,9 +5197,12 @@ done
                             aur_update_basis(target.update) == AurUpdateBasis::Version && trial_calls == 0 && build_entries == 1 && execute_calls == 1,
                         "normal version update was intercepted or executed twice");
                 require(!filtered.execution->work_item_results.front().bootstrap_decision, "normal version update gained bootstrap confirmation");
-                if(provider_case) require(sidecar_calls == std::vector<std::string>{first_name, last_name} &&
-                                              filtered.execution->selected_repository_provider_transaction.status == SelectedRepositoryProviderTransactionStatus::Succeeded,
-                                          "ordinary provider/source positive path did not complete");
+                if(provider_case) {
+                    require(sidecar_calls == std::vector<std::string>{first_name, last_name} &&
+                                filtered.execution->selected_repository_provider_transaction.status == SelectedRepositoryProviderTransactionStatus::Succeeded,
+                            "ordinary provider/source positive path did not complete");
+                    require(format_aur_update_cli_presentation(filtered.reduced_operation_result).error_lines.empty(), "successful provider transaction gained an error");
+                }
                 std::cout << "S553 production " << case_name << " PASS\n";
                 continue;
             }
@@ -5123,6 +5320,11 @@ done
                 const auto different = assess_current_devel_package(assessment_target);
                 require(different.assessment.state() == DevelUpdateAssessmentState::UpdateAvailable && different.update_basis == DevelPackageUpdateBasis::GitRevision,
                         "post-bootstrap remote advance was not GitRevision update");
+                if(case_name == "multi-accept") {
+                    check_upgrade_all_observation_stop(actual_oid, commands);
+                    require(build_entries == 1 && execute_calls == 1 && g_bridge_publication_entries == publications_before,
+                            "Dry-run started a build, install or publication");
+                }
                 std::cout << "S553 lifecycle S6 Complete generation=" << loaded.observed.generation
                           << " sha256=" << xdg_generation_store_raw_contents_sha256(loaded.observed.raw_contents)
                           << " built=" << actual_oid << " same=UpToDate different=UpdateAvailable(GitRevision)\n";
@@ -5158,6 +5360,8 @@ done
             } else {
                 require(!result.is_success(), "failed/cancelled bootstrap became success");
                 present_filtered_aur_update_execution_result(filtered);
+                if(mode == "review-decline")
+                    require(target.status == AurUpdateOperationTargetStatus::Failed && !target.cancellation && !build_entries, "Declining mandatory review must stop before building");
                 if(cancelled) require(target.status == AurUpdateOperationTargetStatus::Cancelled && (process_cancelled ? !target.cancellation.has_value() : target.cancellation.has_value()),
                                       "bootstrap cancellation lost typed partial result");
                 if(mode == "publication-failure" || mode == "publication-unknown") {

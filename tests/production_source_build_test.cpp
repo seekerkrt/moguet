@@ -1233,10 +1233,12 @@ void configure_metadata(const UnitPlan& unit) {
             metadata_stub::set_package_absent();
             return;
         case MetadataMode::ExistingDependency:
+            if(unit.needed) metadata_stub::enqueue_version_comparison(ARTIFACT_VERSION, "0.9-1", 1);
             metadata_stub::set_package_metadata(
                 unit.package_name, "0.9-1", ALPM_PKG_REASON_DEPEND);
             return;
         case MetadataMode::ExistingExplicitDifferentVersion:
+            if(unit.needed) metadata_stub::enqueue_version_comparison(ARTIFACT_VERSION, "0.9-1", 1);
             metadata_stub::set_package_metadata(
                 unit.package_name, "0.9-1", ALPM_PKG_REASON_EXPLICIT);
             return;
@@ -1578,6 +1580,7 @@ void require_scenario_complete(
     std::size_t expected_workspace_count,
     const std::string& context) {
     process_stub::require_process_expectations_consumed();
+    metadata_stub::require_version_comparisons_consumed();
     expect(
         scenario.workspace_paths.size() == expected_workspace_count,
         context + ": workspace count differs");
@@ -3578,6 +3581,24 @@ void test_standalone_original_execution_binding() {
     const auto aur = prepare("bound-aur", false);
     const auto other = prepare("second-aur", false);
     const auto ordered = prepare("ordered-aur", false);
+    const SourceBuildEnvironment flags{{{"CFLAGS", "-O3"}, {"EMPTY", ""}}};
+    expect_database_paths();
+    const auto with_flags = require_prepared_remote_source_build("ordered-aur", flags, config, SourceEnvironmentEmptyValuePolicy::Forward);
+    expect(!with_flags.invocation.work_items.at(0).request.custom_environment.defines("CFLAGS") &&
+               with_flags.invocation.work_items.at(1).request.custom_environment == flags,
+           "Explicit environment reached a dependency");
+    AurPackageInfo original;
+    original.Name = "ordered-aur";
+    original.PackageBase = "second-aur";
+    original.Version = "1-1";
+    query_stub::set_next_aur_info(original);
+    bool refused_drift = false;
+    try {
+        static_cast<void>(prepare_remote_source_build("ordered-aur", flags, config, SourceEnvironmentEmptyValuePolicy::Forward));
+    } catch(const std::exception& error) {
+        refused_drift = std::string_view(error.what()).find("projection omitted ordered-aur") != std::string_view::npos;
+    }
+    expect(refused_drift, "Changed root Base assigned build flags to an unrelated dependency");
     const auto official = prepare("bound-official", true);
     const auto other_official = prepare("second-official", true);
     ordered.require_execution_binding(config, false);

@@ -1432,10 +1432,12 @@ void test_success_uses_typed_options_and_explicit_cleanup(
     activate_scenario(scenario);
     metadata_stub::set_package_metadata(
         PACKAGE_NAME, "2:1.4.0-2", ALPM_PKG_REASON_DEPEND);
+    metadata_stub::enqueue_version_comparison(ARTIFACT_VERSION, "2:1.4.0-2", 1);
 
     const ArtifactInstallExecutionOutcome install_outcome =
         execute_scenario(environment, scenario);
 
+    metadata_stub::require_version_comparisons_consumed();
     expect_process_counts(2, 2, "successful separated lifecycle");
     expect_metadata_counts(1, 1, 1, "successful separated lifecycle");
     expect(

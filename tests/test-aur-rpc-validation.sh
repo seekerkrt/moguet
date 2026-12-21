@@ -55,6 +55,7 @@ require_exact_test_command makepkg "$repo_root/tests/stubs/makepkg"
 require_exact_test_command pacman "$repo_root/tests/stubs/pacman"
 require_exact_test_command sudo "$repo_root/tests/stubs/sudo"
 require_exact_test_command git "$repo_root/tests/stubs/git"
+require_exact_test_command vercmp "$repo_root/tests/stubs/vercmp"
 export MOGUET_TEST_AUR_RPC_BASE_URL=$fixture_rpc_base_url
 # All successful requests stay on the loopback fixture regardless of host proxies.
 export no_proxy=127.0.0.1 NO_PROXY=127.0.0.1
@@ -92,6 +93,8 @@ setup_case() {
     unset MOGUET_TEST_MAKEPKG_EXIT_CODE
     unset MOGUET_TEST_MAKEPKG_ARTIFACT_IDENTITIES
     unset MOGUET_TEST_AUR_RPC_ENCODE_FAILURE_PACKAGE
+    unset MOGUET_TEST_ALPM_VERCMP_EXPECTED_LHS MOGUET_TEST_ALPM_VERCMP_EXPECTED_RHS MOGUET_TEST_ALPM_VERCMP_RESULT
+    unset MOGUET_TEST_ALPM_VERCMP_LOG
 }
 
 run_ok() {
@@ -181,6 +184,7 @@ assert_no_pacman_command() {
 }
 
 set_foreign_inventory() {
+    export MOGUET_TEST_ALPM_VERCMP_LOG=$command_log
     printf '%s\n' "$1" > "$inventory_state"
 }
 
@@ -218,8 +222,8 @@ assert_moguet_user_agents() {
 }
 
 assert_no_version_comparison() {
-    if grep -E '^vercmp( |$)' "$command_log" >/dev/null; then
-        echo "AUR encode failure returned a partial batch result" >&2
+    if grep -E '^(vercmp|alpm-compare)( |$)' "$command_log" >/dev/null; then
+        echo "Invalid batch reached version comparison" >&2
         cat "$command_log" >&2
         exit 1
     fi
@@ -710,6 +714,8 @@ assert_validation_error "search[query=\"search-invalid-query\"]"
 assert_contains "field Description expected string or null, got object" "$output_file"
 assert_command_log_empty
 
+python3 -B "$repo_root/tests/test-aur-rpc-batch.py" "$test_binary" "$envelope_test_binary"
+
 # info_manyはrequested setとのmappingとduplicateを厳格に確認する。
 setup_case multi-duplicate
 set_foreign_inventory 'multi-dup-a 1.0-1
@@ -717,6 +723,7 @@ multi-dup-b 1.0-1'
 run_fail -Qua
 assert_validation_error multiinfo
 assert_contains "duplicate response Name multi-dup-a" "$output_file"
+assert_no_version_comparison
 assert_no_mutation_commands
 assert_no_pacman_command
 
@@ -726,14 +733,22 @@ multi-unrequested-b 1.0-1'
 run_fail -Qua
 assert_validation_error multiinfo
 assert_contains "response Name multi-outside was not requested" "$output_file"
+assert_no_version_comparison
 assert_no_mutation_commands
 assert_no_pacman_command
 
 setup_case multi-missing-allowed
 set_foreign_inventory 'multi-present 1.0-1
 multi-missing 1.0-1'
+export MOGUET_TEST_ALPM_VERCMP_EXPECTED_LHS=2.0-1
+export MOGUET_TEST_ALPM_VERCMP_EXPECTED_RHS=1.0-1
+export MOGUET_TEST_ALPM_VERCMP_RESULT=1
 run_ok -Qua
+assert_command "alpm-compare 2.0-1 1.0-1"
+assert_not_contains "vercmp " "$command_log"
 assert_contains "Foreign package not found in AUR: multi-missing" "$output_file"
+assert_not_contains "AUR metadata unavailable for foreign package:" "$output_file"
+assert_request_count 1
 assert_no_mutation_commands
 assert_no_pacman_command
 
@@ -747,6 +762,10 @@ unset MOGUET_TEST_AUR_RPC_ENCODE_FAILURE_PACKAGE
 assert_contains \
     "Failed to fetch AUR info: Failed to encode AUR package name: arrays-null" \
     "$output_file"
+assert_not_contains "Foreign package not found in AUR:" "$output_file"
+for package in valid-minimal arrays-null arrays-empty; do
+    assert_contains "AUR metadata unavailable for foreign package: $package" "$output_file"
+done
 assert_request_count 0
 assert_no_version_comparison
 assert_no_mutation_commands

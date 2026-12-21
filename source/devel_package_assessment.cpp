@@ -195,7 +195,7 @@ DevelPackageAssessment DevelPackageAssessmentAuthority::assess(const DevelPackag
     auto selector = ValidatedGitRemoteSelector::default_head();
     if(source.selector().kind() == VcsSelectorKind::Branch) {
         if(!source.selector().value()) throw std::logic_error("Branch identity lacks its value.");
-        result.branch_validation = validate_exact_git_branch(*source.selector().value());
+        result.branch_validation = validate_observed_git_branch(*source.selector().value());
         const auto* branch = std::get_if<ValidatedExactGitBranch>(&*result.branch_validation);
         if(!branch) {
             requires_check(result, Check::SelectorRequiresCheck);

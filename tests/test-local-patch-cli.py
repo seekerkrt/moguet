@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Public local patch workflow, real Git/makepkg/libalpm; install is a sealed-input fixture."""
+from contextlib import chdir
 import io
 import ctypes
 import hashlib
@@ -30,6 +31,22 @@ with tempfile.TemporaryDirectory(prefix='moguet-patch-cli-') as temporary:
             require(server.poll() is None and time.monotonic()<deadline, 'RPC fixture failed')
             time.sleep(.02)
         rpc='http://127.0.0.1:'+port.read_text().strip()+'/rpc/'
+        spelling = Case(root/'directory-spellings', rpc)
+        with chdir(spelling.root):
+            for index, material in enumerate(['patches/', 'patches', 'patches///', 'patches/.', './patches/',
+                                               *[str(spelling.material) + end for end in ('', '/', '///', '/.')]]):
+                spelling.run(['update-patch' if index else 'add-patch', spelling.source, material, 'one.patch'], tty=True)
+                require(f'material={spelling.material}\n' in spelling.run(['list-patch']), 'material root was not canonical')
+            with chdir(spelling.material):
+                spelling.run(['update-patch', spelling.source, '.', 'one.patch'], tty=True)
+            record = next((spelling.root/'config/moguet/patches.d').glob('*.toml'))
+            saved = record.read_bytes()
+            Path('alias').symlink_to(spelling.material)
+            for material, leaf in [('alias/.', 'one.patch'), ('alias/../patches/', 'one.patch'), ('missing/', 'one.patch'),
+                                   ('patches/one.patch/', 'one.patch'), ('patches/', 'one.patch/'), ('patches/', '.')]:
+                spelling.run(['update-patch', spelling.source, material, leaf], tty=True, ok=False)
+                require(record.read_bytes() == saved, 'failed update damaged the previous record')
+            spelling.no_build()
         case=Case(root/'journey', rpc)
         for args in (['list-patch'], ['list-patch', '--details'], ['--details', 'list-patch', '--details']):
             require('No patch customizations registered.' in case.run(args), 'empty registry diagnostic missing')

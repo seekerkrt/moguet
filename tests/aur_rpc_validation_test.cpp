@@ -104,6 +104,10 @@ int main(int argc, char* argv[]) {
             print_constraint_metadata(AurClient::info_strict(subject));
         } else if(operation == "info-legacy") {
             print_info(AurClient::info(subject));
+        } else if(operation == "info-many") {
+            print_info_map(AurClient::info_many({subject, "other"}));
+        } else if(operation == "search-legacy") {
+            print_packages(AurClient::search(subject));
         } else if(operation == "search-strict") {
             print_packages(AurClient::search_strict(subject));
         } else if(operation == "provides-strict") {

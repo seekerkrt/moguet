@@ -233,13 +233,20 @@ std::string strip_comment(const std::string& line) {
     return line;
 }
 
+struct ExpansionPatterns {
+    std::regex brace{R"(\$\{([A-Za-z0-9_]+)\})"};
+    std::regex simple{R"(\$([A-Za-z0-9_]+))"};
+};
+
 std::string expand_config_vars(
-    std::string value, const std::map<std::string, std::string>& variables) {
-    std::regex brace_pattern(R"(\$\{([A-Za-z0-9_]+)\})");
-    std::regex simple_pattern(R"(\$([A-Za-z0-9_]+))");
+    std::string value, const std::map<std::string, std::string>& variables,
+    std::optional<ExpansionPatterns>& patterns) {
+    // Keep construction inside the assignment's try block. A failed
+    // construction leaves the next assignment free to retry both patterns.
+    if(!patterns) patterns.emplace();
     std::smatch match;
 
-    for(int i = 0; i < 32 && std::regex_search(value, match, brace_pattern); ++i) {
+    for(int i = 0; i < 32 && std::regex_search(value, match, patterns->brace); ++i) {
         std::string variable_name = match[1];
         std::string replacement =
             variables.count(variable_name) ? variables.at(variable_name) : "";
@@ -247,7 +254,7 @@ std::string expand_config_vars(
         if(next == value) break;
         value = next;
     }
-    for(int i = 0; i < 32 && std::regex_search(value, match, simple_pattern); ++i) {
+    for(int i = 0; i < 32 && std::regex_search(value, match, patterns->simple); ++i) {
         std::string variable_name = match[1];
         std::string replacement =
             variables.count(variable_name) ? variables.at(variable_name) : "";
@@ -262,11 +269,14 @@ template <typename WarningHandler>
 SourceBuildEnvironment parse_source_preference(
     std::istream& file, bool should_emit_warnings,
     WarningHandler&& on_warning) {
-    // POLICY: warningはparse中に通知し、legacy callbackのtimingとthrow伝播を維持する。
+    // The internal warning sinks only collect or ignore messages. User
+    // callbacks run after parsing, so both regexes can keep this parse's
+    // locale. Revisit that assumption before exposing an in-parse callback.
     std::string line;
     SourceBuildEnvironment environment;
     std::map<std::string, std::string> variables;
 
+    std::optional<ExpansionPatterns> patterns;
     while(std::getline(file, line)) {
         line = strip_comment(line);
         if(trim(line).empty()) continue;
@@ -274,7 +284,7 @@ SourceBuildEnvironment parse_source_preference(
         std::string key, value;
         if(split_env_assignment(line, key, value)) {
             try {
-                value = expand_config_vars(value, variables);
+                value = expand_config_vars(value, variables, patterns);
             } catch(const std::exception& error) {
                 if(should_emit_warnings) {
                     // TRANSLATORS: The placeholders are an environment key and
@@ -760,8 +770,26 @@ std::vector<std::string> source_preference_display_lines(
     return lines;
 }
 
+// The two numeric suffixes belong to the writer. Match the full package
+// name so a crashed write for foo-bar never changes the authority for foo.
+bool is_internal_entry_for(std::string_view leaf, std::string_view package) {
+    if(!leaf.starts_with(ATOMIC_TEMP_PREFIX)) return false;
+    leaf.remove_prefix(ATOMIC_TEMP_PREFIX.size());
+    if(!leaf.starts_with(package)) return false;
+    leaf.remove_prefix(package.size());
+    for(int part = 0; part < 2; ++part) {
+        if(!leaf.starts_with('-')) return false;
+        leaf.remove_prefix(1);
+        const auto count = leaf.find_first_not_of("0123456789");
+        if(leaf.empty() || count == 0) return false;
+        leaf.remove_prefix(std::min(count, leaf.size()));
+    }
+    return leaf.empty();
+}
+
 std::vector<std::string> enumerate_source_preference_names(
-    const xdg_directory_safety::PreparedDirectory& directory) {
+    const xdg_directory_safety::PreparedDirectory& directory,
+    std::optional<std::string_view> strict_package = std::nullopt) {
     const int directory_descriptor =
         SourcePreferenceDirectoryAccess::descriptor(directory);
     int read_descriptor = -1;
@@ -799,6 +827,7 @@ std::vector<std::string> enumerate_source_preference_names(
             }
             break;
         }
+        if(strict_package && !is_internal_entry_for(entry->d_name, *strict_package)) continue;
         const std::string name(entry->d_name);
         if(name == "." || name == "..") continue;
         if(!is_valid_package_name(name)) {
@@ -1095,6 +1124,9 @@ void replace_source_preference_entry_atomically(
     SourcePreferenceDescriptor directory_sync =
         lock_source_preference_directory(directory, LOCK_EX);
 
+    // A writer may have stopped since the initial read. Check before
+    // creating our own internal name, while other writers are excluded.
+    static_cast<void>(enumerate_source_preference_names(directory, package_name));
     std::optional<struct stat> expected_status =
         inspect_source_preference_entry(
             directory, package_name, entry_path, false);
@@ -1602,6 +1634,9 @@ StrictSourcePreferenceResult read_source_preference_strict(
         [[maybe_unused]] SourcePreferenceDescriptor directory_lock =
             lock_source_preference_directory(
                 directory.value(), LOCK_SH);
+        // Under the shared lock a cooperative writer has no live temporary
+        // entry. A surviving one is evidence of an interrupted mutation.
+        static_cast<void>(enumerate_source_preference_names(*directory, package_name));
 
         const std::optional<struct stat> observed_status =
             inspect_source_preference_entry(
@@ -1673,6 +1708,7 @@ void create_source_preference_entry(const std::string& package_name) {
             inspect_source_preference_entry(
                 directory, package_name, entry_path, false);
         if(observed_status.has_value()) {
+            static_cast<void>(enumerate_source_preference_names(directory, package_name));
             static_cast<void>(open_source_preference_entry(
                 directory, package_name, entry_path,
                 observed_status.value(), false));
@@ -1738,6 +1774,7 @@ void append_source_preference_assignment(
                 observed_status.value());
         }
     }
+    if(!contents.empty() && contents.back() != '\n') contents.push_back('\n');
     contents += serialized_assignment;
     contents.push_back('\n');
     replace_source_preference_entry_atomically(

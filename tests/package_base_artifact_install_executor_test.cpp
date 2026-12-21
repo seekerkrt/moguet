@@ -1253,14 +1253,16 @@ void test_needed_outcomes_and_stronger_global_directives() {
         prepared.cleanup_workspace();
     }
 
-    {
+    for(const std::string installed : {"1-1", "01-1", "0:1-1", "1-01"}) {
         ArtifactSetFixture fixture(
             {"skip.pkg.tar.zst", "install.pkg.tar.zst"});
         reset_stubs();
         expect_identity_queries(
             fixture, {{"skip", "1-1"}, {"install", "2-1"}});
         metadata_stub::enqueue_local_package_query_present(
-            "skip", "skip", "1-1", ALPM_PKG_REASON_EXPLICIT);
+            "skip", "skip", installed, ALPM_PKG_REASON_EXPLICIT);
+        if(installed != "1-1") metadata_stub::enqueue_version_comparison("1-1", installed, 0);
+        metadata_stub::enqueue_version_comparison("2-1", "2-0", 1);
         metadata_stub::enqueue_local_package_query_present(
             "install", "install", "2-0", ALPM_PKG_REASON_EXPLICIT);
 
@@ -1294,6 +1296,7 @@ void test_needed_outcomes_and_stronger_global_directives() {
         metadata_stub::enqueue_local_package_query_present(
             "explicit-skip", "explicit-skip", "1-1",
             ALPM_PKG_REASON_EXPLICIT);
+        metadata_stub::enqueue_version_comparison("2-1", "2-0", 1);
         metadata_stub::enqueue_local_package_query_present(
             "explicit-promote", "explicit-promote", "2-0",
             ALPM_PKG_REASON_DEPEND);
@@ -1360,14 +1363,16 @@ void test_needed_outcomes_and_stronger_global_directives() {
         prepared.cleanup_workspace();
     }
 
-    {
+    for(const std::string installed : {"1-1", "01-1"}) {
         ArtifactSetFixture fixture({"same-reason-change.pkg.tar.zst"});
+
         reset_stubs();
         expect_identity_queries(
             fixture, {{"same-reason-change", "1-1"}});
         metadata_stub::enqueue_local_package_query_present(
-            "same-reason-change", "same-reason-change", "1-1",
+            "same-reason-change", "same-reason-change", installed,
             ALPM_PKG_REASON_DEPEND);
+        if(installed != "1-1") metadata_stub::enqueue_version_comparison("1-1", installed, 0);
 
         static_cast<void>(expect_runtime_error(
             [&fixture]() {
@@ -1516,6 +1521,7 @@ void test_exact_executor_argv_and_results() {
         metadata_stub::enqueue_local_package_query_present(
             "dash-executor", "dash-executor", "3-1",
             ALPM_PKG_REASON_EXPLICIT);
+        metadata_stub::enqueue_version_comparison("2-1", "2-0", 1);
         metadata_stub::enqueue_local_package_query_present(
             "space-executor", "space-executor", "2-0",
             ALPM_PKG_REASON_EXPLICIT);

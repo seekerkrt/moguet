@@ -476,7 +476,7 @@ def check_local_dependency_and_metadata(root, rpc, prompt, notice):
     print('  ok: early .SRCINFO blob mismatch fell back to manual review, q retained R', flush=True)
 
 
-def check_review_policy(root, rpc):
+def check_review_policy(root, rpc, *, refusals=False):
     package = 'patch-upgrade'
     prompt = 'Accept this reviewed upstream revision?'
     notice = 'Accepting the displayed recipe'
@@ -493,6 +493,18 @@ def check_review_policy(root, rpc):
             diff = 'skip' if name == 'config' else 'prompt'
             config_bytes = f'schema_version=1\n[review]\ndiff="{diff}"\nauto_accept_upstream={str(configured).lower()}\n'
             write(config_path, config_bytes, 0o600)
+        if refusals:
+            state = case.root/'state/moguet/reviewed-sources/aur'/package
+            # Declining the record can still install. Cancellation must not.
+            for answer in ('q', 'EOF', 'n'):
+                declined = answer == 'n'
+                text = case.run_upgrade(options=overrides, ok=declined, scripted_answers={prompt: answer})
+                require(not list(state.glob('*.toml')) and notice not in text,
+                        'initial refusal advanced review history: '+text)
+                require(bool(case.build_log.read_text()) == declined and
+                        bool(case.command_log.read_text()) == declined,
+                        'initial refusal crossed the wrong execution boundary: '+text)
+            continue
         makepkg_argv = case.root/'makepkg-argv'
         case.env['RECIPE_MAKEPKG_ARGV'] = str(makepkg_argv)
         write(case.root/'bin/makepkg', """#!/usr/bin/python3
@@ -542,6 +554,8 @@ os.execv('/usr/bin/makepkg', ['makepkg', *sys.argv[1:]])
         print(f'[{name}] pacman\n{case.command_log.read_text()}makepkg argv\n{makepkg_argv.read_text()}')
         print(f'  ok: {name}: generation 1 manual/v1 -> {oid} v{record["schema_version"]}/{origin or "manual"}', flush=True)
 
+    if refusals:
+        return
     case = UpgradeCase(root/'policy-authoritative-devel', rpc)
     case.run_upgrade(options=(positive,), scripted_answers={prompt:'y'})
     state = case.root/'state/moguet/reviewed-sources/aur'/package
@@ -629,8 +643,8 @@ with tempfile.TemporaryDirectory(prefix='moguet-upgrade-patch-cli-') as temporar
         while not port.exists():
             require(server.poll() is None and time.monotonic()<deadline,'RPC fixture failed'); time.sleep(.02)
         rpc='http://127.0.0.1:'+port.read_text().strip()+'/rpc/'
-        if sys.argv[2:] == ['reviewed-source-policy']:
-            check_review_policy(root, rpc)
+        if sys.argv[2:] in (['reviewed-source-policy'], ['review-refusals']):
+            check_review_policy(root, rpc, refusals=sys.argv[2] == 'review-refusals')
             sys.exit(0)
         require(not sys.argv[2:], 'unknown fixture selection')
         # #650 producer: actual review/editor/Proceed -> separate Save consent,

@@ -20,17 +20,23 @@
 
 namespace {
 
-std::string operation_status_label(AurUpdateOperationStatus status) {
-    switch(status) {
+std::string operation_status_label(const AurUpdateOperationResult& result) {
+    switch(result.status) {
         case AurUpdateOperationStatus::NoUpdates:
             return localization::translate_message("no updates");
         case AurUpdateOperationStatus::StoppedOnWorkItemCancellation:
             return localization::translate_message("Cancelled");
+        case AurUpdateOperationStatus::IncompleteSharedBootstrap:
+            return localization::translate_message("incomplete");
         case AurUpdateOperationStatus::Completed:
             return localization::translate_message("completed");
         case AurUpdateOperationStatus::BlockedBeforeExecution:
             return localization::translate_message("blocked before execution");
         case AurUpdateOperationStatus::StoppedOnProviderTransactionFailure:
+            if(result.selected_repository_provider_transaction.status == SelectedRepositoryProviderTransactionStatus::BlockedBeforeExecution)
+                return localization::translate_message("blocked before execution");
+            if(result.selected_repository_provider_transaction.status == SelectedRepositoryProviderTransactionStatus::OutcomeUnknown)
+                return localization::translate_message("repository provider transaction outcome unknown");
             return localization::translate_message(
                 "stopped after repository provider transaction failure");
         case AurUpdateOperationStatus::StoppedOnWorkItemFailure:
@@ -285,7 +291,8 @@ std::string target_reason_label(const AurUpdateOperationTargetResult& target) {
 
 std::string target_status_label(
     const AurUpdateOperationTargetResult& target,
-    AurUpdateOperationStatus operation_status) {
+    const AurUpdateOperationResult& result) {
+    const auto operation_status = result.status;
     switch(target.status) {
         case AurUpdateOperationTargetStatus::Updated:
             if(has_aur_update_bootstrap_intent(target.update)) return localization::translate_message("devel tracking baseline established");
@@ -316,8 +323,12 @@ std::string target_status_label(
         case AurUpdateOperationTargetStatus::NoChangeCleanupFailed:
             return localization::translate_message("no package change, but cleanup failed");
         case AurUpdateOperationTargetStatus::NotAttempted:
+            if(skipped_shared_bootstrap(target))
+                return localization::translate_message("not attempted: the shared devel tracking bootstrap did not proceed");
             if(operation_status == AurUpdateOperationStatus::
                                        StoppedOnProviderTransactionFailure) {
+                if(result.selected_repository_provider_transaction.status != SelectedRepositoryProviderTransactionStatus::Failed)
+                    return localization::translate_message("not attempted");
                 return localization::translate_message(
                     "not attempted: repository provider transaction failed");
             }
@@ -325,6 +336,7 @@ std::string target_status_label(
                AurUpdateOperationStatus::BlockedBeforeExecution) {
                 return localization::translate_message("not attempted: operation blocked before execution");
             }
+            if(target.bootstrap_decision || result.execution_phase == AurUpdateInvocationExecutionPhase::BootstrapDecisions) return localization::translate_message("not attempted");
             if(target.execution_failure_kind ==
                AurUpdateWorkItemFailureKind::PriorWorkItemStopped) {
                 return localization::translate_message("not attempted: prior work item stopped");
@@ -509,7 +521,7 @@ void print_operation_result(
     std::cout << localization::format_translated_message(
                      // TRANSLATORS: AUR is a runtime project identity.
                      "{} update:", "AUR")
-              << " " << operation_status_label(result.status)
+              << " " << operation_status_label(result)
               << std::endl;
     const auto normal_target = [](const AurUpdateOperationTargetResult& target) {
         const auto item = project_aur_update_presentation_item(target);
@@ -526,7 +538,7 @@ void print_operation_result(
            (detail == PresentationDetail::Detailed ||
             target.status != AurUpdateOperationTargetStatus::Skipped))
             std::cout << target.update.installed_name << ": "
-                      << target_status_label(target, result.status) << std::endl;
+                      << target_status_label(target, result) << std::endl;
     }
     if(!result.is_success() || !result.preparation_warnings.empty() ||
        !query_result.recoverable_failures.empty() ||
@@ -543,10 +555,10 @@ void print_operation_result(
             continue;
         }
         std::cout << target.update.installed_name << ": "
-                  << target_status_label(target, result.status)
+                  << target_status_label(target, result)
                   << std::endl;
     }
-    if(result.has_partial_completion() &&
+    if(result.has_partial_completion() && result.status != AurUpdateOperationStatus::IncompleteSharedBootstrap &&
        result.status != AurUpdateOperationStatus::StoppedOnWorkItemCancellation) {
         std::cout << localization::format_translated_message(
                          // TRANSLATORS: AUR is a runtime project identity.

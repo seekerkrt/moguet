@@ -18,7 +18,10 @@
 dependency `bar`の解決では、pacman-firstの既存順序を維持する。
 
 1. official repositoryのexact packageをsource-aware libalpm adapterで確認する。
-2. repo exact packageがあればrepo dependencyとし、repository identityとpacman / pacman.confのconfigured orderを保持する。先行sourceの`Present`は後続sourceの`SourceFailure`で消さない。
+2. 全設定順で存在を観測し、UsageがInstallを許可する最初のexact packageをrepo dependencyとする。Searchは不要。
+   exactまたはproviderが導入対象外のrepoだけに存在する場合は不在とせず、AURへ自動移行しない。
+   providerは導入適格な候補だけを提示し、Usage不明は不完全な観測とする。版制約による優先順位の変更は行わない。
+   repository identityとpacman / pacman.confのconfigured orderを保持する。先行sourceの`Present`は後続sourceの`SourceFailure`で消さない。
 3. repo exact packageがなく、source failureが残る場合はtyped `Unknown`とし、AURへfallbackしない。全configured sourceが`Absent`の場合だけAUR exact packageを確認する。
 4. AUR exact packageがあればAUR dependencyとする。AUR exact query failureはtyped `Unknown`とし、providerへfallbackしない。
 5. exact packageがなければproviderを探す。repository provider setを先に確認し、そのsetがcompleteかつ空の場合だけAUR provider setを確認する。
@@ -43,6 +46,12 @@ completeなexact / provider lookupの後に行うinstalled exact fallbackは、p
 - installed stateはrepository source provenanceを証明しない。
 
 ### Interactive selection
+
+各探索で候補集合と制約を確認してから、新しく判明した未決定の複数候補を対話対象とする。
+同一依存名に対する既決の全memberを現候補から再構成し、親・Base・role・要求ごとの消費を毎回照合する。
+独立した同じ回の質問を済ませても、取消・候補不足・循環・進捗なしの場合は再探索しない。
+再計画は明示決定が増えた場合に限り、探索深さとは独立に1解決あたり32回までとする。
+未解決の曖昧性は実行を許可しない。選択はソースレビューや導入の承認ではない。
 
 複数providerの選択はinteractive TTYで、selection expressionを1行単位で受け付ける。番号1件（`1`）、ASCII空白・comma区切りの複数番号（`1 3`、`1,3`）、inclusive range（`1-3`）、除外（`^4`、`^2-4`）、それらの混在（`1-5,^3`）を許す。includeがあればincludeからexcludeを引き、excludeだけなら全候補から引く。token順に依存せず、重複を除き、候補のcanonical順で保持する。
 

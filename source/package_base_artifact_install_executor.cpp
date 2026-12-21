@@ -580,7 +580,7 @@ prepare_package_base_artifact_install(
             }
             installed_states.push_back(
                 map_installed_artifact_policy_state(
-                    artifact.identity, query_result));
+                    artifact.identity, query_result, options.needed));
         }
     }
 

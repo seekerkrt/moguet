@@ -7,7 +7,10 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
+
+#include <unistd.h>
 
 // WHY: sync handler の外部呼び出し順と継続境界を、real AUR transportから
 // 切り離したisolated integration binaryで決定的にcharacterizeする。
@@ -66,17 +69,26 @@ std::optional<AurPackageInfo> fixture_info(const std::string& package_name) {
         if(scenario == "query-failure") throw std::runtime_error("fixture replacement query failure");
         auto info = package_info(package_name);
         info.Version = "7.2.18-1";
+        info.Depends = {scenario == "incompatible" ? "virtualbox=7.2.16" : "virtualbox=7.2.18"};
         if(const char* file = std::getenv("MOGUET_TEST_CROSS_SOURCE_PHASE_FILE")) {
             std::ifstream input(file);
             std::string phase;
             input >> phase;
-            const char* detail = std::getenv("MOGUET_TEST_CROSS_SOURCE_CASE");
-            if(detail && std::string(detail) == "aur-changed" && phase == "repository") info.Version = "7.2.20-1";
+            const auto detail = required_environment_value("MOGUET_TEST_CROSS_SOURCE_CASE");
+            if(detail == "aur-changed" && phase == "repository") info.Version = "7.2.20-1";
+            if(detail == "equal-version" || (detail == "became-equal" && phase == "observed")) info.Version = "7.2.16";
+            if(detail == "older-version") info.Version = "7.2.15-1";
+            if(detail == "uncomparable") info.Version.assign(32 * static_cast<std::size_t>(sysconf(_SC_PAGESIZE)), '9');
+            if(detail == "tool-first" || detail == "declaration-drift" || detail == "declaration-order") {
+                info.MakeDepends = {"tool", info.Depends.front(), "tool"};
+                info.CheckDepends = {"tool", info.Depends.front()};
+                if(phase == "resolving") {
+                    if(detail == "declaration-drift") info.MakeDepends.pop_back();
+                    if(detail == "declaration-order") std::swap(info.CheckDepends[0], info.CheckDepends[1]);
+                }
+            }
         }
-        info.Depends = {scenario == "incompatible" ? "virtualbox=7.2.16" : "virtualbox=7.2.18"};
-        const auto parsed = parse_dependency_requirement(info.Depends.front());
-        info.constraint_metadata = AurPackageConstraintMetadata{
-            info.Name, info.PackageBase, ObservedVersion::available(ObservedVersionSource::AurExactPackage, info.Version), {*parsed.requirement()}, {}, {}, {}, {}};
+        info.constraint_metadata = std::get<AurPackageConstraintMetadata>(project_aur_constraint_metadata(info));
         return info;
     }
     if(package_name == "info-error") {
@@ -86,11 +98,17 @@ std::optional<AurPackageInfo> fixture_info(const std::string& package_name) {
         return std::nullopt;
     }
 
+    if(package_name == "mixed-aur") {
+        auto info = package_info(package_name);
+        if(const auto* conflict = std::getenv("MOGUET_TEST_MIXED_CONFLICT")) info.Conflicts = {conflict};
+        if(const auto* replaces = std::getenv("MOGUET_TEST_MIXED_REPLACES")) info.Replaces = {replaces};
+        return info;
+    }
     if(package_name == "info-a" || package_name == "info-b" ||
        package_name == "info-installed" || package_name == "info-uninstalled" ||
        package_name == "plan-a" || package_name == "plan-b" ||
        package_name == "source-a" || package_name == "source-b" ||
-       package_name == "forced-official" || package_name == "mixed-aur" ||
+       package_name == "forced-official" ||
        package_name == "aur-presented" || package_name == "scope-aur" ||
        package_name == "system-update-a" ||
        package_name == "system-devel-git" ||
@@ -145,7 +163,11 @@ std::optional<AurPackageInfo> fixture_info(const std::string& package_name) {
         return package_info_with_base(package_name, "resolved-base");
     }
     if(package_name == "split-one" || package_name == "split-two") {
-        return package_info_with_base(package_name, "split-suite");
+        auto info = package_info_with_base(package_name, "split-suite");
+        if(const char* mode = std::getenv("MOGUET_TEST_SPLIT_DEPENDENCY")) {
+            if(package_name == "split-two" || std::string(mode) == "shared") info.Depends = {"plan-b"};
+        }
+        return info;
     }
 
     return std::nullopt;
@@ -246,6 +268,13 @@ std::map<std::string, AurPackageInfo> AurClient::info_many(
     for(const auto& package_name : package_names) {
         std::optional<AurPackageInfo> info = fixture_info(package_name);
         if(info.has_value()) package_by_name.emplace(package_name, std::move(*info));
+    }
+    // Only the resolver sees declaration drift, after the targeted update query.
+    if(const char* file = std::getenv("MOGUET_TEST_CROSS_SOURCE_PHASE_FILE");
+       file && package_by_name.contains("virtualbox-ext-oracle")) {
+        const auto detail = required_environment_value("MOGUET_TEST_CROSS_SOURCE_CASE");
+        if(detail == "declaration-drift" || detail == "declaration-order")
+            std::ofstream(file) << "resolving\n";
     }
     return package_by_name;
 }

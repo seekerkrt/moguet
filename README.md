@@ -47,7 +47,7 @@ upstream code as safe. See the [validation policy](https://github.com/seekerkrt/
 <!-- parity:status -->
 ## Project status
 
-As of 2026-12-03, the current released stable version is **[v2.12.2](https://github.com/seekerkrt/moguet/releases/tag/v2.12.2)**.
+As of 2026-12-06, the current released stable version is **[v2.13.0](https://github.com/seekerkrt/moguet/releases/tag/v2.13.0)**.
 For the latest published stable, see the [latest GitHub Release](https://github.com/seekerkrt/moguet/releases/latest).
 Ongoing development is integrated on `develop`; `main` is the default branch and
 stable release line. The source tree's `VERSION`
@@ -135,10 +135,10 @@ actual build/install; neither guarantees the safety of upstream code or packages
 - Run `moguet` as a normal user. It invokes `sudo pacman` only for operations
   that require a system package transaction; AUR source retrieval, review, and
   builds do not run as root.
-- `pacman` owns package transactions; Moguet's libalpm use is limited to
-  read-only package metadata and relationships. `makepkg` evaluates PKGBUILDs
-  and builds packages, and `git` retrieves AUR repositories. Moguet does not
-  reimplement those tools.
+- `pacman` owns package transactions. Moguet uses libalpm to read package
+  metadata and relationships and to compare versions for AUR update checks.
+  `makepkg` evaluates PKGBUILDs and builds packages, and `git` retrieves AUR
+  repositories. Moguet does not reimplement those tools.
 - `deps` and `plan` only inspect and present information. They do not clone,
   build, or install. `fetch` clones missing repositories or runs only
   `git fetch origin` for an existing clone; it does not pull, merge, reset,
@@ -148,6 +148,16 @@ actual build/install; neither guarantees the safety of upstream code or packages
   and excluded while independent targets continue. `revert` checks repository
   metadata before deleting each preference, preserving failed targets and
   grouping successful repository targets into the existing reinstall.
+- Ordinary AUR searches discard results from non-2xx HTTP responses, explicit
+  RPC errors and empty bodies. A warning goes to standard output for each failed
+  term. An empty results array needs no warning. Other terms continue and a
+  successful repository search or a valid AUR match gives exit status zero.
+  Before a refresh, these response failures stop the operation before elevation.
+- Each AUR RPC request has 10 seconds to connect and 30 seconds in total,
+  including connection time. Even a response that keeps arriving slowly can
+  time out. An update check marks the affected batch as unavailable and
+  continues with later batches. Multiple requests can take more than 30 seconds
+  altogether. Press `Ctrl+C` to interrupt the wait.
 - AUR info shows an unavailable installed state with a warning instead of
   reporting `no`. Auto search derives `[installed]` only from a successful
   foreign inventory; unavailable inventory produces a warning and omits the
@@ -202,6 +212,10 @@ actual build/install; neither guarantees the safety of upstream code or packages
   only its success allows selected AUR roots to enter the existing source-build
   lifecycle. A later AUR failure does not roll back the completed repository
   transaction.
+- A provider choice can reveal another ambiguous dependency. Interactive planning
+  asks about new complete candidate sets and rechecks earlier choices against
+  fresh results. Cancelling stops further discovery. Unresolved choices remain
+  blocking after at most 32 replans per resolution.
 - Provider choices belong only to the current invocation. `deps` and `plan`
   distinguish selected and ambiguous providers; a selected AUR provider's
   PackageBase flows into fetch/build planning, while a selected repository
@@ -275,6 +289,7 @@ actual build/install; neither guarantees the safety of upstream code or packages
   with no automatic rollback. Only a `ReadOnlyReady` plan on the actual Auto
   route offers this coordinated execution. Its required `[y/n]` confirmation
   accepts an explicit `yes`; `--noconfirm` and noninteractive input are not approval.
+  The replacement must be verifiably newer than the installed consumer both before confirmation and immediately before removal.
   After confirmation the complete observation is freshly rebuilt and must match
   the confirmed snapshot, including versions, requirements, reason and removal
   evidence. A changed state stops before mutation and requires a new invocation.
@@ -615,8 +630,20 @@ independently. A successful but unverified observation remains successful with
 the required check, `Unknown` is not rewritten as `NoOp`, and severity,
 blocking, and exit-status effect remain separate dimensions.
 
+`-Qua` checks installed foreign packages against the AUR using the default database.
+Saved source-build preferences do not affect this query. Normal output omits packages
+without an update unless they need attention. There is no up-to-date count or list of
+skip reasons. `--details` adds the number and name of each package at display time.
+With `--devel`, a changed Git revision gets its own update line. A matching revision
+adds no update line. Missing evidence may require a manual check.
+
+Warnings about absent AUR packages, unavailable version comparisons, required checks
+or unsupported tracking can accompany status 0. A failed batch or Git observation
+can leave other updates visible with status 1. An invalid RPC response can stop
+the query before any package results appear.
+
 `-Qua`, exact target-less `-Syu` / `-Su` (including `--repo`), `upgrade-aur`,
-`upgrade-all`, and `--dry-run -S <pkg>` also accept `--details`. Normal output
+`upgrade-all`, and `--dry-run -S <pkg>` also accept `--details`. For updates and dry runs, normal output
 aggregates up-to-date AUR targets and keeps update candidates, non-AUR foreign
 packages, required checks, blockers and partial outcomes visible. Detailed output
 retains per-target skips and the full dry-run route, phase, dependency authority,
@@ -684,8 +711,12 @@ target-less `-Qua`, and `upgrade`, `upgrade-aur`, `upgrade-all`. The five update
 routes also support them with `--dry-run`; `-Qua --dry-run` is unsupported.
 The supported `-Qua` form has no pacman tail or `--` marker; existing Moguet
 `--details` and `--noconfirm` remain accepted.
+The query uses the default database. Targets, database or configuration overrides,
+extra modifiers and the end-of-options marker fail with status 1 before database
+access or RPC. Bare `-Qau` checks versions only, even with tracking enabled.
+Separate forms such as `-Qu -a` still go to pacman.
 Explicit options, including OFF, reject `--repo` / `--aur`, target-bearing
-forms, `-Qau` and other delegated pacman forms, `build`, inspection and source
+forms, `-Qau` and delegated pacman forms, `build`, inspection and source
 maintenance routes before mutation. Help/version reject an actual option
 occurrence before reading config or initializing XDG/logging. A token consumed
 as a pacman option value or after `--` remains a value/operand, rather than
@@ -706,6 +737,8 @@ evidence was available, `moguet -Qua` reported `RequiresCheck` with the package,
 PackageBase/child evidence, and reason instead of silently treating the
 package as up to date. A normal newer AUR version remained an update candidate
 and kept the existing precedence.
+
+With tracking enabled, `-Qua` check notices and registered source rebuild prompts identify the PackageBase, the child package, and the reason for review.
 
 With tracking enabled, `RequiresCheck` is neither `UpToDate` nor an automatic
 rebuild decision. In ordinary exact target-less `-Syu` / `-Su`, an independent target in this state is
@@ -895,6 +928,16 @@ existing compatibility build behavior, but they do not advance reviewed
 state. Cancellation, EOF, input failure, an unsupported review, and unsafe or
 future state stop without advancing it.
 
+At an ordinary manual AUR recipe prompt, n leaves the review record unchanged.
+The build and installation may still proceed, even on the first review with automatic
+acceptance enabled. Enter q, quit or cancel to stop. Interactive EOF also cancels.
+Completed work, including a repository upgrade, is retained.
+
+At the initial Git tracking prompt [y/N], n skips setup for that PackageBase.
+Independent updates can continue. An ordinary update sharing that base remains
+unattempted and the command exits nonzero. After you agree to start, n at the
+required full review [y/n] stops the build and subsequent work.
+
 An accepted build is checked out at the exact target commit; mutable checkout
 HEAD, branches, and remote refs are not build authority. Publication uses a
 compare-and-swap guard so a concurrent review is not overwritten, and a later
@@ -955,6 +998,21 @@ moguet add-src example-package \
   CFLAGS="-O3 -pipe" \
   CXXFLAGS="-O3 -pipe"
 ```
+
+Each assignment is appended in order to every package already listed in the same
+command. Adding another package keeps earlier packages in scope. Earlier assignments
+are not copied to the new package. For example:
+
+```sh
+moguet add-src target-a KEY1=value1 target-b KEY2=value2
+```
+
+This appends `KEY1=value1` and `KEY2=value2` to target-a, and only `KEY2=value2` to
+target-b. Use separate commands for independent settings. Quote references such as
+`'REF=$KEY1'` to prevent expansion by your shell. When Moguet reads the file, it
+uses the latest preceding definition in that file. Undefined references expand to
+empty strings. Empty values are saved but omitted from the saved build arguments.
+Earlier writes may remain if a later assignment fails.
 
 Or save the result of inheriting and locally modifying the system values:
 
@@ -1136,6 +1194,8 @@ schema_version = 1
 pkgbuild = "prompt"
 diff = "prompt"
 # Accept eligible forward AUR recipe updates after complete interactive display.
+# Initial reviews still require a manual answer. At an ordinary recipe prompt,
+# n declines recording but may allow installation. Use q to cancel.
 # Remove this key entirely before using an older binary, even when false.
 auto_accept_upstream = false
 
@@ -1175,6 +1235,10 @@ as `"true"` and numeric values are rejected. `--rebuild` and
 `--cleanbuild` are compatibility aliases for the corresponding build modes.
 Conflicting overrides fail before external mutation rather than using
 last-one-wins behavior.
+
+For an existing official source checkout, displaying the diff is optional.
+If you request it and the display fails, the command stops before reset, build
+and installation. The fetch and any earlier system update remain in effect.
 
 `review.diff` and `--diff` / `--nodiff` select the AUR reviewed-source prompt
 policy. Skipping that prompt never advances reviewed state. `review.pkgbuild`
@@ -1225,6 +1289,8 @@ migrate, or remove either XDG preferences or legacy data.
 | Source-build preferences | `$XDG_CONFIG_HOME/moguet/source-build.d/` | `~/.config/moguet/source-build.d/` |
 | Persistent runtime state, reviewed AUR revisions, and log | `$XDG_STATE_HOME/moguet/` | `~/.local/state/moguet/` |
 | Reproducible cache | `$XDG_CACHE_HOME/moguet/` | `~/.cache/moguet/` |
+
+If the Moguet cache overlaps its configuration or state directory, or a path includes a symlink, clean stops before running pacman. Use separate XDG directories.
 
 The default log is `moguet.log` in the state directory. Cache contents are not
 authoritative and may be regenerated; deleting cache must not delete config or

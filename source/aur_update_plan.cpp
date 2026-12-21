@@ -95,6 +95,54 @@ bool has_consistent_conservative_devel_projection(
 
 } // namespace
 
+namespace {
+std::string devel_observation_reason(const DevelUpdateAssessment& assessment) {
+    if(const auto* reason = assessment.requires_check_reason()) {
+        switch(*reason) {
+            case DevelRequiresCheckReason::SuffixCandidateOnly: return localization::translate_message("only the package suffix suggests a development build");
+            case DevelRequiresCheckReason::NoAuthoritativeBuildProvenance: return localization::translate_message("no verified build provenance is available");
+            case DevelRequiresCheckReason::InstalledArtifactDrift: return localization::translate_message("the installed artifact changed");
+            case DevelRequiresCheckReason::AurRecipeAdvanced: return localization::translate_message("the recipe has advanced");
+            case DevelRequiresCheckReason::SourceMetadataMissing: return localization::translate_message("source metadata is missing");
+            case DevelRequiresCheckReason::SourceMetadataMalformed: return localization::translate_message("source metadata is malformed");
+            case DevelRequiresCheckReason::SourceIdentityChanged: return localization::translate_message("the source identity changed");
+            case DevelRequiresCheckReason::TransportRequiresCheck: return localization::translate_message("the transport requires review");
+            case DevelRequiresCheckReason::SelectorRequiresCheck: return localization::translate_message("the revision selector requires review");
+            case DevelRequiresCheckReason::MultipleFloatingSources: return localization::translate_message("multiple sources track moving revisions");
+            case DevelRequiresCheckReason::ArchitectureSpecificSourceUnresolved: return localization::translate_message("the architecture-specific source is unresolved");
+            case DevelRequiresCheckReason::ProvenanceMissing: return localization::translate_message("build provenance is missing");
+            case DevelRequiresCheckReason::ProvenanceInvalid: return localization::translate_message("build provenance is invalid");
+            case DevelRequiresCheckReason::ProvenanceCorrupted: return localization::translate_message("build provenance is corrupted");
+            case DevelRequiresCheckReason::ProvenanceFutureSchema: return localization::translate_message("build provenance uses a newer schema");
+            case DevelRequiresCheckReason::BuildSourceProofUnavailable: return localization::translate_message("build source evidence is unavailable");
+        }
+    }
+    if(const auto* reason = assessment.unknown_reason()) {
+        switch(*reason) {
+            case DevelUnknownReason::RemoteObservationFailed: return localization::translate_message("remote observation failed");
+            case DevelUnknownReason::RemoteObservationTimedOut: return localization::translate_message("remote observation timed out");
+            case DevelUnknownReason::RemoteRefNotFound: return localization::translate_message("the remote reference was not found");
+            case DevelUnknownReason::RemoteResultMalformed: return localization::translate_message("the remote response is malformed");
+            case DevelUnknownReason::RemoteResultAmbiguous: return localization::translate_message("the remote response is ambiguous");
+        }
+    }
+    if(const auto* reason = assessment.unsupported_reason()) {
+        switch(*reason) {
+            case DevelUnsupportedReason::UnsupportedVcs: return localization::translate_message("the version control system is unsupported");
+            case DevelUnsupportedReason::UnsupportedSourceForm: return localization::translate_message("the source form is unsupported");
+        }
+    }
+    throw std::logic_error(localization::translate_message("Devel check-required update entry is inconsistent."));
+}
+} // namespace
+
+std::string devel_observation_detail(const AurUpdatePlanEntry& entry) {
+    if(!entry.aur_package) throw std::logic_error(localization::translate_message("Devel check-required update entry is inconsistent."));
+    // TRANSLATORS: The placeholders are the literal PackageBase field, base, installed child and reason.
+    return localization::format_translated_message("{} {}, child {} ({})", "PackageBase", entry.aur_package->package_base,
+                                                   entry.installed_name, devel_observation_reason(entry.devel_assessment));
+}
+
 AurUpdateEffectiveState project_aur_update_effective_state(
     const AurUpdatePlanEntry& entry) noexcept {
     switch(entry.classification) {

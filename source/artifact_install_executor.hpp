@@ -36,7 +36,7 @@ struct InstalledArtifactPolicyState {
 // Package absenceだけをNotInstalledへ写し、metadata failureや未知reasonはfail closedにする。
 InstalledArtifactPolicyState map_installed_artifact_policy_state(
     const ArtifactPackageIdentity& identity,
-    const InstalledPackageQueryResult& query_result);
+    const InstalledPackageQueryResult& query_result, bool needed = false);
 
 enum class AutomaticAurVersionGuardFailureKind {
     IntentIdentityMismatch,

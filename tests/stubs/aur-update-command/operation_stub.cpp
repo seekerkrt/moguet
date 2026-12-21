@@ -503,6 +503,7 @@ bool invocation_status_matches_operation(
         case AurUpdateOperationStatus::Completed:
             return status.has_value() &&
                    *status == AurUpdateInvocationExecutionStatus::Completed;
+        case AurUpdateOperationStatus::IncompleteSharedBootstrap:
         case AurUpdateOperationStatus::BlockedBeforeExecution:
         case AurUpdateOperationStatus::StoppedOnProviderTransactionFailure:
         case AurUpdateOperationStatus::StoppedOnWorkItemCancellation:
@@ -679,7 +680,7 @@ static AurUpdateQueryResult fixture_aur_update_query() {
             AurUpdateClassification::UpdateAvailable));
         return query;
     }
-    if(test_scenario == "provider-transaction-failure") {
+    if(test_scenario.starts_with("provider-transaction-")) {
         query.plan.entries.push_back(make_plan_entry(
             "provider-pkg", AurUpdateClassification::UpdateAvailable));
         return query;
@@ -727,6 +728,12 @@ static AurUpdateQueryResult fixture_aur_update_query() {
 
     throw std::logic_error("Unknown AUR update command test scenario: " +
                            test_scenario);
+}
+
+// This command fixture supplies classified entries. Coordinated transition
+// comparisons belong to the production-connected filtered operation tests.
+AurVersionRelation compare_aur_versions(const std::string&, const std::string&) {
+    throw std::logic_error("Unexpected coordinated comparison in the AUR command fixture.");
 }
 
 AurUpdateQueryResult query_installed_aur_updates(AurUpdateQueryPolicy policy) {
@@ -1080,8 +1087,9 @@ execute_prepared_aur_update_source_build_invocation(
         execution.work_item_results.push_back(std::move(item));
         return execution;
     }
-    if(scenario() == "provider-transaction-failure") {
-        append_event("external sudo pacman -S provider fixture");
+    if(scenario().starts_with("provider-transaction-")) {
+        const bool blocked = scenario() == "provider-transaction-blocked";
+        if(!blocked) append_event("external sudo pacman -S provider fixture");
         AurUpdateSourceBuildExecutionResult execution;
         execution.status = AurUpdateInvocationExecutionStatus::
             StoppedOnProviderTransactionFailure;
@@ -1096,6 +1104,13 @@ execute_prepared_aur_update_source_build_invocation(
             42;
         execution.selected_repository_provider_transaction.diagnostic =
             "fixture repository provider transaction failure";
+        if(blocked || scenario() == "provider-transaction-unknown") {
+            auto& tx = execution.selected_repository_provider_transaction;
+            tx.status = blocked ? SelectedRepositoryProviderTransactionStatus::BlockedBeforeExecution : SelectedRepositoryProviderTransactionStatus::OutcomeUnknown;
+            tx.command_exit_status.reset();
+            if(blocked) tx.package_state_change = PackageStateChange::NoChange;
+            tx.diagnostic = "unsafe-provider-detail\n\x1b[31m";
+        }
         return execution;
     }
     append_event("external git clone fixture");
@@ -1702,7 +1717,7 @@ AurUpdateOperationResult reduce_aur_update_operation_result(
             failure;
         return result;
     }
-    if(test_scenario == "provider-transaction-failure") {
+    if(test_scenario.starts_with("provider-transaction-")) {
         result.status = AurUpdateOperationStatus::
             StoppedOnProviderTransactionFailure;
         result.targets.front().status =

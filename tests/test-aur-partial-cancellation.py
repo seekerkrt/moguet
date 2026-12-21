@@ -55,6 +55,7 @@ def run_case(binary, root, rpc_url, route):
     repository.touch()
     env.update({
         "MOGUET_TEST_COMMAND_LOG": str(commands),
+        "MOGUET_TEST_ALPM_VERCMP_LOG": str(commands),
         "MOGUET_TEST_MAKEPKG_CWD_LOG": str(build_cwds),
         "MOGUET_TEST_AUR_RPC_BASE_URL": rpc_url,
         "MOGUET_TEST_FOREIGN_PACKAGE_INVENTORY_STATE_FILE": str(inventory),
@@ -120,6 +121,13 @@ def run_case(binary, root, rpc_url, route):
                           "AUR update: completed"):
             assert forbidden not in output, forbidden
         lines = log.splitlines()
+        assert not any(line.startswith("vercmp ") for line in lines)
+        # The query precedes checkout. Only A reaches both artifact guards.
+        first_fetch = lines.index("git fetch origin")
+        assert [line for line in lines[:first_fetch] if line.startswith("alpm-compare ")] == [
+            "alpm-compare 1.0-1 0.9-1"] * len(NAMES)
+        assert [line for line in lines[first_fetch:] if line.startswith("alpm-compare ")] == [
+            "alpm-compare 1.0-1 0.9-1", "alpm-compare 1.0-1 1.0-1"]
         installs = [line for line in lines if line.startswith("sudo pacman -U ")]
         assert len(installs) == 1 and "audit-a-1.0-1" in installs[0]
         assert sum(line.startswith("makepkg -sc") for line in lines) == 1

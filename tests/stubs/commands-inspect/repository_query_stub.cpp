@@ -127,6 +127,15 @@ std::vector<ProvidedDependency> repository_provider_candidates(
 
 } // namespace
 
+StrictRepositoryPackageQueryResult query_repository_dependency_strict(const std::string& package_name) {
+    const auto* scenario = std::getenv("MOGUET_TEST_INSPECTION_SCENARIO");
+    if(scenario && std::string(scenario) == "plan-repository-size-installable" && package_name == "cache-shared")
+        return RepositoryPackagePresent{"extra", 1, package_name, package_name,
+                                        ObservedVersion::available(ObservedVersionSource::RepositoryExactPackage, "1.0-1"),
+                                        std::vector<std::string>{"core", "extra"}};
+    return query_repository_package_strict(package_name);
+}
+
 StrictRepositoryProvidersQueryResult query_repository_providers_strict(
     const std::string& dependency_name) {
     return RepositoryProviderQuerySnapshot{

@@ -5,6 +5,7 @@
 #include "stubs/root-package-search/search_stub.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <iostream>
 #include <sstream>
 #include <optional>
@@ -96,15 +97,15 @@ const AurRootPackageIdentity& require_aur_identity(
 void test_source_scope_queries_only_enabled_adapters() {
     stub::reset();
     stub::enqueue_repository_result(RepositoryPackageSearchSnapshot{
-        {"core", "extra"}, {}});
+        {"core", "extra"}, {}, std::vector<std::string>{"core", "disabled", "extra"}});
     const RootPackageSearchSnapshot repository = require_snapshot(
         search_root_package_candidates(
             "repo-query", RootPackageSearchScope::Repository),
         "repository-only search");
     expect(repository.candidates.empty(), "repository-only empty differs");
     expect(
-        repository.repository_order ==
-            std::vector<std::string>{"core", "extra"},
+        repository.repository_order == std::vector<std::string>{"core", "disabled", "extra"} && repository.searchable_order ==
+                                                                                                    std::vector<std::string>{"core", "extra"},
         "repository-only search lost configured repository order");
     expect(
         stub::repository_queries() ==
@@ -411,6 +412,104 @@ RootPackageSearchSnapshot search_fixture(
     return snapshot;
 }
 
+void test_interleaved_identities_merge_before_ranking() {
+    RepositoryPackageSearchSnapshot repository{
+        {"testing", "core"},
+        {repository_match("core", "shared", "1"),
+         repository_match("testing", "shared", "2")}};
+    constexpr std::size_t OTHER_COUNT = 64;
+    constexpr std::size_t SHARED_COUNT = 4;
+    const auto other_name = [](std::size_t index) {
+        return "other-" + std::to_string(100 + index);
+    };
+    for(std::size_t remaining = OTHER_COUNT; remaining > 0; --remaining) {
+        repository.matches.push_back(
+            repository_match("core", other_name(remaining - 1)));
+    }
+    repository.matches.push_back(repository_match(
+        "core", "shared", std::nullopt, "member",
+        RepositoryPackageSearchMatchKind::ExactGroup, "shared"));
+    const auto snapshot = search_fixture(
+        "shared", repository,
+        {aur_package("shared", "split", "3"),
+         aur_package("Shared", "other-base", "4"),
+         aur_package("shared", "split", {}, "child")});
+
+    const auto& entries = snapshot.candidates;
+    expect(snapshot.searchable_order == repository.repository_order &&
+               entries.size() == SHARED_COUNT + OTHER_COUNT,
+           "interleaved aggregation changed repository order or membership");
+    expect(require_aur_identity(entries[0], "case variant") ==
+                   AurRootPackageIdentity{"Shared", "other-base"} &&
+               require_repository_identity(entries[1], "first repository") ==
+                   RepositoryRootPackageIdentity{"testing", "shared"} &&
+               require_repository_identity(entries[2], "second repository") ==
+                   RepositoryRootPackageIdentity{"core", "shared"} &&
+               require_aur_identity(entries[3], "split child") ==
+                   AurRootPackageIdentity{"shared", "split"},
+           "case-sensitive identities or ranked source order changed");
+    expect(entries[0].candidate.presentation() == RootPackageCandidatePresentation{"4", {}} &&
+               entries[1].candidate.presentation() == RootPackageCandidatePresentation{"2", {}} &&
+               entries[2].candidate.presentation() == RootPackageCandidatePresentation{"1", "member"} &&
+               entries[3].candidate.presentation() == RootPackageCandidatePresentation{"3", "child"} &&
+               entries[0].selectable_group_names.empty() &&
+               entries[1].selectable_group_names.empty() &&
+               entries[2].selectable_group_names == std::vector<std::string>{"shared"} &&
+               entries[3].selectable_group_names.empty(),
+           "non-adjacent metadata or group membership crossed identities");
+    for(std::size_t index = 0; index < OTHER_COUNT; ++index) {
+        const auto& entry = entries[SHARED_COUNT + index];
+        expect(require_repository_identity(entry, "intervening candidate") ==
+                       RepositoryRootPackageIdentity{"core", other_name(index)} &&
+                   entry.candidate.presentation() == RootPackageCandidatePresentation{} &&
+                   entry.selectable_group_names.empty(),
+               "intervening candidate changed or moved");
+    }
+}
+
+void test_validation_precedes_first_pair_conflict() {
+    const auto search_invalid = [](std::vector<AurPackageInfo> packages) {
+        stub::reset();
+        stub::enqueue_aur_result(std::move(packages));
+        return require_invalid(
+            search_root_package_candidates("child", RootPackageSearchScope::Aur),
+            "interleaved conflicts");
+    };
+    std::vector<AurPackageInfo> packages{
+        aur_package("child", "base", "1", "first"),
+        aur_package("sibling", "original"),
+        aur_package("child", "base", "2", "second"),
+        aur_package("sibling", "changed")};
+    const AurRootPackageIdentity child{"child", "base"};
+    const auto metadata = search_invalid(packages);
+    const std::vector<RootPackageCandidatePairIssue> expected_metadata{
+        ConflictingRootPackageCandidateMetadata{
+            child, RootPackageCandidateMetadataField::Version, "1", "2"},
+        ConflictingRootPackageCandidateMetadata{
+            child, RootPackageCandidateMetadataField::Description, "first", "second"}};
+    expect(metadata.validation_failures.empty() &&
+               metadata.candidate_pair_issues == expected_metadata,
+           "first pair must report version then description and stop");
+
+    std::swap(packages[2], packages[3]);
+    const auto base = search_invalid(packages);
+    const std::vector<RootPackageCandidatePairIssue> expected_base{
+        InconsistentAurRootPackageBase{"sibling", "original", "changed"}};
+    expect(base.validation_failures.empty() &&
+               base.candidate_pair_issues == expected_base,
+           "earlier PackageBase conflict must preempt metadata conflicts");
+
+    packages.push_back(aur_package("bad name", "-invalid"));
+    const auto invalid = search_invalid(packages);
+    const std::vector<RootPackageCandidateValidationFailure> expected_validation{
+        {RootPackageSourceKind::Aur,
+         {{RootPackageCandidateValidationIssueKind::InvalidPackageName, "bad name"},
+          {RootPackageCandidateValidationIssueKind::InvalidPackageBase, "-invalid"}}}};
+    expect(invalid.candidate_pair_issues.empty() &&
+               invalid.validation_failures == expected_validation,
+           "trailing validation issues must precede all pair conflicts");
+}
+
 void test_match_quality_large_fixture_and_membership_parity() {
     RepositoryPackageSearchSnapshot repository{
         {"testing", "core"},
@@ -441,7 +540,7 @@ void test_match_quality_large_fixture_and_membership_parity() {
     expect(std::is_permutation(canonical.candidates.begin(), canonical.candidates.end(),
                                ranked.candidates.begin(), ranked.candidates.end()),
            "ranking changed identities, metadata, or membership");
-    expect(ranked.repository_order == canonical.repository_order,
+    expect(ranked.searchable_order == canonical.searchable_order && ranked.repository_order == canonical.repository_order,
            "ranking changed configured repository authority");
     const std::vector<std::string> leading_names{
         "chrome", "chrome", "chrome", "chromedriver", "google-chrome",
@@ -586,6 +685,8 @@ void test_ranked_snapshot_selection_retry_cancel_and_route_mapping() {
 
 int main() {
     try {
+        test_interleaved_identities_merge_before_ranking();
+        test_validation_precedes_first_pair_conflict();
         test_match_quality_large_fixture_and_membership_parity();
         test_literal_query_and_package_boundaries();
         test_ranked_snapshot_selection_retry_cancel_and_route_mapping();

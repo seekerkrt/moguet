@@ -77,7 +77,7 @@ remote / local `build`はprimary operandをexactly oneだけ取り、その後�
 assignmentだけを許すため、extra bare operandを拒否する。`upgrade`、`upgrade-aur`、
 `upgrade-all`、`clean`、`list-src`、`list-patch`はtarget-lessであり、target operandを拒否する。一方、
 `deps`、`plan`、`fetch`と`add-src`、`edit-src`、`del-src`、`revert`は表示どおり
-multi-targetを維持する。`add-src`ではpackage itemが後続assignmentのscopeを開始する。
+multi-targetを維持する。`add-src` の各代入は、それまでに列挙した全対象に順に追記する。対象の追加で範囲をリセットせず、追加前の代入は遡って適用しない。
 
 `--local`はlocal `build`、`--recursive`は`deps`、`--select`はplain `-S`だけが所有する。
 `-S --select`の`--needed`はroute-owned final installationだけへ作用する。Moguet固有routeに
@@ -198,7 +198,7 @@ program-owned textもcontrol-flow authorityにはしない。
 
 Moguet-owned boolean confirmationは、`[Y/n]`をYes default、`[y/N]`をNo default、`[y/n]`をdefaultなしとして扱う。fixed ASCII / locale-neutral / case-insensitive tokenとして`y` / `yes`、`n` / `no`、`q` / `quit` / `cancel`だけを受理し、日本語response tokenは追加しない。q-familyは全boolean confirmationでformal cancellationであり、question固有のNoへflattenしない。invalid inputとdefaultなしのempty inputはwarning後に再promptする。
 
-`--noconfirm`は宣言済みdefaultだけを利用し、`[y/n]`をapprovalへ変えない。non-TTY stdinは`[Y/n]`のYes defaultを選ばずUnavailableとなり、`[y/N]`だけがsafe Noへ進める。interactive clean EOFはCancelled / EndOfInput、actual stream read failureはInputFailureとして区別する。
+`--noconfirm`は宣言済みdefaultだけを利用し、`[y/n]`をapprovalへ変えない。対話時は再質問を含めて確認文の出力とflushが成功してから入力を消費し、出力失敗は承認にしない。non-TTY stdinは`[Y/n]`のYes defaultを選ばずUnavailableとなり、`[y/N]`だけがsafe Noへ進める。interactive clean EOFはCancelled / EndOfInput、actual stream read failureはInputFailureとして区別する。
 
 Declinedはquestion固有のnegative answer、Cancelledはcurrent Moguet operationの停止であり、actual command / input / internal failureとも区別する。presentation classificationとprocess exit statusは別dimensionで、optional No、normal skip、inspection result等はroute contractに従ってexit 0となり得る一方、required operationを未完了にするDeclined / Cancelled / EOF / Unavailableとactual failureはnon-zeroとなる。cancellationはその時点以降を停止するだけで、既に完了したGit、editor、pacman、system等のphaseをrollbackしない。詳細は[interactive confirmation contract](contracts/interactive-confirmation.md)を正本とする。
 
@@ -215,6 +215,9 @@ ONでは下記の既存P/I/R・GitRevision assessmentを追加する。
 
 明示optionはexact target-less Auto `-Syu` / `-Su`、exact target-less `-Qua`、`upgrade` / `upgrade-aur` /
 `upgrade-all`だけに対応する。5 update routeのdry-runにも対応するが、`-Qua --dry-run`は非対応。
+既定のDBを照会します。対象、DBや設定の変更、追加の修飾子、終端記号は
+DB照会やRPCの前に終了1で拒否します。単独の`-Qau`は追跡設定にかかわらず
+版だけを比較します。`-Qu -a` などの分離形は引き続きpacmanに委譲します。
 同値反復は可、ON/OFF併用はusage error（exit 1）。`--repo` / `--aur`、target-bearing、alternate `-Qau`や
 delegated tail、build/inspection/source maintenanceではOFF指定も含め副作用前に拒否する。
 help/versionの実際のoption occurrenceはconfig/XDG/logging前に拒否するが、pacman option valueや`--`後の
@@ -229,7 +232,14 @@ v2.12.0限りのclassification判断は[versioning](versioning.md)を正とす�
 
 `upgrade-aur`はinstalled foreign inventoryを起点にする。AUR RPCでexact packageとして解決でき、installed versionより新しいnormal AUR packageは従来どおりupdate candidateである。normal versionが新しくないexact AUR packageでも、PackageBaseまたはinstalled childに`-git`、`-svn`、`-hg`、`-bzr`、`-cvs`、`-darcs`のsuffix根拠があれば、v2.5.0ではsilentな`UpToDate`へ丸めず`RequiresCheck(SuffixCandidateOnly)`として保持する。suffixはcandidate evidenceだけであり、supported VCS、source metadata、tracking readiness、update有無を証明しない。AUR exact packageが存在しないsuffix付きforeign packageは`NonAurForeign`のままで、metadata / version comparison failureも既存failure semanticsを維持する。
 
+AUR更新照会はlibalpmでAUR版と導入済み版をこの順に比較する。空文字、埋め込みNUL、AUR版の
+`-h` / `--help`、旧コマンド全体（引用符の展開と終端を含む）がLinuxの1引数上限（32ページ）を
+超える場合は比較不能として保留する。PATH上の`vercmp`はこの判定に影響しない。
+source buildの`.SRCINFO`由来の版比較では引き続き外部`vercmp`を使う。
+
 normal AUR `UpdateAvailable`は両policyでdevel assessmentより優先し、suffix候補やauthoritative baseline不足を理由に取り消さない。tracking ONの`moguet -Qua`は`RequiresCheck`をpackage、PackageBase / child根拠、reason付きで表示し、installed versionからAUR Versionへのupdate arrowへ偽装しない。check-required自体はquery transport failureではないため、それだけならqueryの終了codeは0である。
+
+登録済みAURの更新でも、追跡ON/OFFにかかわらず完全一致する子の不存在・メタデータ取得不能・版比較不能の診断を区別する。追跡で確認が必要になった場合は、再構築の質問にBase・child・理由を添える。
 
 `RequiresCheck`はautomatic update / rebuild candidateへ昇格しない。`upgrade-aur`はcurrent all-target contractに従い、1件でもあればoperation全体をAUR mutation前にblockする。dry-runは同じ状態を`Blocked`とnon-zeroへ投影し、`upgrade-all`はsystem、registered source、fresh foreign inventoryまでの完了済みphaseを保持したままfresh AUR phaseをblockする。non-TTYと`--noconfirm`はmanual rebuild promptやimplicit approvalを追加しない。query、recursive plan、provider selection、conflicts / replaces metadata、preparationを全targetについて確認してからexecutionへ進み、blocking targetが1件でもあればcache作成、git checkout、makepkg、`pacman -U`、sudoを開始しない。
 
@@ -347,6 +357,8 @@ preflightのcorrelationに、ownedな`CrossSourceCoordinatedTransitionPlan`を�
 Auto `-Syu` / `-Su`でだけ明示確認付きexecutionへ進む。RepoOnlyには生成せず、target付きsyncや
 `upgrade-all`にも接続しない。non-readyまたはplanなしの場合は既存behaviorを維持する。
 
+確認前と削除直前の両方で、再導入候補が導入済みの版より新しいと確認できる場合だけ処理を続けます。構造上Readyでも同版・旧版・比較不能なら通常の公式更新にも進まない。
+
 Readyの条件は、refresh前の観測がCompleteでissueがなく、installed A / foreign B /
 repository candidate A / AUR replacement Bが一意、旧Bのdirect exact runtime requirementを
 旧Aが満たして新Aが破り、新Bのdirect exact requirementを新Aが満たすこと。
@@ -422,6 +434,8 @@ export parentはdirectory fdと`st_dev` / `st_ino` identityでanchorし、publis
 
 AUR RPC、`.SRCINFO`等から得た`Conflicts` / `Replaces`宣言は、dependency resolutionとは分離したtyped metadataとして保持する。Moguetはread-onlyなinstalled package databaseとplanned targetを観測し、package name、PackageBase、source / root attribution、version、provided componentを保ったままversion付きrelationをtransaction前に分類する。public diagnostic、build / install readiness、execution preflightはこのtyped assessmentを共通authorityとし、rendererやrouteごとにraw declarationを再parse・再判定しない。
 
+同一のsync計画で実行する公式rootもplanned targetに含める。`--select`では選択したrepositoryのexact metadataを照合し、`--needed`でも予定対象を除外しない。
+
 classificationは、installed packageとのconfirmed conflict、planned targetとのconfirmed conflict、reviewが必要なpotential replacement impact、judgment不能な`Unknown`、invalid metadata / observation、complete observationによるconfirmed no matching current / planned targetを区別する。replacement matchはautomatic replacementの予告や許可ではない。`Unknown`とinvalid result、およびdeclarationはあるがassessment未完了のfallbackはfail closedとし、「一致対象なし」へ丸めない。completeな観測がpackageとprovided componentのいずれにも一致しないと確認した場合だけrelation guardを解除する。この結果もdeclaration自体が存在しないという意味ではない。
 
 `-Si`はsource metadataとして`Conflicts` / `Replaces`を表示し、installed / planned stateを必要とする判定はplan / build preflightへ延期したことを明示する。`deps` / `plan`はtyped assessmentとreadinessをread-onlyに表示し、既存inspection commandのstatus contractへ新しいexit codeを追加しない。standalone `fetch`はfetch readinessが満たされる限りsource取得だけを行えるが、relation assessmentはBuild / Install readinessを許可しない。blocking conflict、potential replacement、`Unknown`、invalid、assessment未完了の各resultは、source install、local source route、AUR updateを含むexecutionをmakepkg、sudo、pacman install transactionより前に停止する。dry-run / unified planは同じblocking truthを`Blocked`とnon-zero statusへ投影する。complete no-matchだけならrelationを理由にblockせず、他のguardがなければ`Ready` / successを維持する。
@@ -430,8 +444,19 @@ Moguetが所有するのはmetadata observation、typed classification、pre-tra
 
 ## AUR update / dry-runのNormalとDetailed表示
 
+`-Qua` は既定のデータベースで導入済みの外部パッケージを調べ、AUR に更新を照会します。
+登録済みのソースビルド設定は適用しません。通常表示では、注意が必要な場合を除き、
+更新のない対象を省略します。最新の件数や個別のスキップ理由は表示しません。
+`--details` は結果表示時に各対象の通し番号と名前を加えます。`--devel` で Git のリビジョンが
+変わっていれば専用の更新行を表示し、同じなら更新行は出しません。判定に必要な情報が
+足りない場合は確認を求める警告が出ることがあります。
+
+AUR に存在しない、版を比較できない、要確認、追跡非対応といった警告だけなら終了値は 0 です。
+一括照会や Git の観測に失敗すると、他の更新候補を表示しても終了値は 1 になります。
+不正な RPC 応答では個別の結果を表示する前に停止することがあります。
+
 `-Qua`、exact target-less `-Syu` / `-Su`（`--repo`を含む）、`upgrade-aur`、
-`upgrade-all`、`--dry-run -S <pkg>`でも`--details`を指定できます。通常表示は
+`upgrade-all`、`--dry-run -S <pkg>`でも`--details`を指定できます。更新処理や dry-run では、通常表示は
 最新のAUR targetを集約し、更新候補、AUR以外のforeign package、要確認、ブロッカー、
 部分完了を残します。詳細表示では個別のskip理由と、dry-runの経路、phase、依存authority、
 build、artifact、transactionの情報を確認できます。表示密度はrouting、readiness、実行、
@@ -477,7 +502,7 @@ root search/rankingは#436のownerである。ここで扱うのは選択後のp
 
 ## Planのofficial package size summary
 
-`plan <pkg>...`で表示するofficial repository dependencyのpackage sizeはpresentation metadataであり、BuildPlanのgraph safety、AUR build unitのsize、dependency resolution、provider selection、transactionを変更しない。configured repository orderとread-only sync metadataをauthorityとし、package absence、query failure、malformed metadata、configuration failure、0 bytesを区別する。size metadataが取得できなくても、既存のplan本文を表示できる場合はgraph statusやexit codeを不必要に変えない。
+`plan <pkg>...`で表示するofficial repository dependencyのpackage sizeはpresentation metadataであり、BuildPlanのgraph safety、AUR build unitのsize、dependency resolution、provider selection、transactionを変更しない。全設定順を観測した場合は解決済みのrepoとpackageの組でサイズを照会し、導入対象外の同名packageを合計しない。configured repository orderとread-only sync metadataをauthorityとし、package absence、query failure、malformed metadata、configuration failure、0 bytesを区別する。size metadataが取得できなくても、既存のplan本文を表示できる場合はgraph statusやexit codeを不必要に変えない。
 
 dependency edgeはmetadata trust boundaryで構成したtyped requirement、installed / configured repository / AUR / local / providerのsource-aware candidate、`ConstraintEvaluation`を保持し、production downstreamでraw constraintを再parseしない。`deps`は`Satisfied` / `Unconstrained`を通常表示では件数へ集約し、`Unsatisfied` / `Unknown`をresult / reason付きwarningとして継続する。`plan`は同じ2状態をincompleteとする。`Invalid` / `Conflicting`はread-only plan constructionでもfail-closedとする。`fetch`、build、install、upgrade、local buildは`Unsatisfied` / `Unknown`を含め、成功を証明できないconstraint resultをclone、fetch、source mutation、build、sudo、pacman、transaction開始前に拒否する。preflight successはtransaction successを意味しない。
 
@@ -601,6 +626,16 @@ review表示とacceptanceは別eventである。手動受諾ではdefaultなし�
 `yes`だけがstate advancementを許可する。対応する通常のforward updateでは、明示的に選択したpolicyでも
 受諾できる。全reviewと対象・由来の通知をそれぞれflushした後、入力を読まずにreceiptを発行する。
 初回/full、divergence、rebaseline/rebind、authoritative develは手動必須である。policy受諾は人間による明示reviewを証明しない。
+通常の AUR レシピの手動確認で n を選ぶと、受諾履歴は更新されません。
+自動受諾が有効な初回でも、ビルドと導入に進む場合があります。
+処理を止めるには q、quit、cancel のいずれかを入力してください。対話中の EOF も取消です。
+公式パッケージの更新など、すでに完了した処理は取り消されません。
+
+Git 追跡の初期登録を開始するか尋ねられたとき [y/N] に n を選ぶと、その PackageBase の
+初期登録を見送ります。独立した更新は続行できます。同じベースに通常更新の対象もある場合、
+その更新は未試行となり、終了値は非 0 です。開始後の必須レビュー [y/n] で n を選ぶと、
+ビルドせずに後続の処理も停止します。
+
 policyがOFFなら、`--nodiff`、review decline、safe default No、
 `--noconfirm`、non-TTYはreviewed authorityを作らず、compatibility buildを継続し得る場合もstateを
 進めない。q-family、EOF、input failure、materialization / presentation failure、manual inspection
@@ -760,6 +795,10 @@ directory snapshot、strict read、PackageBase fallback read、preference-derive
 
 ## Dependency provider compatibility
 
+選択したproviderから新たな曖昧な依存が見つかると、対話時は候補が揃った要求について
+追加で質問し、既存の選択も再取得した候補と照合します。取消後は再探索しません。
+1回の依存解決で再計画は最大32回で、未解決のまま実行することはありません。
+
 official exact、AUR exact、unique providerを先に扱い、複数providerはambiguousとして扱う。候補identityはsource kind、package、repositoryまたはPackageBase、provided dependency、available constraint metadataを保持する。interactive TTYでは同一sourceの候補について番号1件、ASCII空白・comma区切りの複数番号、inclusive range、`^N` / `^N-M`の除外を受け付ける。provider promptで独立した `a` / `all` はASCIIの大文字小文字を区別せず、未インストールの候補も含め表示中の全候補を `1-N` と同じ順序で選ぶ。includeからexcludeを引き、exclude-onlyは全候補から引く。`all,^2` のように全選択にも除外を適用する。重複を除き候補順に正規化し、invalid lineと空resultは取消にせずatomicに再入力する。defaultは設けない。
 
 non-TTY、`--noconfirm`、cancel、EOFではpromptや自動選択を開始しない。choiceはinvocation-localであり、config / cacheへ保存しない。selected repository providerはexact `repository/package`のofficial dependency、selected AUR providerはPackageBase build unitとして扱う。selectionとstatic preflight前にclone、build、pacman、sudoを開始しない。詳細は[ambiguous provider contract](contracts/ambiguous-provider-selection.md)を参照する。
@@ -843,6 +882,9 @@ pacmanへ直接委譲する経路では、Moguetが明示的に消費しないpa
 ### Moguet固有 option
 
 - `--edit` / `--noedit`: PKGBUILD / detected top-level `.install`のinvocation-local editor prompt policyを選ぶ。upstream reviewed-source acceptanceではない。
+既存の公式ソースの差分表示は任意です。表示を希望して失敗した場合は
+reset、ビルド、導入の前に停止します。完了したfetchや先行のシステム更新は残ります。
+
 - `--diff`: previous reviewed revisionからexact targetまでのreviewed source change、またはinitial / rebaseline full reviewのprompt policyを選ぶ。state advancementには別の手動受諾、または適格なforward updateへのpolicy受諾が必要である。
 - `--nodiff`: reviewed source changeのreview / acceptance導線を省略し、reviewed stateを進めない。
 - `--rebuild`: build-only makepkgの`-f`へ変換する。
@@ -869,10 +911,16 @@ RepoOnly `-Syu --repo`ではcompatible pacman pass-throughの一部としてrepo
 
 ### 値を取るoption
 
-`--arch`、`--assume-installed`、`--cachedir`、`--color`、`--config`、`--dbpath`、`--gpgdir`、`--hookdir`、`--ignore`、`--ignoregroup`、`--logfile`、`--overwrite`、`--print-format`、`--root`、`--sysroot`、および`-b`、`-r`はvalueとの組として扱う。option value待ちのtokenや`--`後のopaque operandをMoguet global optionとして再解釈しない。
+`--arch`、`--assume-installed`、`--cachedir`、`--color`、`--config`、`--dbpath`、`--gpgdir`、`--hookdir`、`--ignore`、`--ignoregroup`、`--logfile`、`--overwrite`、`--print-format`、`--root`、`--sysroot`、および`-b`、`-r`はvalueとの組として扱う。先頭operation内の短縮形にも適用し、値を次の引数から取る場合は生成する`--noconfirm`をその値の後に置く。option value待ちのtokenや`--`後のopaque operandをMoguet global optionとして再解釈しない。
 
 ## Exit code、partial completion、failure
 
+- 通常のAUR検索ではHTTP非2xx、明示的なRPCエラー、空本文の候補を除外し、
+  失敗した検索語ごとに標準出力へ警告します。正常な空配列には警告しません。
+  他の語は検索を続け、公式検索の成功または正常なAUR候補があれば終了0です。
+  refresh前の確認でこれらの応答失敗が分かった場合は権限要求前に停止します。
+- AUR RPCの接続期限は10秒、接続時間を含む1要求全体の期限は30秒。低速でも受信が続いている応答が期限を超えた場合は通信失敗とし、受信途中の本文は使わない。検索語、バッチ、個別確認などで複数回要求する操作は合計30秒を超え得る。端末で応答待ちを中断するには `Ctrl+C` を使う。
+- AUR更新照会で通信に失敗したバッチは全件を取得不能として扱い、後続バッチの照会を続ける。取得不能のパッケージは版比較・更新の対象にしない。正常な全件空の場合だけ個別確認し、その途中で通信に失敗した場合も同じバッチの途中結果を破棄する。正常な部分応答を補う追加照会は行わず、応答の構造・意味の違反では照会を停止する。
 - pacmanへ直接委譲したcommandはpacmanの終了codeを返す。
 - AURの単一package infoはquery failureと正常応答による不存在を区別する。transport / configuration / HTTP / 空応答 / parse / RPC errorはcallerへ例外として伝え、`-Si`のAurOnly / Autoやsource buildでpackage not foundへ変換しない。不存在とfailureはいずれも既存のnon-zero終了を維持する。`info_strict`の追加envelope検証とsearchのmatch policyは変更しない。
 - exact target-less Auto `-Syu`はrepository + normal AUR aggregateのtyped resultを使い、complete successは0とする。independent devel `RequiresCheck`だけはwarning / attention付きsuccessを許すが、repository failure、required `RequiresCheck`を含むrepository完了後のAUR blocker / failure、inconsistent resultはnon-zeroとする。

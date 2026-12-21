@@ -12,6 +12,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <utility>
@@ -454,7 +455,60 @@ void test_retained_executable_stdio_aliases() {
     }
 }
 
+void test_closed_standard_descriptors(const fs::path& executable_path) {
+    for(int mask = 0; mask < 8; ++mask) {
+        const pid_t worker = fork();
+        require(worker >= 0, "Failed to fork descriptor test");
+        if(worker == 0) {
+            alarm(8);
+            const int cwd = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+            int input[2];
+            if(cwd < 3 || pipe2(input, O_CLOEXEC) != 0) _exit(10);
+            for(int fd = 0; fd <= 2; ++fd)
+                if(mask & (1 << fd)) close(fd);
+            ExplicitProcessInvocation invocation{executable_path.string(), {std::string(CHILD_MARKER), "stdin-echo"}, {}, std::nullopt, cwd, input[0]};
+            if(write(input[1], "read", 4) != 4 || close(input[1]) != 0) _exit(11);
+            const auto echo = capture_explicit_process_output_raw(invocation);
+            if(echo.exit_code || echo.output != "read") _exit(12);
+            invocation.arguments.back() = "exit-23";
+            if(capture_explicit_process_output_raw(invocation, true).exit_code != 23 ||
+               run_explicit_process(invocation, true, true) != 23) _exit(13);
+            invocation.arguments.back() = "signal-term";
+            if(capture_explicit_process_output_raw(invocation).exit_code != 128 + SIGTERM) _exit(14);
+            invocation.arguments.back() = "no-final-lf";
+            const auto bounded = capture_bounded_explicit_process_output_raw(invocation,
+                                                                             {std::chrono::seconds(2), std::chrono::milliseconds(100), 64});
+            if(bounded.output != "line" || !std::holds_alternative<BoundedProcessExited>(bounded.outcome)) _exit(15);
+            if(mask & 1) {
+                invocation.standard_input_fd = STDIN_FILENO;
+                if(capture_explicit_process_output_raw(invocation).exit_code != 127) _exit(21);
+                invocation.standard_input_fd = input[0];
+            }
+            invocation.executable += "/absent";
+            if(capture_explicit_process_output_raw(invocation).exit_code != 127) _exit(16);
+            if(fcntl(input[0], F_GETFD) != FD_CLOEXEC || fcntl(cwd, F_GETFD) != FD_CLOEXEC) _exit(17);
+            invocation.executable = executable_path.string();
+#ifdef MOGUET_ENABLE_PROCESS_TEST_HOOKS
+            // A 127 from exec/loader failure alone cannot prove that fork was avoided.
+            set_explicit_process_post_wait_hook_for_test([] { _exit(22); });
+#endif
+            // Even when two stdio slots are free, promotion above stderr must fail cleanly.
+            const rlimit limit{3, 3};
+            if(setrlimit(RLIMIT_NOFILE, &limit) != 0) _exit(18);
+            if(capture_explicit_process_output_raw(invocation).exit_code != 127) _exit(19);
+            for(int fd = 0; fd <= 2; ++fd)
+                if((fcntl(fd, F_GETFD) == -1) != ((mask & (1 << fd)) != 0)) _exit(20);
+            _exit(0);
+        }
+        int status = 0;
+        const auto waited = waitpid(worker, &status, 0);
+        require(waited == worker && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+                "stdio mask " + std::to_string(mask) + " failed, status " + std::to_string(status));
+    }
+}
+
 void run_tests(const fs::path& executable_path) {
+    test_closed_standard_descriptors(executable_path);
     test_raw_chunk_boundaries(executable_path);
     test_raw_byte_preservation(executable_path);
     test_trimmed_capture_compatibility(executable_path);

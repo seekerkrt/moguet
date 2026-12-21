@@ -627,6 +627,8 @@ void configure_package_lookup_from_environment(
     lookup_mode = PackageLookupMode::Absent;
 }
 
+void rebuild_repository_provides(RepositoryPackageState& package_state);
+
 void configure_repository_package_from_environment(
     const std::string& repository_name,
     const std::string& package_name,
@@ -684,6 +686,11 @@ void configure_repository_package_from_environment(
             package_state.version = scenario != nullptr && cross_source_fixture_phase() == "observed" && std::strcmp(scenario, "revalidation-candidate") == 0
                                         ? "7.2.16-1"
                                         : "7.2.18-1";
+        }
+        if(fixture_package == "mixed-repo" && fixture_repository == "extra") {
+            package_state.version = "1.0-1";
+            package_state.provides = {{"mixed-virtual", "2", ALPM_DEP_MOD_EQ}};
+            rebuild_repository_provides(package_state);
         }
         package_state.package_size = package_size;
         package_state.installed_size = installed_size;
@@ -2215,6 +2222,13 @@ alpm_pkgreason_t alpm_pkg_get_reason(alpm_pkg_t* package) {
 }
 
 int alpm_pkg_vercmp(const char* lhs, const char* rhs) {
+    // Observation never authorizes a comparison. Keep the exact fixture
+    // oracles below (including the independent artifact guards).
+    if(const auto* path = std::getenv("MOGUET_TEST_ALPM_VERCMP_LOG")) {
+        std::ofstream log(path, std::ios::app);
+        if(!lhs || !rhs || !(log << "alpm-compare " << lhs << ' ' << rhs << std::endl))
+            std::abort();
+    }
     if(!g_version_comparisons.empty()) {
         const auto expected = std::move(g_version_comparisons.front());
         g_version_comparisons.pop_front();

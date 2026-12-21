@@ -581,6 +581,18 @@ void test_native_mutation_creation_boundary_and_identity() {
         read_preference_contents(package_name),
         "FIRST=alpha\nSECOND=beta\n");
 
+    for(const std::string contents : {"KEY=old", "KEY=old\r\n", "# comment", ""}) {
+        const std::string name = "append-separator";
+        write_preference(name, contents);
+        append_source_preference_assignment(name, "KEY=new");
+        const auto separator = !contents.empty() && contents.back() != '\n' ? "\n" : "";
+        expect_equal("appended lines", read_preference_contents(name), contents + separator + "KEY=new\n");
+        const auto loaded = load_preference(name);
+        const bool duplicate = contents.starts_with("KEY=");
+        expect(loaded.ordered_assignments.size() == (duplicate ? 2u : 1u), "Lost appended assignment");
+        if(duplicate) expect_assignment(loaded, 0, "KEY", "old");
+        expect_assignment(loaded, duplicate ? 1 : 0, "KEY", "new");
+    }
     const SourcePreferenceLoaded before_replace =
         expect_strict_alternative<SourcePreferenceLoaded>(
             read_source_preference_strict(package_name),
@@ -729,6 +741,30 @@ void test_preference_parsing_and_serialization() {
         {"FIRST=alpha value", "QUOTED=quoted # value", "EMPTY=",
          "BRACED=alpha value/brace", "UNDEFINED=", "DUP=first",
          "DUP=second", "SIMPLE=second/simple"});
+}
+
+void test_expansion_is_local_to_each_preference_read() {
+    const std::string name = "repeated-expansion";
+    std::string contents = "9BAD=first\r\nBASE=old\r\n";
+    for(int i = 0; i < 100; ++i) {
+        contents += "ITEM" + std::to_string(i) + "=${BASE}/$BASE/$MISSING\r\n";
+    }
+    contents += "=second\r\nBASE=new\r\nLAST=$BASE/${ITEM99}";
+    write_preference(name, contents);
+    const auto initial = load_preference(name);
+    expect(initial.ordered_assignments.size() == 103, "Repeated expansion lost assignments");
+    expect_assignment(initial, 1, "ITEM0", "old/old/");
+    expect_assignment(initial, 100, "ITEM99", "old/old/");
+    expect_assignment(initial, 102, "LAST", "new/old/old/");
+    expect(g_warnings == std::vector<std::string>{
+                             "Ignoring invalid environment assignment: 9BAD=first",
+                             "Ignoring invalid environment assignment: =second"},
+           "Expansion changed invalid line warning order");
+
+    write_preference(name, "LAST=${BASE}/$ITEM99");
+    const auto changed = load_preference(name);
+    expect_assignment(changed, 0, "LAST", "/");
+    expect(g_warnings.empty(), "Warnings survived a second read");
 }
 
 void test_raw_assignment_word_materialization() {
@@ -1455,6 +1491,8 @@ void test_deterministic_descriptor_races_fail_closed() {
             "replacement mismatch preserved the untrusted artifact",
             artifact_contents, g_race_contents);
     }
+    expect(std::holds_alternative<SourcePreferenceFailure>(read_source_preference_strict(replace_package)),
+           "Strict read ignored displaced data alongside a canonical entry");
     fs::remove(replacement_artifacts.front());
     fs::remove(replacement_source);
 
@@ -1662,7 +1700,27 @@ void test_deterministic_descriptor_races_fail_closed() {
             "removal mismatch preserved the untrusted tombstone",
             artifact_contents, g_race_contents);
     }
+    for(int retry = 0; retry < 2; ++retry) {
+        const auto observed = read_source_preference_strict(remove_package);
+        expect(expect_strict_alternative<SourcePreferenceFailure>(observed, "interrupted removal").kind ==
+                       SourcePreferenceFailureKind::InvalidEntryName &&
+                   fs::exists(removal_artifacts.front()),
+               "Strict read hid or removed a tombstone");
+    }
+    expect(std::holds_alternative<SourcePreferenceAbsent>(read_source_preference_strict("race-remove")), "Tombstone affected another package");
+    // An append can arrive after registration succeeded but another
+    // process left a tombstone. Exercise the publication guard directly.
+    try {
+        append_source_preference_assignment(remove_package, "NEW=value");
+        throw std::runtime_error("Append published over an interrupted removal");
+    } catch(const SourcePreferenceError& error) {
+        expect(error.failure().kind == SourcePreferenceFailureKind::InvalidEntryName &&
+                   !fs::exists(source_preference_entry_path(remove_package)) &&
+                   fs::exists(removal_artifacts.front()),
+               "Append did not preserve the interrupted removal");
+    }
     fs::remove(removal_artifacts.front());
+    expect(std::holds_alternative<SourcePreferenceAbsent>(read_source_preference_strict(remove_package)), "Clean absence rejected after recovery");
 
     const std::string post_remove_package = "race-post-remove-target";
     write_preference(post_remove_package, "ORIGINAL=post-remove\n");
@@ -1959,6 +2017,7 @@ int main(int argc, char* argv[]) {
         test_environment_promotion_atomic_writer();
         test_promotion_round_trip_and_owned_bytes();
         test_preference_parsing_and_serialization();
+        test_expansion_is_local_to_each_preference_read();
         test_raw_assignment_word_materialization();
         test_empty_duplicate_pkgdest_definitions();
         test_mixed_duplicate_pkgdest_uses_last_value_for_expansion();

@@ -42,7 +42,7 @@ v2では日常利用できることを目指し、correctnessとregression preve
 <!-- parity:status -->
 ## Project status
 
-2026-12-03時点の公開stableは **[v2.12.2](https://github.com/seekerkrt/moguet/releases/tag/v2.12.2)** です。
+2026-12-06時点の公開stableは **[v2.13.0](https://github.com/seekerkrt/moguet/releases/tag/v2.13.0)** です。
 最新の公開stableは[最新のGitHub Release](https://github.com/seekerkrt/moguet/releases/latest)で確認してください。
 継続開発は`develop`へ統合し、`main`はdefault branch / stable release lineとして維持します。
 source treeの`VERSION`はbuild versionを表し、
@@ -113,8 +113,8 @@ AUR publicationは別の判断として残します。packageは`jpacker` comman
 
 - `moguet`は通常ユーザーで実行します。system package transactionが必要な操作だけ
   `sudo pacman`を呼び、AUR sourceの取得・review・buildをrootでは実行しません。
-- package transactionは`pacman`が所有し、Moguetのlibalpm利用はpackage metadataと
-  relationshipのread-only取得に限ります。PKGBUILDの評価とpackage buildは`makepkg`、
+- package transactionは`pacman`が所有し、Moguetはlibalpmでpackage metadataと
+  relationshipを読み取り、AUR更新確認の版を比較します。PKGBUILDの評価とpackage buildは`makepkg`、
   AUR repository取得は`git`が所有し、Moguetはこれらを再実装しません。
 - `deps`と`plan`は調査・表示だけを行い、clone、build、installしません。`fetch`は
   未取得repositoryをcloneし、既存cloneでは`git fetch origin`だけを実行します。
@@ -123,6 +123,14 @@ AUR publicationは別の判断として残します。packageは`jpacker` comman
   確認できた場合だけAURへfallbackし、取得失敗targetをdiagnostic付きで除外して独立targetを
   続行します。`revert`は対象ごとのmetadata確認をpreference削除前に行い、失敗targetの
   preferenceを保持し、成功したrepository targetを既存のgrouped reinstallへ渡します。
+- 通常のAUR検索ではHTTP非2xx、明示的なRPCエラー、空本文の候補を除外し、
+  失敗した検索語ごとに標準出力へ警告します。正常な空配列には警告しません。
+  他の語は検索を続け、公式検索の成功または正常なAUR候補があれば終了0です。
+  refresh前の確認でこれらの応答失敗が分かった場合は権限要求前に停止します。
+- AUR RPCの接続期限は10秒、接続時間を含む1要求全体の期限は30秒です。
+  低速で受信が続いていても期限を超えると通信に失敗します。更新確認では、
+  そのバッチを取得不能として後続のバッチを照会します。複数の要求を送る操作は
+  合計で30秒を超えることがあります。応答待ちは `Ctrl+C` で中断できます。
 - AUR infoはinstalled stateを取得できない場合、`no`ではなく取得不能表示とwarningを出します。
   Auto searchの`[installed]`は成功したforeign inventoryへの所属だけで付け、取得不能時は
   warningとともにannotationを省略します。これらのoptional表示だけではsearch / infoの
@@ -167,6 +175,9 @@ AUR publicationは別の判断として残します。packageは`jpacker` comman
   `repository/package`の1 transactionとして先に実行し、成功した場合だけselected AUR
   rootを既存source-build lifecycleへ渡します。後続AUR failureは完了済みrepository
   transactionをrollbackしません。
+- 選択したproviderから新たな曖昧な依存が見つかると、対話時は候補が揃った要求について
+  追加で質問し、既存の選択も再取得した候補と照合します。取消後は再探索しません。
+  1回の依存解決で再計画は最大32回で、未解決のまま実行することはありません。
 - provider choiceは現在のinvocation内だけで所有します。`deps` / `plan`はselectedと
   ambiguous providerを区別し、selected AUR providerのPackageBaseはfetch / build planへ
   渡し、selected repository providerはofficial `repository/package` dependencyとして
@@ -229,6 +240,7 @@ AUR publicationは別の判断として残します。packageは`jpacker` comman
   freshなmutation-time revalidationが必要です。遷移はnon-atomicで、後続failureにより
   consumerが未installのまま残り得ます。automatic rollbackはありません。
   actual Auto経路の`ReadOnlyReady`だけが、このcoordinated executionを提示します。
+  確認前と削除直前の両方で、再導入候補が導入済みの版より新しいと確認できる場合だけ処理を続けます。
   defaultなしの`[y/n]`で明示的な`yes`が必要で、`--noconfirm`や非対話入力は承認になりません。
   確認後に全根拠をfreshに再取得し、version、requirement、reason、削除安全性を含む
   確認済みsnapshotと一致しなければ、mutation前に停止して再実行を求めます。
@@ -530,8 +542,19 @@ construction、completeness、execution readinessを独立して表示します�
 unverifiedな観測はrequired check付きのsuccessとして維持し、`Unknown`を`NoOp`へ書き換えず、
 severity、blocking、exit-status effectも別dimensionとして扱います。
 
+`-Qua` は既定のデータベースで導入済みの外部パッケージを調べ、AUR に更新を照会します。
+登録済みのソースビルド設定は適用しません。通常表示では、注意が必要な場合を除き、
+更新のない対象を省略します。最新の件数や個別のスキップ理由は表示しません。
+`--details` は結果表示時に各対象の通し番号と名前を加えます。`--devel` で Git のリビジョンが
+変わっていれば専用の更新行を表示し、同じなら更新行は出しません。判定に必要な情報が
+足りない場合は確認を求める警告が出ることがあります。
+
+AUR に存在しない、版を比較できない、要確認、追跡非対応といった警告だけなら終了値は 0 です。
+一括照会や Git の観測に失敗すると、他の更新候補を表示しても終了値は 1 になります。
+不正な RPC 応答では個別の結果を表示する前に停止することがあります。
+
 `-Qua`、exact target-less `-Syu` / `-Su`（`--repo`を含む）、`upgrade-aur`、
-`upgrade-all`、`--dry-run -S <pkg>`でも`--details`を指定できます。通常表示は
+`upgrade-all`、`--dry-run -S <pkg>`でも`--details`を指定できます。更新処理や dry-run では、通常表示は
 最新のAUR targetを集約し、更新候補、AUR以外のforeign package、要確認、ブロッカー、
 部分完了を残します。詳細表示では個別のskip理由と、dry-runの経路、phase、依存authority、
 build、artifact、transactionの情報を確認できます。表示密度はrouting、readiness、実行、
@@ -589,8 +612,10 @@ last-one-winsにせずusage error（exit 1）とします。対象はexact targe
 5つのupdate routeでは`--dry-run`との併用も対応しますが、`-Qua --dry-run`は非対応です。
 対応する`-Qua`はpacman tailや`--` markerを伴わないformで、既存のMoguet `--details`と
 `--noconfirm`は引き続き利用できます。
-明示optionはOFF指定も含め、`--repo` / `--aur`、target-bearing form、`-Qau`等のdelegated
-pacman form、`build`、inspection、source maintenance routeでmutation前に拒否します。
+既定のDBを照会します。対象、DBや設定の変更、追加の修飾子、終端記号は
+DB照会やRPCの前に終了1で拒否します。単独の`-Qau`は追跡設定にかかわらず
+版だけを比較します。`-Qu -a` などの分離形は引き続きpacmanに委譲します。
+明示optionはOFF指定も含め、`--repo` / `--aur`、target-bearing form、`-Qau`、pacmanへの委譲形、`build`、inspection、source maintenance routeでmutation前に拒否します。
 help/versionでも実際のoption指定はconfig読込み・XDG/logging初期化前に拒否します。
 pacman optionの値や`--`後のoperandとして消費される同名tokenは、Moguetのpolicy指定へ
 変えません。config trueだけでは対象外routeへtrackingを追加しません。
@@ -607,6 +632,8 @@ review、build proof、install safety、対応するprovenance publicationは維
 ない場合、`moguet -Qua`はsilentに最新扱いせず、package、PackageBase / child根拠、
 reason付きの`RequiresCheck`を表示しました。normal AUR versionが新しい場合は既存の
 update candidate authorityを優先しました。
+
+追跡を有効にした場合、`-Qua` の要確認表示と登録済みソースの再構築確認には、PackageBase、対象の子パッケージ、確認が必要な理由が表示されます。
 
 tracking ON時の`RequiresCheck`は`UpToDate`でもautomatic rebuild decisionでもありません。通常のexact
 target-less `-Syu` / `-Su`では、independentなtargetだけをnon-blocking warning付きでskipし、
@@ -722,6 +749,16 @@ history divergence、rebaseline/rebind、authoritative develの全経路は手�
 policy由来recordに出会った場合は、full reviewを再表示します。provider/root選択、editor、build mode、
 patchとmetadata、upstream application source、submodule closure、install、removalは各々の確認に従います。
 
+通常の AUR レシピの手動確認で n を選ぶと、受諾履歴は更新されません。
+自動受諾が有効な初回でも、ビルドと導入に進む場合があります。
+処理を止めるには q、quit、cancel のいずれかを入力してください。対話中の EOF も取消です。
+公式パッケージの更新など、すでに完了した処理は取り消されません。
+
+Git 追跡の初期登録を開始するか尋ねられたとき [y/N] に n を選ぶと、その PackageBase の
+初期登録を見送ります。独立した更新は続行できます。同じベースに通常更新の対象もある場合、
+その更新は未試行となり、終了値は非 0 です。開始後の必須レビュー [y/n] で n を選ぶと、
+ビルドせずに後続の処理も停止します。
+
 対象はremote `build`、対応するtarget付き`-S` install（Auto・`--aur`・`--select`）、
 登録済みAUR sourceの`upgrade`、`upgrade-aur`、`upgrade-all`、targetなしのexact Auto `-Su` / `-Syu`です。
 対応するcleanup経路を含め、AUR rootと既存のsource planが生成したcanonical AUR依存には各々のreviewが必要です。
@@ -805,6 +842,19 @@ moguet add-src example-package \
   CFLAGS="-O3 -pipe" \
   CXXFLAGS="-O3 -pipe"
 ```
+
+代入は、同じコマンドでそれまでに指定した全パッケージに順番に追記されます。
+対象を追加しても先行対象への追記は続きます。追加した対象には、それより前の代入は適用されません。
+
+```sh
+moguet add-src target-a KEY1=value1 target-b KEY2=value2
+```
+
+この例では、target-a に `KEY1=value1` と `KEY2=value2`、target-b に `KEY2=value2` だけを追記します。
+設定を分けるにはコマンドを分けてください。`'REF=$KEY1'` のように引用するとシェルによる展開を防げます。
+Moguet は読み込み時に、同じファイルでそれまでに定義された最新の値を参照します。
+未定義の参照は空文字列になります。空の値は保存され、再利用時のビルド引数からは省かれます。
+途中で失敗した場合も、それまでの追記は残ることがあります。
 
 system-wide valueを引き継いで局所変更した結果を保存する例:
 
@@ -955,6 +1005,8 @@ schema_version = 1
 pkgbuild = "prompt"
 diff = "prompt"
 # Accept eligible forward AUR recipe updates after complete interactive display.
+# Initial reviews still require a manual answer. At an ordinary recipe prompt,
+# n declines recording but may allow installation. Use q to cancel.
 # Remove this key entirely before using an older binary, even when false.
 auto_accept_upstream = false
 
@@ -990,6 +1042,9 @@ Moguetが消費し、pacmanやmakepkgへ渡しません。
 数値は拒否します。`--rebuild`と`--cleanbuild`は対応する
 build modeのcompatibility aliasです。conflicting overrideはlast-one-winsにせず、
 external mutation前に失敗します。
+
+既存の公式ソースの差分表示は任意です。表示を希望して失敗した場合は
+reset、ビルド、導入の前に停止します。完了したfetchや先行のシステム更新は残ります。
 
 `review.diff`と`--diff` / `--nodiff`はAUR reviewed-source prompt policyを選びます。
 promptをskipしてもreviewed stateは進みません。`review.pkgbuild`と`--edit` / `--noedit`は
@@ -1035,6 +1090,8 @@ XDG preferenceもlegacy dataもcreate、migrate、removeしません。
 | source-build preference | `$XDG_CONFIG_HOME/moguet/source-build.d/` | `~/.config/moguet/source-build.d/` |
 | 永続runtime state、reviewed AUR revision、log | `$XDG_STATE_HOME/moguet/` | `~/.local/state/moguet/` |
 | 再生成可能cache | `$XDG_CACHE_HOME/moguet/` | `~/.cache/moguet/` |
+
+clean は、Moguet の cache が設定・状態の管理領域と重なる場合や、経路に symlink がある場合は pacman 実行前に停止します。XDG の各領域には独立したディレクトリを指定してください。
 
 default logはstate directory内の`moguet.log`です。cacheはauthorityではなく再生成可能で、
 cache削除によってconfigやpersistent stateを失ってはいけません。directoryはcommandが

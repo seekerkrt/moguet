@@ -1783,43 +1783,52 @@ PacmanRepositoryConfiguration resolve_pacman_repository_configuration(
     return PacmanRepositoryConfiguration{std::move(paths), std::move(names)};
 }
 
-PacmanRepositoryConfiguration
-resolve_pacman_root_search_repository_configuration() {
+namespace {
+PacmanRepositoryUsage resolve_repository_usage(const std::string& repository_name) {
+    CapturedCommandResult command_result = capture_command_output_raw(
+        pacman_repository_usage_command(repository_name).c_str());
+    if(command_result.exit_code != 0) {
+        throw_package_metadata_error(
+            PackageMetadataErrorCode::ConfigurationUnavailable,
+            localization::format_translated_message(
+                "{} repository Usage query failed with exit code {}.",
+                "pacman-conf", command_result.exit_code));
+    }
+
+    return parse_pacman_repository_usage(command_result.output);
+}
+} // namespace
+
+bool pacman_repository_allows_install(const std::string& repository_name) {
+    return resolve_repository_usage(repository_name).install;
+}
+
+RootSearchRepositoryConfiguration resolve_pacman_root_search_repository_configuration() {
     PacmanRepositoryConfiguration configuration =
         resolve_pacman_repository_configuration();
 
     std::vector<std::string> eligible_repository_names;
     eligible_repository_names.reserve(configuration.repository_names.size());
     for(const auto& repository_name : configuration.repository_names) {
-        CapturedCommandResult command_result = capture_command_output_raw(
-            pacman_repository_usage_command(repository_name).c_str());
-        if(command_result.exit_code != 0) {
-            throw_package_metadata_error(
-                PackageMetadataErrorCode::ConfigurationUnavailable,
-                localization::format_translated_message(
-                    "{} repository Usage query failed with exit code {}.",
-                    "pacman-conf", command_result.exit_code));
-        }
-
-        PacmanRepositoryUsage usage =
-            parse_pacman_repository_usage(command_result.output);
+        const auto usage = resolve_repository_usage(repository_name);
         if(usage.search && usage.install) {
             eligible_repository_names.push_back(repository_name);
         }
     }
 
-    configuration.repository_names = std::move(eligible_repository_names);
-    return configuration;
+    return {{std::move(configuration.database_paths), std::move(eligible_repository_names)},
+            std::move(configuration.repository_names)};
 }
 
 RepositoryPackageSearchResult query_repository_root_package_search(
     const std::string& query) {
     try {
-        PacmanRepositoryConfiguration configuration =
-            resolve_pacman_root_search_repository_configuration();
-        RepositoryPackageMetadataSession session =
-            RepositoryPackageMetadataSession::open(configuration);
-        return session.query_root_package_search(query);
+        auto configuration = resolve_pacman_root_search_repository_configuration();
+        auto session = RepositoryPackageMetadataSession::open(configuration.searchable);
+        auto result = session.query_root_package_search(query);
+        if(auto* snapshot = std::get_if<RepositoryPackageSearchSnapshot>(&result))
+            snapshot->configured_order = std::move(configuration.configured_order);
+        return result;
     } catch(const PackageMetadataError& error) {
         return error.failure();
     }

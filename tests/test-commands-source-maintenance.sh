@@ -1390,6 +1390,62 @@ assert_command_content_absent "sudo pacman"
 assert_path_absent "$local_root/.SRCINFO"
 assert_source_tree_unchanged "$local_root" "$source_tree_before"
 
+setup_case build-local-metadata-short-prompt
+local_root=$case_dir/local-source
+prepare_local_source_root "$local_root" local-eval local-eval
+mv "$local_root/.SRCINFO" "$case_dir/original-srcinfo"
+refresh_repository_metadata_fixture
+MOGUET_TEST_MAKEPKG_PRINTSRCINFO_EXIT_CODE=97 python3 - "$test_binary" "$local_root" "$command_log" <<'PYTHON'
+import os
+from pathlib import Path
+import pty
+import resource
+import select
+import signal
+import subprocess
+import sys
+
+binary, source, log = sys.argv[1:]
+events = Path(log)
+prefix = b":: Evaluate PKGBUILD metadata"
+
+
+def limit_output():
+    signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (bound, bound))
+
+
+for short in (False, True):
+    events.write_text("")
+    master, slave = pty.openpty()
+    try:
+        os.write(master, b"yes\n")
+        with (events.parent / "stdout").open("w+b") as output:
+            # Offset only stdout so the independent state log stays writable.
+            output.seek(8192)
+            result = subprocess.run([binary, "--noedit", "build", "--local", source],
+                                    stdin=slave, stdout=output, stderr=subprocess.PIPE,
+                                    preexec_fn=limit_output if short else None, timeout=10)
+            output.seek(0)
+            raw = output.read()
+        assert result.returncode == 1, result
+        if not short:
+            bound = raw.index(prefix) + len(prefix)
+            assert b"failed with exit code 97" in result.stderr
+            assert "makepkg --printsrcinfo" in events.read_text()
+            assert not select.select([slave], [], [], 0)[0]
+        else:
+            assert len(raw) == bound and raw.endswith(prefix)
+            assert b"Failed to display the confirmation prompt" in result.stderr
+            assert select.select([slave], [], [], 0)[0] and os.read(slave, 16) == b"yes\n"
+            assert not events.read_text(), events.read_text()
+    finally:
+        os.close(master)
+        os.close(slave)
+PYTHON
+assert_request_log_empty
+assert_path_absent "$local_root/.SRCINFO"
+
 for metadata_decline in n no; do
     setup_case "build-local-metadata-tty-$metadata_decline-declined"
     local_root=$case_dir/local-source
@@ -1603,6 +1659,44 @@ for package in alpha beta gamma; do
         exit 1
     fi
 done
+
+setup_case add-src-interrupted
+entry=$preference_dir/demo
+residue=$preference_dir/-.moguet-source-preference-demo-123-7
+printf 'recovery\n' > "$residue"
+printf 'recovery\n' > "$case_dir/recovery"
+run_fail add-src demo X=1
+[ ! -e "$entry" ]
+assert_contains "Invalid source preference entry name" "$output_file"
+printf 'Y=old' > "$entry"
+chmod 600 "$entry"
+original=$(stat -c '%d:%i:%a' "$entry")
+run_fail add-src demo
+run_fail add-src demo demo-other X=1
+[ "$(stat -c '%d:%i:%a' "$entry")" = "$original" ]
+printf 'Y=old' > "$case_dir/original"
+assert_file_equals "$case_dir/original" "$entry"
+assert_file_equals "$case_dir/recovery" "$residue"
+printf 'X=1\n' > "$case_dir/other"
+assert_file_equals "$case_dir/other" "$preference_dir/demo-other"
+mv "$residue" "$case_dir/recovered"
+for suffix in other-123-7 1-2-3 1- 1-x 12x-3 1-2x; do
+    : > "$preference_dir/-.moguet-source-preference-demo-$suffix"
+done
+run_ok add-src demo X=1
+printf 'Y=old\nX=1\n' > "$case_dir/retry"
+assert_file_equals "$case_dir/retry" "$entry"
+assert_total_command_count 0
+
+setup_case add-src-no-final-lf
+printf 'CFLAGS=-O2' > "$preference_dir/demo"
+chmod 600 "$preference_dir/demo"
+run_ok add-src demo MAKEFLAGS=-j2
+printf 'CFLAGS=-O2\nMAKEFLAGS=-j2\n' > "$case_dir/demo.expected"
+assert_file_equals "$case_dir/demo.expected" "$preference_dir/demo"
+run_ok list-src
+assert_contains "CFLAGS=-O2" "$output_file"
+assert_contains "MAKEFLAGS=-j2" "$output_file"
 
 setup_case add-src-leading-assignment
 run_fail add-src FIRST=one alpha SECOND=two
@@ -1987,6 +2081,26 @@ assert_command_content_absent "sudo pacman"
 echo "  ok: P0-4 cmd_del_src/cmd_revert"
 
 # P0-5: clean preflights every target, then preserves pacman/prompt/cleanup continuation.
+for layout in same-config same-state inside-cache inside-config alias; do
+    setup_case "clean-overlap-$layout"
+    case "$layout" in
+        same-config) export XDG_CACHE_HOME=$XDG_CONFIG_HOME ;;
+        same-state) export XDG_STATE_HOME=$XDG_CACHE_HOME ;;
+        inside-cache) export XDG_STATE_HOME=$cache_root/not-yet-created ;;
+        inside-config) export XDG_CACHE_HOME=$XDG_CONFIG_HOME/moguet/new ;;
+        alias)
+            ln -s "$XDG_CACHE_HOME" "$case_dir/alias"
+            export XDG_STATE_HOME=$case_dir/alias
+            ;;
+    esac
+    run_fail --noconfirm clean
+    assert_contains "XDG_CACHE_HOME" "$output_file"
+    assert_total_command_count 0
+    assert_path_absent "$cache_root"
+    assert_path_absent "$HOME/.local/state/moguet"
+    assert_contains 'schema_version = 1' "$config_file"
+done
+
 setup_case clean-unsafe-preflight
 mkdir -p "$cache_root/preflighted-safe" "$case_dir/outside"
 ln -s "$case_dir/outside" "$cache_root/unsafe"
@@ -2035,6 +2149,15 @@ assert_contains "Pacman clean failed or cancelled." "$output_file"
 assert_contains "Moguet cache cleaned." "$output_file"
 assert_path_absent "$cache_root/alpha"
 assert_path_absent "$cache_root/beta"
+
+setup_case clean-persistent-alias-after-preflight
+mkdir -p "$cache_root/keep"
+export XDG_CONFIG_HOME=$case_dir/pending-config
+export MOGUET_TEST_SOURCE_MAINTENANCE_PACMAN_SC_RACE_PATH=$XDG_CONFIG_HOME
+export MOGUET_TEST_SOURCE_MAINTENANCE_PACMAN_SC_RACE_TARGET=$XDG_CACHE_HOME
+run_clean_tty_fail y
+assert_contains "XDG_CACHE_HOME" "$output_file"
+test -d "$cache_root/keep"
 
 setup_case clean-concurrent-replacement
 mkdir -p "$cache_root/alpha" "$cache_root/beta" "$case_dir/outside"
@@ -2605,7 +2728,7 @@ for policy in built-in explicit-off; do
     done
 done
 
-# Normal AUR query failures stay distinct in OFF mode and never enter the
+# Normal AUR query failures stay distinct in both modes and never enter the
 # .SRCINFO/system-baseline fallback or any build/install/publication owner.
 # Match the other CLI localization fixtures: use the current build's catalog
 # and a controlled non-C LC_MESSAGES locale, never an installed host catalog.
@@ -2633,7 +2756,7 @@ for language in en ja; do
                 query_diagnostic='AUR の更新メタデータを取得できません (clean-root)。自動ビルドは行いません。'
                 ;;
         esac
-        for route in upgrade-normal upgrade-all-normal upgrade-all-detailed; do
+        for route in upgrade-normal upgrade-all-normal upgrade-all-detailed upgrade-tracking; do
             setup_upgrade_transition_case "registered-version-query-$language-$query_failure-$route" \
                 1.0-1 1.0-1 enabled https://aur.archlinux.org/clean-root.git
             if [ "$language" = ja ]; then
@@ -2643,7 +2766,9 @@ for language in en ja; do
                 unset LANGUAGE LOCPATH
             fi
             export MOGUET_TEST_REGISTERED_DEVEL_STATE=$query_failure
-            if [ "$route" = upgrade-normal ]; then
+            if [ "$route" = upgrade-tracking ]; then
+                set -- --devel --noedit --nodiff --noconfirm upgrade
+            elif [ "$route" = upgrade-normal ]; then
                 set -- --noedit --nodiff --noconfirm upgrade
             else
                 set -- --noedit --nodiff --noconfirm upgrade-all
@@ -2704,6 +2829,7 @@ for check_answer in explicit-no noninteractive noconfirm; do
     else
         run_upgrade_ok --devel --noedit --nodiff upgrade
     fi
+    assert_contains "build provenance is missing" "$output_file"
     assert_contains "  registered source: Requires check [source=aur, package=clean-root, PackageBase=clean-root]" "$output_file"
     assert_contains "Skipped: explicit rebuild was not accepted; inspect devel source metadata before rebuilding." "$output_file"
     assert_output_before "upgrade summary:" "Attention-required details:" "$output_file"

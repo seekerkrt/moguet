@@ -1535,6 +1535,42 @@ void test_required_devel_package_base_uses_exact_required_children() {
         "Same-PackageBase required artifact child");
 }
 
+void test_required_artifacts_are_local_to_one_projection() {
+    AurUpdatePlan updates{{classified_update_entry("root", "suite")}};
+    BuildPlan plan = build_plan_for({{"root", "root", "suite"}});
+    for(const std::string name : {"first-git", "second-git"}) {
+        updates.entries.push_back(requires_check_entry(name, "suite"));
+        add_required_package_target(plan, name, "suite", {{0, "root"}});
+        plan.dependency_edges.push_back(
+            typed_aur_exact_edge("root", "suite", name, "suite"));
+    }
+    reset_preflight_stub();
+    return_build_plan(std::move(plan));
+    auto observed = ::resolve_aur_update_execution_preflight(
+        updates, DevelRequiresCheckPolicy::SkipIndependentTarget);
+    using Relation = AurUpdateRequiredDevelTargetRelation;
+    const auto check = [&](Relation expected_child) {
+        const auto result = project_aur_update_required_devel_relations(observed);
+        expect(result.relations.size() == 4, "Missing split relations");
+        for(std::size_t i = 0; i < 2; ++i) {
+            const auto& edge = result.relations[2 * i].blocker;
+            const auto& child = result.relations[2 * i + 1].blocker;
+            expect(edge.dependency_edge_index == i &&
+                       edge.relation == Relation::AurExactDependency &&
+                       child.requires_check_update_plan_index == i + 1 &&
+                       child.package_name == edge.package_name &&
+                       child.relation == expected_child,
+                   "Split artifact result was stale or out of order");
+        }
+    };
+    check(Relation::RequiredArtifactChild);
+    auto& children = observed.build_plan.value().order.front().package_names;
+    children.push_back("unmapped");
+    check(Relation::IdentityDrift);
+    children.pop_back();
+    check(Relation::RequiredArtifactChild);
+}
+
 void test_required_devel_shared_dependency_preserves_edge_roots() {
     reset_preflight_stub();
     const RootTargetIdentity first_root{0, "shared-first-root"};
@@ -4126,6 +4162,8 @@ int main() {
         run_case(
             "required devel PackageBase uses exact required children",
             test_required_devel_package_base_uses_exact_required_children);
+        run_case("artifact projection lifetime",
+                 test_required_artifacts_are_local_to_one_projection);
         run_case(
             "required devel shared dependency preserves edge roots",
             test_required_devel_shared_dependency_preserves_edge_roots);

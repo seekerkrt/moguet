@@ -104,7 +104,7 @@ void test_consumer_requirement_grammar() {
             {"consumer=1", DependencyVersionRelation::Equal},
             {"consumer>=1", DependencyVersionRelation::GreaterThanOrEqual},
             {"consumer>1", DependencyVersionRelation::GreaterThan},
-        };
+    };
     for(const auto& [specification, relation] : specifications) {
         const ConsumerDependencyRequirement requirement =
             require_consumer_requirement(
@@ -392,6 +392,28 @@ void test_invalid_and_aggregate_conflicting_results() {
                 ConstraintConflictReason::IncompatibleRequirements,
         "Aggregate conflicting result differs");
 
+    const auto pair = [&](const std::string& a, const std::string& b, const std::string& witness) {
+        const auto left = require_consumer_requirement(parse_dependency_requirement(a), a);
+        const auto right = require_consumer_requirement(parse_dependency_requirement(b), b);
+        if(!witness.empty()) {
+            const auto version = ObservedVersion::available(ObservedVersionSource::LocalExactPackage, witness);
+            for(const auto& bound : {left, right})
+                expect(evaluate_consumer_dependency_requirement(bound, version).satisfaction() == ConstraintSatisfaction::Satisfied,
+                       "libalpm rejected witness " + witness);
+        }
+        expect(project_conflicting_constraint_invocation({left, right}).has_value() == witness.empty() &&
+                   project_conflicting_constraint_invocation({right, left}).has_value() == witness.empty(),
+               "Inconsistent requirement intersection: " + a + ", " + b);
+    };
+    pair("x=1", "x>1-1", "1-2");
+    pair("x>=1", "x<1-3", "1-2");
+    pair("x=2:1", "x<2:1-3", "2:1-1");
+    pair("x=1-2", "x>1-1", "1-2");
+    pair("x=1-1", "x=1-2", "1");
+    pair("x>=1-2", "x<1-2", "");
+    pair("x>1", "x<=1-3", "");
+    pair("x<1", "x>=1-2", "");
+    pair("x=2:1", "x<1:9-1", "");
     const ConsumerDependencyRequirement compatible =
         require_consumer_requirement(
             parse_dependency_requirement("consumer>=2"),

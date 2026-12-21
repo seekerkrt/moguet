@@ -29,6 +29,7 @@ enum class AurUpdateOperationStatus {
     StoppedAfterPackageCleanupFailure,
     InconsistentResult,
     StoppedOnWorkItemCancellation,
+    IncompleteSharedBootstrap,
 };
 
 enum class AurUpdateOperationReductionStage {
@@ -103,6 +104,7 @@ struct AurUpdateOperationExecutionContribution {
     std::optional<AurUpdateBootstrapDecision> bootstrap_decision = std::nullopt;
     std::vector<std::size_t> bootstrap_skipped_roots = {};
     std::optional<RecipeAcquisitionFailure> recipe_acquisition_failure = std::nullopt;
+    std::optional<AurUpdateGitObservationCancellation> observation_cancellation = std::nullopt;
 };
 
 struct AurUpdateOperationTargetResult {
@@ -129,6 +131,7 @@ struct AurUpdateOperationTargetResult {
     std::optional<AurUpdateBootstrapDecision> bootstrap_decision = std::nullopt;
     std::vector<std::size_t> bootstrap_skipped_roots = {};
     std::optional<RecipeAcquisitionFailure> recipe_acquisition_failure = std::nullopt;
+    std::optional<AurUpdateGitObservationCancellation> observation_cancellation = std::nullopt;
 };
 
 struct AurUpdateOperationResult {
@@ -139,6 +142,7 @@ struct AurUpdateOperationResult {
     // attributionが壊れてtargetへ射影できない場合も、runnerが返した既知の
     // partial outcome自体はoperation-level snapshotとして失わない。
     std::optional<AurUpdateInvocationExecutionStatus> execution_status;
+    std::optional<AurUpdateInvocationExecutionPhase> execution_phase = std::nullopt;
     std::vector<AurUpdateWorkItemExecutionResult> execution_work_items;
     std::optional<std::string> review_policy_diagnostic = std::nullopt;
     SelectedRepositoryProviderTransactionResult

@@ -4,6 +4,7 @@
 #include <fstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -161,6 +162,10 @@ RootPackageSearchSnapshot repository_snapshot(
 RootPackageSearchSnapshot mixed_snapshot(RootPackageSearchScope scope) {
     RootPackageSearchSnapshot snapshot;
     if(includes_repository(scope)) {
+        snapshot.searchable_order = std::vector<std::string>{"core", "extra"};
+        snapshot.repository_order = snapshot.searchable_order;
+        if(const auto* names = std::getenv("MOGUET_TEST_PACMAN_CONF_REPOSITORY_LIST"); names && std::string_view(names) == "core\narchive\nextra")
+            snapshot.repository_order = std::vector<std::string>{"core", "archive", "extra"};
         snapshot.candidates.push_back(repository_candidate(
             "extra", "mixed-repo", "1.0-1",
             "mixed repository fixture"));

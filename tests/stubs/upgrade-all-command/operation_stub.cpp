@@ -2449,6 +2449,16 @@ UpgradeAllOperationResult result_for_scenario(const std::string& scenario) {
     if(scenario == "stopped-system-version-lock-invalid-index") {
         return make_invalid_version_lock_index_result();
     }
+    if(scenario == "unknown-registered-sources") {
+        auto result = make_source_failure_result(false);
+        for(std::size_t i : {1U, 2U}) {
+            const std::string name = "unknown-" + std::to_string(i);
+            add_source(result, make_source_result(i, name, RegisteredSourceUpgradeStatus::Incomplete,
+                                                  RegisteredSourceUpgradeFailureKind::UpdateStatusUnknownSkipped, PackageStateChange::NoChange, "same skip reason"));
+            result.system_source.diagnostics.push_back({SystemSourceUpgradePhase::RegisteredSource, i, name, name + "-base", false, "same skip reason"});
+        }
+        return result;
+    }
     if(scenario == "stopped-on-source-failure") {
         return make_source_failure_result(false);
     }

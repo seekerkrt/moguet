@@ -242,6 +242,7 @@ authority or a complete future system state. Execution requires explicit
 confirmation and fresh mutation-time revalidation. The transition is non-atomic:
 a later failure may leave the consumer absent. No automatic rollback is implied.
 Only ReadOnlyReady on the actual target-less Auto route enters coordinated execution.
+The replacement must be verifiably newer than the installed consumer both before confirmation and immediately before removal.
 The required no-default [y/n] prompt accepts explicit y/yes; --noconfirm and
 noninteractive input are not approval. Decline or input failure stops before mutation.
 After approval a fresh full observation must match the confirmed snapshot;
@@ -360,6 +361,10 @@ Display AUR build-order plans and direct official repository package sizes for
 one or more packages.
 Unknown dependencies, unselected ambiguous providers, and cycles make the
 plan incomplete.
+A provider choice can reveal another ambiguous dependency. Interactive planning
+asks about new complete candidate sets and rechecks earlier choices against
+fresh results. Cancelling stops further discovery. Unresolved choices remain
+blocking after at most 32 replans per resolution.
 The plan distinguishes uniquely resolved, user-selected, and still-ambiguous
 providers.
 Metadata-size unavailability does not suppress the plan body.
@@ -396,9 +401,10 @@ install.
 .TP
 .B "add-src <item>..."
 Register one or more source-build preferences from ordered items.
-A package item starts a preference and following
-.I V=K
-items belong to that package until the next package item.
+Each assignment applies to all packages listed so far, in order.
+.B moguet add-src target-a KEY1=value1 target-b KEY2=value2
+appends both assignments to target-a and only KEY2=value2 to target-b.
+Use separate commands for independent settings.
 The v2 configuration file is not a source-preference table.
 The first write creates the managed XDG directories when necessary.
 .
@@ -545,6 +551,9 @@ Valid, invalid, unreadable, or failing preference data therefore does not
 affect this route.
 .
 .PP
+With tracking enabled, -Qua check notices and registered source rebuild prompts identify the PackageBase, the child package, and the reason for review.
+.
+.PP
 With tracking enabled, an independent devel target whose status is
 .B RequiresCheck
 is skipped with a non-blocking warning and does not stop unrelated normal AUR
@@ -669,13 +678,23 @@ preflight.
 .
 .TP
 .B "-Qua"
-Ask pacman for foreign-package updates, including installed packages that may
-have AUR updates.
-The default is package-version comparison; an unobserved Git revision is not
-reported as Git UpToDate. --devel adds Git revision assessment. With tracking ON,
-conventional exact-AUR devel suffix candidates without a newer normal version
-are shown with a check-required reason instead of a version-update arrow.
-This check-required result alone retains query exit status zero.
+Check installed foreign packages for AUR updates.
+The query uses the default database. Targets, database or configuration overrides,
+extra modifiers and the end-of-options marker fail with status 1 before database
+access or RPC. Bare -Qau checks versions only, even with tracking enabled.
+Separate forms such as -Qu -a still go to pacman.
+By default only package versions are compared. Git revisions remain unobserved.
+Saved source-build preferences do not affect this query. Normal output omits packages
+without an update unless they need attention. There is no up-to-date count or list of
+skip reasons. --details adds the number and name of each package at display time.
+With --devel, a changed Git revision gets its own update line. A matching revision
+adds no update line. Missing evidence may require a manual check.
+.
+.PP
+Warnings about absent AUR packages, unavailable version comparisons, required checks
+or unsupported tracking can accompany status 0. A failed batch or Git observation
+can leave other updates visible with status 1. An invalid RPC response can stop
+the query before any package results appear.
 This remains a pacman-compatible query and is distinct from executing
 .BR upgrade-aur .
 Except for the two exact target-less
@@ -707,6 +726,7 @@ exact target-less
 .BR upgrade-all ,
 and
 .BR "--dry-run -S" .
+For -Qua, only package numbers and names are added.
 Normal AUR update output aggregates up-to-date targets and keeps attention visible.
 Detailed output retains per-target skips and full dry-run authority information.
 This invocation-only option changes presentation, not execution, dependency
@@ -813,6 +833,9 @@ It does not disable source, artifact, identity, or transaction validation.
 .
 .TP
 .B "--diff"
+For an existing official source checkout, displaying the diff is optional.
+If you request it and the display fails, the command stops before reset, build
+and installation. The fetch and any earlier system update remain in effect.
 Select the prompt policy for reviewing AUR source changes from the previous
 reviewed revision to the exact fetched target. If there is no reviewed state,
 or the old baseline object is unavailable, the safe review is a full current
@@ -1002,7 +1025,7 @@ upgrade, upgrade-aur and upgrade-all. The five update routes also support these
 options with --dry-run; -Qua --dry-run does not. The supported -Qua form has no
 pacman tail or -- marker; existing Moguet --details and --noconfirm remain allowed.
 Either explicit option is rejected before mutation with --repo / --aur,
-target-bearing forms, alternate -Qau and other delegated pacman forms, build,
+target-bearing forms, alternate -Qau and delegated pacman forms, build,
 inspection and source-maintenance routes.
 Help/version reject actual option occurrences before config, XDG and logging
 initialization. Tokens used as pacman option values or opaque operands after --
@@ -1144,6 +1167,7 @@ recloning. Read-only lookup does not create the store.
 Reproducible repository and build cache.
 The fallback is
 .IR ~/.cache/moguet/ .
+If the Moguet cache overlaps its configuration or state directory, or a path includes a symlink, clean stops before running pacman. Use separate XDG directories.
 Cache is not authoritative state.
 .
 .TP
@@ -1240,6 +1264,20 @@ It does not use
 .B --noconfirm
 to cross such a guard.
 .
+.PP
+Ordinary AUR searches discard results from non-2xx HTTP responses, explicit
+RPC errors and empty bodies. A warning goes to standard output for each failed
+term. An empty results array needs no warning. Other terms continue and a
+successful repository search or a valid AUR match gives exit status zero.
+Before a refresh, these response failures stop the operation before elevation.
+Each AUR RPC request has 10 seconds to connect and 30 seconds in total,
+including connection time. Even a response that keeps arriving slowly can
+time out. An update check marks the affected batch as unavailable and
+continues with later batches. Multiple requests can take more than 30 seconds
+altogether. Press
+.B Ctrl+C
+to interrupt the wait.
+.
 .SS "INTERACTIVE CONFIRMATION"
 Moguet-owned boolean prompts use
 .B [Y/n]
@@ -1321,6 +1359,18 @@ skip, review decline,
 or non-TTY input may keep a compatibility-only build route but does not advance
 state. Cancellation, EOF, input failure, unsupported review, and unsafe or
 future state stop without advancement.
+.
+.PP
+At an ordinary manual AUR recipe prompt, n leaves the review record unchanged.
+The build and installation may still proceed, even on the first review with automatic
+acceptance enabled. Enter q, quit or cancel to stop. Interactive EOF also cancels.
+Completed work, including a repository upgrade, is retained.
+.
+.PP
+At the initial Git tracking prompt [y/N], n skips setup for that PackageBase.
+Independent updates can continue. An ordinary update sharing that base remains
+unattempted and the command exits nonzero. After you agree to start, n at the
+required full review [y/n] stops the build and subsequent work.
 .
 .PP
 An accepted AUR build uses the exact target OID in a detached checkout;

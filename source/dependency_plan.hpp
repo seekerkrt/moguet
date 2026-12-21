@@ -247,6 +247,9 @@ struct BuildPlan {
     // repository configuration。nulloptはauthority未問い合わせを表す。
     std::optional<std::vector<std::string>> configured_repository_order =
         std::nullopt;
+    // Original root declarations precede grouping by specification and
+    // provider expansion. Execution edges cannot reproduce order or repeats.
+    std::vector<AurPackageConstraintMetadata> aur_root_observations = {};
 };
 
 enum class PlanConstruction {
@@ -401,6 +404,23 @@ std::vector<RecursiveDependencyNode> resolve_recursive_dependencies(
     const AurPackageInfo& pkg,
     const ProviderSelectionCallback& select_provider);
 std::vector<BuildPlanMetadataRisk> collect_build_plan_metadata_risks(const AurPackageInfo& pkg);
+struct RepositoryPackagePresent;
+RepositoryExactPackage project_repository_candidate(
+    const RepositoryPackagePresent& present, const std::string& package_name);
+
+struct SyncRelationRoot {
+    RootTargetIdentity root;
+    RepositoryExactPackage package;
+};
+
+// Only relation attribution uses the full invocation indices. Build and
+// execution retain their source-local order and root identities.
+BuildPlan resolve_sync_build_plan(
+    const std::vector<std::string>& targets,
+    const ProviderSelectionCallback& select_provider,
+    const std::vector<std::size_t>& invocation_indices,
+    const std::function<std::vector<SyncRelationRoot>()>& observe_repository_roots);
+
 BuildPlan resolve_build_plan(const std::string& target);
 BuildPlan resolve_build_plan(
     const std::string& target,

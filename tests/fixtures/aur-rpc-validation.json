@@ -603,6 +603,7 @@
   },
   "info_response_overrides": {
     "strict-error-string": {"set": {"error": "fixture AUR RPC failure"}},
+    "strict-error-null": {"set": {"error": null}},
     "strict-error-number": {"set": {"error": 42}},
     "strict-version-missing": {"remove": ["version"]},
     "strict-version-string": {"set": {"version": "5"}},

@@ -1,5 +1,6 @@
 #include "system_aur_update_operation.hpp"
 #include "aur_devel_update.hpp"
+#include "git_remote_revision_observer.hpp"
 
 #include "app_config.hpp"
 #include "aur_update_execution_preflight.hpp"
@@ -42,6 +43,41 @@ bool filtered_result_has_inconsistency(
                AurUpdateOperationStatus::InconsistentResult;
 }
 
+// A completed runner is compatible with unfinished ordinary siblings only
+// while its decision, root set and child outcomes still match the projection.
+bool shared_bootstrap_matches_execution(const FilteredAurUpdateExecutionResult& filtered) noexcept {
+    const auto& reduced = filtered.reduced_operation_result;
+    if(!filtered.execution || filtered.execution->status != AurUpdateInvocationExecutionStatus::Completed ||
+       reduced.execution_status != filtered.execution->status ||
+       reduced.execution_work_items.size() != filtered.execution->work_item_results.size()) return false;
+    for(std::size_t i = 0; i < reduced.execution_work_items.size(); ++i) {
+        const auto& work = filtered.execution->work_item_results[i];
+        const auto& projected = reduced.execution_work_items[i];
+        if(work.status != projected.status || work.bootstrap_decision != projected.bootstrap_decision) return false;
+        if(work.status != AurUpdateWorkItemExecutionStatus::BootstrapSkipped) continue;
+        if(work.work_item_index != projected.work_item_index || work.package_base != projected.package_base ||
+           work.bootstrap_skipped_roots.empty() || work.bootstrap_skipped_roots != work.affected_update_plan_indices ||
+           work.bootstrap_skipped_roots != projected.bootstrap_skipped_roots || work.affected_update_plan_indices != projected.affected_update_plan_indices ||
+           work.affected_roots != projected.affected_roots || work.child_results.size() != projected.child_results.size()) return false;
+        for(std::size_t j = 0; j < work.child_results.size(); ++j) {
+            const auto& child = work.child_results[j];
+            const auto& copy = projected.child_results[j];
+            if(child.status != AurUpdateChildExecutionStatus::BootstrapSkipped || child.status != copy.status ||
+               child.selected_artifact || copy.selected_artifact || child.required_package_name != copy.required_package_name ||
+               child.affected_roots != copy.affected_roots || child.affected_update_plan_indices != copy.affected_update_plan_indices) return false;
+        }
+    }
+    for(const auto& target : reduced.targets) {
+        if(target.status != AurUpdateOperationTargetStatus::NotAttempted) continue;
+        if(!target.execution_work_item_index || *target.execution_work_item_index >= reduced.execution_work_items.size()) return false;
+        const auto& work = reduced.execution_work_items[*target.execution_work_item_index];
+        if(work.status != AurUpdateWorkItemExecutionStatus::BootstrapSkipped || !target.bootstrap_decision ||
+           target.bootstrap_decision != work.bootstrap_decision || target.bootstrap_skipped_roots != work.bootstrap_skipped_roots ||
+           std::find(work.bootstrap_skipped_roots.begin(), work.bootstrap_skipped_roots.end(), target.update_plan_index) == work.bootstrap_skipped_roots.end()) return false;
+    }
+    return true;
+}
+
 SystemAurUpdateAurPhaseStatus projected_aur_phase_status(
     const FilteredAurUpdateExecutionResult& filtered) noexcept {
     if(filtered.has_query_failure()) {
@@ -50,6 +86,8 @@ SystemAurUpdateAurPhaseStatus projected_aur_phase_status(
     switch(filtered.reduced_operation_result.status) {
         case AurUpdateOperationStatus::NoUpdates:
             return SystemAurUpdateAurPhaseStatus::NoUpdates;
+        case AurUpdateOperationStatus::IncompleteSharedBootstrap:
+            return SystemAurUpdateAurPhaseStatus::IncompleteSharedBootstrap;
         case AurUpdateOperationStatus::Completed:
             return SystemAurUpdateAurPhaseStatus::Completed;
         case AurUpdateOperationStatus::BlockedBeforeExecution:
@@ -115,7 +153,7 @@ bool query_not_attempted_with_reason(
                SystemAurUpdateQueryPhaseStatus::NotAttempted &&
            has_reason(query.not_attempted_reason, reason) &&
            !query.query_result.has_value() &&
-           !query.diagnostic.has_value();
+           !query.diagnostic.has_value() && !query.observation_cancellation;
 }
 
 bool aur_not_attempted_with_reason(
@@ -470,6 +508,18 @@ SystemAurUpdateOperationResult reduce_system_aur_update_result(
             SystemAurUpdateOperationPhase::Reduction);
     }
 
+    if(result.query.status == SystemAurUpdateQueryPhaseStatus::Cancelled) {
+        if(!result.query.observation_cancellation || result.query.observation_cancellation->signal_number <= 0 ||
+           result.query.query_result || result.query.not_attempted_reason || result.query.diagnostic ||
+           !aur_not_attempted_with_reason(result.aur, SystemAurUpdateNotAttemptedReason::AurQueryCancellation)) {
+            return inconsistent_result(std::move(result), SystemAurUpdateOperationPhase::Reduction);
+        }
+        result.status = SystemAurUpdateOperationStatus::StoppedOnAurCancellation;
+        result.stopped_phase = SystemAurUpdateOperationPhase::AurQuery;
+        return result;
+    }
+    if(result.query.observation_cancellation) return inconsistent_result(std::move(result), SystemAurUpdateOperationPhase::Reduction);
+
     if(result.query.status == SystemAurUpdateQueryPhaseStatus::Failed &&
        !result.query.query_result.has_value()) {
         if(result.query.not_attempted_reason.has_value() ||
@@ -592,6 +642,14 @@ SystemAurUpdateOperationResult reduce_system_aur_update_result(
             result.status = SystemAurUpdateOperationStatus::Completed;
             result.stopped_phase = SystemAurUpdateOperationPhase::None;
             return result;
+        case AurUpdateOperationStatus::IncompleteSharedBootstrap:
+            if(!shared_bootstrap_matches_execution(filtered) ||
+               filtered.has_planning_issue() || !filtered.has_not_attempted_targets() || filtered.has_cleanup_failure())
+                return inconsistent_result(std::move(result), SystemAurUpdateOperationPhase::Reduction);
+            result.aur.status = projected_aur_status;
+            result.status = SystemAurUpdateOperationStatus::IncompleteSharedBootstrap;
+            result.stopped_phase = SystemAurUpdateOperationPhase::AurExecution;
+            return result;
         case AurUpdateOperationStatus::Completed:
             if(!filtered.is_success()) {
                 return inconsistent_result(
@@ -684,7 +742,8 @@ bool installed_version_matches(const InstalledPackageQueryResult& observed,
 // fresh, confirmed candidate while preparing the existing safe AUR lifecycle.
 bool build_plan_matches_replacement(const BuildPlan& plan,
                                     const AurPackageConstraintMetadata& expected) {
-    if(plan.root_targets.size() != 1 || plan.root_targets.front().requested_name != expected.package_name)
+    if(plan.root_targets.size() != 1 || plan.root_targets.front().requested_name != expected.package_name ||
+       plan.aur_root_observations.size() != 1 || plan.aur_root_observations.front() != expected)
         return false;
     const PlannedPackageRelationObservation* root = nullptr;
     for(const auto& observed : plan.planned_relation_observations) {
@@ -693,6 +752,7 @@ bool build_plan_matches_replacement(const BuildPlan& plan,
         root = &observed;
     }
     if(!root || root->package.package_base != expected.package_base ||
+       root->package.source != PackageRelationSourceIdentity{PackageRelationAurSourceIdentity{expected.package_name, expected.package_base}} ||
        root->package.package_version != expected.package_version || root->declarations != expected.relations ||
        root->package.provides.size() != expected.provides.size()) return false;
     for(std::size_t i = 0; i < expected.provides.size(); ++i) {
@@ -710,7 +770,23 @@ bool build_plan_matches_replacement(const BuildPlan& plan,
             default: return false;
         }
     }
-    return runtime == expected.depends && build == expected.make_depends && check == expected.check_depends;
+    // Exact declarations were compared above. Independently verify edge
+    // coverage in both directions: one declaration can select many providers.
+    const auto covered = [](const auto& declarations, const auto& edges) {
+        const auto includes_all = [](const auto& items, const auto& required) {
+            return std::all_of(required.begin(), required.end(), [&](const auto& item) {
+                return std::find(items.begin(), items.end(), item) != items.end();
+            });
+        };
+        return includes_all(edges, declarations) && includes_all(declarations, edges);
+    };
+    return covered(expected.depends, runtime) && covered(expected.make_depends, build) && covered(expected.check_depends, check);
+}
+
+bool replacement_is_newer(const CrossSourceCoordinatedTransitionPlan& plan) {
+    const auto& replacement = std::get<AurReplacementCandidateQuerySuccess>(plan.correlation.evidence.aur_replacement).candidates.at(0);
+    const auto* version = replacement.package_version.version();
+    return version && compare_aur_versions(*version, plan.installed_foreign.value().version) == AurVersionRelation::NewerThanInstalled;
 }
 
 CrossSourceTransitionExecutionResult execute_coordinated_transition(
@@ -743,6 +819,12 @@ CrossSourceTransitionExecutionResult execute_coordinated_transition(
         return false;
     };
     try {
+        // A structurally ready plan must not fall back to an ordinary
+        // repository upgrade when its replacement cannot be reinstalled.
+        if(!replacement_is_newer(plan)) {
+            result.diagnostic = localization::translate_message("Cannot confirm a newer replacement version. No package mutation was attempted.");
+            return result;
+        }
         auto confirmation = confirm_cross_source_transition(plan, config);
         const auto* acceptance = std::get_if<ExplicitConfirmationAcceptance>(&confirmation);
         if(!acceptance || !acceptance->valid() || config.no_confirm) {
@@ -761,7 +843,7 @@ CrossSourceTransitionExecutionResult execute_coordinated_transition(
         result.revalidation = observe_cross_source_version_lock_correlation(
             CrossSourceVersionLockObservationBasis::BeforeRepositoryMutation);
         const auto* fresh = ready_transition(*result.revalidation);
-        if(!fresh || *fresh != plan) {
+        if(!fresh || !replacement_is_newer(*fresh) || *fresh != plan) {
             result.diagnostic = localization::translate_message("Cross-source state changed after confirmation; rerun required. No package mutation was attempted.");
             return result;
         }
@@ -1107,6 +1189,14 @@ execute_prepared_system_aur_update_operation(
         query_result = query_aur_updates_for_foreign_inventory(
             result.foreign_inventory.inventory, aur_update_query_policy(config.user_config));
         if(config.user_config.updates.devel) observe_aur_devel_bootstrap_candidates(query_result, config);
+    } catch(const GitObservationCancelled& stop) {
+        // The repository and inventory are complete, but the interrupted
+        // observation cannot authorize any part of the AUR plan.
+        result.query.status = SystemAurUpdateQueryPhaseStatus::Cancelled;
+        result.query.observation_cancellation = AurUpdateGitObservationCancellation{stop.signal_number(), stop.outcome()};
+        result.aur.status = SystemAurUpdateAurPhaseStatus::NotAttempted;
+        result.aur.not_attempted_reason = SystemAurUpdateNotAttemptedReason::AurQueryCancellation;
+        return reduce_system_aur_update_result(std::move(result));
     } catch(const std::exception& error) {
         result.query.status = SystemAurUpdateQueryPhaseStatus::Failed;
         result.query.diagnostic = error.what();
@@ -1204,7 +1294,7 @@ bool SystemAurUpdateOperationResult::is_success() const noexcept {
            query.status == SystemAurUpdateQueryPhaseStatus::Completed &&
            query.query_result.has_value() &&
            !query.not_attempted_reason.has_value() &&
-           !query.diagnostic.has_value() && aur_completed &&
+           !query.diagnostic.has_value() && !query.observation_cancellation && aur_completed &&
            aur.operation_result.has_value() &&
            !aur.not_attempted_reason.has_value() &&
            !aur.diagnostic.has_value() &&

@@ -63,7 +63,7 @@ extra'
     export MOGUET_TEST_PACMAN_CONF_REPOSITORY_LIST
     export MOGUET_TEST_PACMAN_EXIT_CODE=1
     export MOGUET_TEST_SUDO_EXIT_CODE=99
-    export MOGUET_TEST_VERCMP_OUTPUT=1
+    unset MOGUET_TEST_INSPECTION_FOREIGN_VERSION MOGUET_TEST_ALPM_VERCMP_LOG
     unset MOGUET_TEST_INSPECTION_SCENARIO
     unset MOGUET_TEST_INSPECTION_REPOSITORY_FAILURE_PACKAGES
     unset MOGUET_TEST_PACMAN_INSTALLED_PACKAGES
@@ -89,6 +89,7 @@ extra'
     unset MOGUET_TEST_ALPM_VERCMP_EXPECTED_LHS
     unset MOGUET_TEST_ALPM_VERCMP_EXPECTED_RHS
     unset MOGUET_TEST_ALPM_VERCMP_RESULT
+    unset MOGUET_TEST_ALPM_VERCMP_EXPECTED_LHS_2 MOGUET_TEST_ALPM_VERCMP_EXPECTED_RHS_2 MOGUET_TEST_ALPM_VERCMP_RESULT_2
 }
 
 expect_constrained_provider_version_match() {
@@ -414,13 +415,25 @@ assert_cache_root_absent() {
 }
 
 assert_no_foreign_update_mutation() {
+    assert_not_contains "vercmp " "$command_log"
     if grep -E '^(git|makepkg|sudo)( |$)' "$command_log" >/dev/null ||
        grep -E '^pacman( |$)' "$command_log" >/dev/null; then
         fail_case "foreign update query unexpectedly ran a forbidden command"
     fi
 }
 
+expect_foreign_versions() {
+    export MOGUET_TEST_ALPM_VERCMP_LOG=$command_log
+    export MOGUET_TEST_ALPM_VERCMP_EXPECTED_LHS=2.0-1
+    export MOGUET_TEST_ALPM_VERCMP_EXPECTED_RHS=1.0-1
+    export MOGUET_TEST_ALPM_VERCMP_RESULT=1
+    export MOGUET_TEST_ALPM_VERCMP_EXPECTED_LHS_2=2.0-1
+    export MOGUET_TEST_ALPM_VERCMP_EXPECTED_RHS_2=2.0-1
+    export MOGUET_TEST_ALPM_VERCMP_RESULT_2=0
+}
+
 set_foreign_inventory() {
+    expect_foreign_versions
     inventory_state=$case_dir/foreign-inventory.state
     printf '%s\n' "$1" > "$inventory_state"
     export MOGUET_TEST_FOREIGN_PACKAGE_INVENTORY_STATE_FILE=$inventory_state
@@ -433,6 +446,7 @@ set_empty_foreign_inventory() {
 }
 
 set_foreign_packages_101() {
+    expect_foreign_versions
     inventory_state=$case_dir/foreign-inventory.state
     : > "$inventory_state"
     expected_updates_file=$case_dir/expected-updates
@@ -482,7 +496,10 @@ done
 setup_case deps-partial-failure
 export MOGUET_TEST_INSPECTION_SCENARIO=deps-partial-failure
 run_fail deps deps-first deps-fail deps-third
+assert_not_contains "Unknown dependencies:" "$stdout_file"
 assert_details_parity fail deps deps-first deps-fail deps-third
+assert_exact_line_count 1 "  deps-fail" "$stdout_file"
+assert_before "Unresolved dependencies:" "  deps-fail" "$stdout_file"
 assert_contains "Failed to inspect dependencies for deps-fail: fixture query failure" "$stderr_file"
 assert_before "Package         : deps-first" "Package         : deps-third" "$stdout_file"
 assert_not_contains "Package         : deps-fail" "$stdout_file"
@@ -1152,6 +1169,18 @@ assert_not_contains "alpm sync-register" "$command_log"
 assert_not_contains "alpm sync-query" "$command_log"
 echo "  ok: plan skips repository metadata calls when no eligible edge exists"
 
+# #719 Q07-b: the selected dependency belongs to extra, even though core has the same name.
+setup_case plan-repository-size-installable
+export MOGUET_TEST_INSPECTION_SCENARIO=plan-repository-size-installable
+set_repository_metadata core cache-shared 1024 2048
+set_repository_metadata extra cache-shared 4096 8192
+run_ok plan plan-cache-first plan-cache-second
+assert_exact_line "    Package size   : 4.00 KiB" "$stdout_file"
+assert_exact_line "    Installed size : 8.00 KiB" "$stdout_file"
+assert_not_contains "alpm sync-query core/cache-shared" "$command_log"
+assert_exact_line_count 1 "alpm sync-query extra/cache-shared" "$command_log"
+assert_no_git_mutation
+
 # sessionとquery cacheはcmd_plan invocation全体で共有し、invocation全体を単一planとして表示する。
 setup_case plan-repository-size-multi-target-cache
 export MOGUET_TEST_INSPECTION_SCENARIO=plan-repository-size-multi-target-cache
@@ -1432,6 +1461,28 @@ assert_contains "AUR package metadata constraint projection failed: constraint-i
 
 # Issue #351 F5: an installed exact source is distinct from repository origin,
 # and local-database query failure remains a typed Unknown rather than absence.
+setup_case deps-direct-owner
+export MOGUET_TEST_INSPECTION_SCENARIO=deps-installed-source-classification
+run_ok deps deps-first installed-display-root
+assert_exact_line_count 1 "  foreign-installed" "$stdout_file"
+assert_before "Package         : installed-display-root" "Unknown dependencies:" "$stdout_file"
+assert_details_parity ok deps deps-first installed-display-root
+assert_exact_line_count 1 "  foreign-installed" "$stdout_file"
+
+setup_case deps-base-change
+export MOGUET_TEST_INSPECTION_SCENARIO=deps-base-change
+run_ok deps installed-display-root
+assert_contains "replacement-base" "$stdout_file"
+assert_not_contains "Unknown dependencies:" "$stdout_file"
+assert_contains "Unresolved dependencies:" "$stdout_file"
+
+setup_case deps-grandchild-owner
+export MOGUET_TEST_INSPECTION_SCENARIO=deps-installed-source-classification
+run_ok deps deps-parent deps-other
+assert_not_contains "Unknown dependencies:" "$stdout_file"
+assert_contains "Unresolved dependencies:" "$stdout_file"
+assert_exact_line_count 1 "  foreign-installed" "$stdout_file"
+
 setup_case deps-installed-source-classification
 export MOGUET_TEST_INSPECTION_SCENARIO=deps-installed-source-classification
 export MOGUET_TEST_PACMAN_INSTALLED_PACKAGES='foreign-installed'
@@ -1442,6 +1493,11 @@ assert_exact_line_count 1 "  foreign-installed" "$stdout_file"
 assert_before "Installed dependencies:" "  foreign-installed" "$stdout_file"
 assert_before "  foreign-installed" "Official repo dependencies:" "$stdout_file"
 assert_exact_line "  None" "$stdout_file"
+run_ok deps --recursive installed-display-root deps-first
+assert_contains "foreign-installed [installed]" "$stdout_file"
+assert_not_contains "foreign-installed [unknown]" "$stdout_file"
+assert_details_parity ok deps --recursive installed-display-root deps-first
+assert_contains "foreign-installed [installed]" "$stdout_file"
 echo "  ok: deps presents foreign installed exact packages as Installed"
 
 setup_case deps-installed-query-failure
@@ -1456,6 +1512,9 @@ assert_contains \
     "$stdout_file"
 assert_exact_line "  installed-query-failure>=1" "$stdout_file"
 assert_before "Unknown dependencies:" "  installed-query-failure>=1" "$stdout_file"
+run_ok deps --recursive installed-query-failure-root
+assert_contains "[unknown]" "$stdout_file"
+assert_contains "installed database query failure" "$stdout_file"
 echo "  ok: deps distinguishes installed absence from database query failure"
 
 setup_case plan-constraint-incomplete
@@ -1552,7 +1611,7 @@ assert_not_contains "Checking package" "$stdout_file"
 assert_no_foreign_update_mutation
 echo "  ok: empty foreign inventory returns success without AUR queries"
 
-# inventory failureは正常emptyへ落とさず、AUR RPCとvercmpを開始しない。
+# inventory failureは正常emptyへ落とさず、AUR RPCと版比較を開始しない。
 setup_case foreign-inventory-failure
 set_foreign_inventory 'foreign-never-queried 1.0-1 explicit'
 export MOGUET_TEST_PACKAGE_METADATA_INITIALIZE_FAILURE=1
@@ -1562,7 +1621,7 @@ assert_file_line_count 1 "$stdout_file"
 assert_file_line_count 1 "$stderr_file"
 assert_not_contains "No foreign packages found." "$stdout_file"
 assert_not_contains "aur " "$command_log"
-assert_not_contains "vercmp " "$command_log"
+assert_not_contains "alpm-compare " "$command_log"
 assert_not_contains "Checking package" "$stdout_file"
 assert_no_foreign_update_mutation
 echo "  ok: foreign inventory failure stops before AUR query"
@@ -1623,9 +1682,16 @@ if grep -E '^aur info(-strict)? ' "$command_log" >/dev/null; then
     fail_case "ordinary batch failure unexpectedly entered per-package fallback"
 fi
 assert_not_contains "Checking package" "$stdout_file"
-assert_contains "Foreign package not found in AUR: foreign-001" "$stdout_file"
-assert_before "Foreign package not found in AUR: foreign-001" "foreign-101 1.0-1 -> 2.0-1" "$stdout_file"
-assert_exact_line "foreign-101 1.0-1 -> 2.0-1" "$stdout_file"
+assert_details_parity fail -Qua
+assert_contains "Checking package 1/101: foreign-001" "$stdout_file"
+assert_not_contains "AUR metadata unavailable for foreign package:" "$stderr_file"
+for output in "$case_dir/normal.stdout" "$stdout_file"; do
+    assert_contains_count 100 "AUR metadata unavailable for foreign package:" "$output"
+    assert_not_contains "Foreign package not found in AUR:" "$output"
+    assert_before "AUR metadata unavailable for foreign package: foreign-001" "foreign-101 1.0-1 -> 2.0-1" "$output"
+    assert_exact_line "foreign-101 1.0-1 -> 2.0-1" "$output"
+done
+assert_no_foreign_update_mutation
 echo "  ok: foreign ordinary batch failure continues with aggregate failure"
 
 # schema/semantic response errorはordinary failureとして握らず、後続batchへ進めない。
@@ -1673,12 +1739,11 @@ setup_case foreign-classification
 export MOGUET_TEST_INSPECTION_SCENARIO=foreign-classification
 set_foreign_inventory 'foreign-up-to-date 2.0-1 dependency
 foreign-non-aur 1.0-1'
-export MOGUET_TEST_VERCMP_OUTPUT=0
 run_ok -Qua
 assert_exact_line_count 0 "pacman -Qm" "$command_log"
 assert_exact_line_count 1 "aur info-many 2 foreign-up-to-date foreign-non-aur" "$command_log"
 assert_not_contains "aur info-strict foreign-" "$command_log"
-assert_exact_line "vercmp 2.0-1 2.0-1" "$command_log"
+assert_exact_line_count 1 "alpm-compare 2.0-1 2.0-1" "$command_log"
 assert_not_contains "foreign-up-to-date 2.0-1 ->" "$stdout_file"
 assert_contains "Foreign package not found in AUR: foreign-non-aur" "$stdout_file"
 assert_file_line_count 4 "$stdout_file"
@@ -1694,7 +1759,6 @@ export MOGUET_TEST_INSPECTION_SCENARIO=foreign-devel-requires-check
 set_foreign_inventory 'split-cli 2.0-1 explicit
 split-child-git 2.0-1 dependency
 non-aur-git 2.0-1 explicit'
-export MOGUET_TEST_VERCMP_OUTPUT=0
 run_ok -Qua --devel
 assert_contains \
     "split-cli: devel package update status requires check (suffix candidate only: PackageBase split-suite-git; authoritative build provenance is unavailable)." \
@@ -1714,14 +1778,17 @@ for decision in different same requires-check unsupported unknown; do
     setup_case "foreign-authoritative-$decision"
     export MOGUET_TEST_INSPECTION_SCENARIO="foreign-authoritative-$decision"
     set_foreign_inventory 'observed-git 2.0-1 explicit'
-    export MOGUET_TEST_VERCMP_OUTPUT=0
     if [ "$decision" = unknown ]; then run_fail -Qua --devel; else run_ok -Qua --devel; fi
     assert_not_contains 'observed-git 2.0-1 ->' "$stdout_file"
     case $decision in
         different) assert_contains 'observed-git 2.0-1 [Git revision update available]' "$stdout_file" ;;
         same) assert_not_contains '[Git revision update available]' "$stdout_file" ;;
         unknown) assert_contains 'Devel Git observation failed' "$stderr_file" ;;
-        requires-check) assert_contains 'local authority is unavailable or has changed' "$stdout_file" ;;
+        requires-check)
+            assert_contains 'local authority is unavailable or has changed' "$stdout_file"
+            assert_contains 'build provenance is missing' "$stdout_file"
+            assert_contains 'PackageBase observed-git' "$stdout_file"
+            ;;
         unsupported) assert_contains 'Devel automatic update is unsupported' "$stdout_file" ;;
     esac
     assert_no_foreign_update_mutation
@@ -1733,7 +1800,6 @@ for configured in missing false true; do
         setup_case "devel-policy-$configured-${cli#--}"
         export MOGUET_TEST_INSPECTION_SCENARIO=foreign-authoritative-different
         set_foreign_inventory 'observed-git 2.0-1 explicit'
-        export MOGUET_TEST_VERCMP_OUTPUT=0
         if [ "$configured" != missing ]; then
             mkdir -p "$XDG_CONFIG_HOME/moguet"
             printf 'schema_version = 1\n[updates]\ndevel = %s\n' "$configured" > "$XDG_CONFIG_HOME/moguet/config.toml"
@@ -1757,48 +1823,43 @@ done
 setup_case devel-off-version-update
 export MOGUET_TEST_INSPECTION_SCENARIO=foreign-authoritative-unknown
 set_foreign_inventory 'observed-git 1.0-1 explicit'
-export MOGUET_TEST_VERCMP_OUTPUT=1
 run_ok -Qua --no-devel
 assert_contains 'observed-git 1.0-1 -> 2.0-1' "$stdout_file"
 assert_not_contains 'tracking observation' "$command_log"
 assert_no_foreign_update_mutation
 
-for operation in -Qau '-Qua observed-git' '-Qua --needed'; do
-    setup_case "devel-config-delegated-$operation"
-    export MOGUET_TEST_INSPECTION_SCENARIO=foreign-authoritative-different
-    set_foreign_inventory 'observed-git 2.0-1 explicit'
-    export MOGUET_TEST_VERCMP_OUTPUT=0
-    mkdir -p "$XDG_CONFIG_HOME/moguet"
-    printf 'schema_version = 1\n[updates]\ndevel = true\n' > "$XDG_CONFIG_HOME/moguet/config.toml"
-    # Intentional word splitting expresses the existing broad query grammar.
-    run_ok $operation
+# #719 Q01 narrows #673: only bare -Qau retains the version-only compatibility route.
+setup_case devel-config-reverse
+export MOGUET_TEST_INSPECTION_SCENARIO=foreign-authoritative-different
+set_foreign_inventory 'observed-git 2.0-1 explicit'
+mkdir -p "$XDG_CONFIG_HOME/moguet"
+printf 'schema_version = 1\n[updates]\ndevel = true\n' > "$XDG_CONFIG_HOME/moguet/config.toml"
+run_ok -Qau
+assert_not_contains 'tracking observation' "$command_log"
+assert_not_contains '[Git revision update available]' "$stdout_file"
+assert_no_foreign_update_mutation
+for arg in observed-git --needed; do
+    run_fail -Qua "$arg"
+    assert_contains "Unsupported foreign update query" "$stderr_file"
     assert_not_contains 'tracking observation' "$command_log"
-    assert_not_contains '[Git revision update available]' "$stdout_file"
     assert_no_foreign_update_mutation
 done
 
-# vercmp parse failureはwarningを出し、fail-closedでupdateに分類しない。
-setup_case foreign-invalid-vercmp
-export MOGUET_TEST_INSPECTION_SCENARIO=foreign-classification
-set_foreign_inventory 'foreign-up-to-date 1.0-1 unknown
+# #547 / #714: an unavailable comparison stays recoverable, with no update arrow.
+for version in -h --help; do
+    setup_case "foreign-unavailable-$version"
+    export MOGUET_TEST_INSPECTION_SCENARIO=foreign-classification
+    export MOGUET_TEST_INSPECTION_FOREIGN_VERSION=$version
+    set_foreign_inventory 'foreign-up-to-date 1.0-1 unknown
 foreign-non-aur 1.0-1'
-export MOGUET_TEST_VERCMP_OUTPUT=invalid
-run_ok -Qua
-assert_exact_line "vercmp 2.0-1 1.0-1" "$command_log"
-assert_contains "Failed to compare versions: 1.0-1 -> 2.0-1" "$stdout_file"
-assert_not_contains "foreign-up-to-date 1.0-1 ->" "$stdout_file"
-assert_contains "Foreign package not found in AUR: foreign-non-aur" "$stdout_file"
-assert_no_foreign_update_mutation
-echo "  ok: foreign version parse failure remains fail-closed"
-
-# Issue #547: numeric stdout cannot override subprocess failure; -Qua stays recoverable.
-export MOGUET_TEST_VERCMP_OUTPUT=1
-export MOGUET_TEST_VERCMP_EXIT_CODE=7
-run_ok -Qua
-assert_contains "Failed to compare versions: 1.0-1 -> 2.0-1" "$stdout_file"
-assert_not_contains "foreign-up-to-date 1.0-1 ->" "$stdout_file"
-assert_no_foreign_update_mutation
-unset MOGUET_TEST_VERCMP_EXIT_CODE
+    run_ok -Qua
+    assert_not_contains "alpm-compare " "$command_log"
+    assert_contains "Failed to compare versions: 1.0-1 -> $version" "$stdout_file"
+    assert_not_contains "foreign-up-to-date 1.0-1 ->" "$stdout_file"
+    assert_contains "Foreign package not found in AUR: foreign-non-aur" "$stdout_file"
+    assert_no_foreign_update_mutation
+done
+echo "  ok: unavailable foreign version comparison remains fail-closed"
 
 # Issue #353 Slice 5: typed relation results are localized only at
 # presentation time and retain the same readiness authority.
@@ -1807,12 +1868,51 @@ command -v localedef >/dev/null 2>&1 ||
 locale_root=$tmp_dir/locale
 mkdir -p "$locale_root"
 localedef --no-archive -i en_US -f UTF-8 "$locale_root/en_US.UTF-8"
+(
+    export LOCPATH=$locale_root LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 LANGUAGE=ja
+    setup_case foreign-authoritative-requires-check-ja
+    export MOGUET_TEST_INSPECTION_SCENARIO=foreign-authoritative-requires-check
+    set_foreign_inventory 'observed-child 2.0-1 explicit'
+    run_ok -Qua --devel
+    assert_contains "PackageBase observed-suite" "$stdout_file"
+    assert_contains "observed-child" "$stdout_file"
+    assert_contains "ビルド来歴がありません" "$stdout_file"
+    assert_not_contains "observed-child 2.0-1 ->" "$stdout_file"
+    assert_no_foreign_update_mutation
+
+    setup_case foreign-ordinary-failure-ja
+    export MOGUET_TEST_INSPECTION_SCENARIO=foreign-ordinary-failure
+    set_foreign_packages_101
+    run_fail -Qua
+    assert_details_parity fail -Qua
+    assert_contains "AUR 情報を取得できませんでした: ordinary batch failure" "$stderr_file"
+    assert_not_contains "AUR メタデータを取得できませんでした" "$stderr_file"
+    assert_contains "パッケージを確認中 1/101: foreign-001" "$stdout_file"
+    for output in "$case_dir/normal.stdout" "$stdout_file"; do
+        assert_contains_count 100 "AUR メタデータを取得できませんでした" "$output"
+        assert_not_contains "AURに外部パッケージが見つかりません" "$output"
+        assert_before "外部パッケージ foreign-100 の AUR メタデータを取得できませんでした" "foreign-101 1.0-1 -> 2.0-1" "$output"
+    done
+    assert_no_foreign_update_mutation
+
+    setup_case foreign-absence-ja
+    export MOGUET_TEST_INSPECTION_SCENARIO=foreign-order
+    set_foreign_inventory 'foreign-order-z 1.0-1
+foreign-order-missing 1.0-1
+foreign-order-a 1.0-1'
+    run_ok -Qua
+    assert_details_parity ok -Qua
+    for output in "$case_dir/normal.stdout" "$stdout_file"; do
+        assert_not_contains "AUR メタデータを取得できませんでした" "$output"
+        assert_before "AURに外部パッケージが見つかりません: foreign-order-missing" "foreign-order-a 1.0-1 -> 2.0-1" "$output"
+    done
+    assert_no_foreign_update_mutation
+)
 setup_case foreign-devel-requires-check-ja
 export MOGUET_TEST_INSPECTION_SCENARIO=foreign-devel-requires-check
 set_foreign_inventory 'split-cli 2.0-1 explicit
 split-child-git 2.0-1 dependency
 non-aur-git 2.0-1 explicit'
-export MOGUET_TEST_VERCMP_OUTPUT=0
 LOCPATH=$locale_root \
 LANG=en_US.UTF-8 \
 LC_ALL=en_US.UTF-8 \
