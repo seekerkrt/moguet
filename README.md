@@ -47,7 +47,7 @@ upstream code as safe. See the [validation policy](https://github.com/seekerkrt/
 <!-- parity:status -->
 ## Project status
 
-As of 2026-12-06, the current released stable version is **[v2.13.0](https://github.com/seekerkrt/moguet/releases/tag/v2.13.0)**.
+As of 2026-12-21, the current released stable version is **[v2.14.0](https://github.com/seekerkrt/moguet/releases/tag/v2.14.0)**.
 For the latest published stable, see the [latest GitHub Release](https://github.com/seekerkrt/moguet/releases/latest).
 Ongoing development is integrated on `develop`; `main` is the default branch and
 stable release line. The source tree's `VERSION`
